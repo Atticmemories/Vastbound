@@ -1,76 +1,83 @@
-// Statistics — Floppy-grade aggregates rendered from /api/stats.
+// Vastbound Statistics View — Floppy-grade stats, charts & time analysis
 import { api } from '../api.js';
 import { el, fmtHours } from '../ui.js';
 
 export async function renderStats(root) {
   const st = await api.stats('?days=0');
   root.innerHTML = '';
-  root.append(el('h1', {}, 'Statistics'));
 
-  root.append(el('div', { class: 'stat-grid' },
-    tile(fmtHours(st.totalMinutes), 'total time'),
-    tile(String(st.total), 'titles'),
-    tile(String(st.completed), 'completed'),
-    tile(st.avgRating != null ? String(st.avgRating) : '—', 'avg rating'),
-    tile(String(st.activeDays), 'active days'),
-    tile(String(st.currentStreak), 'day streak'),
-    tile(String(st.episodesWatched), 'episodes'),
-    tile(String(st.favorites), 'favorites'),
-  ));
-
-  // By type
-  const typeRows = Object.entries(st.byType).sort((a, b) => b[1] - a[1]);
-  root.append(el('div', { class: 'panel' },
-    el('h2', {}, 'By medium'),
-    el('table', {}, el('tbody', {}, typeRows.map(([t, n]) =>
-      el('tr', {}, el('td', {}, el('span', { class: 'type-chip' }, t)), el('td', {}, String(n)))))),
-  ));
-
-  // By genre (top 12)
-  const genreRows = Object.entries(st.byGenre).slice(0, 12);
-  if (genreRows.length) root.append(el('div', { class: 'panel' },
-    el('h2', {}, 'Top genres'),
-    el('table', {}, el('tbody', {}, genreRows.map(([g, v]) =>
-      el('tr', {},
-        el('td', {}, g),
-        el('td', {}, String(v.count)),
-        el('td', { class: 'rating-cell' }, v.avgRating != null ? `ø ${v.avgRating}` : ''))))),
-  ));
-
-  // By decade
-  const decades = Object.entries(st.byDecade);
-  if (decades.length) root.append(el('div', { class: 'panel' },
-    el('h2', {}, 'By decade'),
-    el('table', {}, el('tbody', {}, decades.map(([d, n]) =>
-      el('tr', {}, el('td', {}, d), el('td', {}, String(n)))))),
-  ));
-
-  // Top titles by time
-  if (st.topTitles?.length) root.append(el('div', { class: 'panel' },
-    el('h2', {}, 'Most time spent'),
-    el('table', {}, el('tbody', {}, st.topTitles.slice(0, 10).map(t =>
-      el('tr', {}, el('td', {}, t.title), el('td', { class: 'muted' }, t.type), el('td', {}, fmtHours(t.minutes)))))),
-  ));
-
-  // Hour-of-day histogram
-  const hours = st.hourHistogram || {};
-  if (Object.keys(hours).length) {
-    const max = Math.max(...Object.values(hours));
-    root.append(el('div', { class: 'panel' },
-      el('h2', {}, 'When you watch'),
-      el('div', { style: 'display:flex;gap:3px;align-items:flex-end;height:90px;' },
-        Array.from({ length: 24 }, (_, h) => {
-          const v = hours[h] || 0;
-          return el('div', {
-            title: `${h}:00 — ${v}`,
-            style: `flex:1;background:var(--slate-blue);border-radius:2px 2px 0 0;height:${max ? Math.round((v / max) * 84) + 4 : 4}px;`,
-          });
-        })),
-      el('div', { class: 'muted', style: 'display:flex;justify-content:space-between' }, el('span', {}, '00h'), el('span', {}, '12h'), el('span', {}, '23h')),
-    ));
-  }
+  root.append(
+    el('div', { class: 'page-header' }, el('h1', { class: 'page-title' }, 'Statistics & Analytics')),
+    statsGrid(st),
+    chartsSection(st)
+  );
 }
 
-function tile(num, lbl) {
-  return el('div', { class: 'stat-tile' }, el('div', { class: 'num' }, num), el('div', { class: 'lbl' }, lbl));
+function statsGrid(st) {
+  return el('div', { class: 'stats-grid' },
+    statTile(fmtHours(st.totalMinutes), 'Total Logged Time'),
+    statTile(String(st.total), 'Tracked Titles'),
+    statTile(String(st.completed), 'Completed'),
+    statTile(st.avgRating != null ? String(st.avgRating) : '—', 'Average Rating'),
+    statTile(String(st.activeDays), 'Active Days'),
+    statTile(String(st.currentStreak), 'Day Streak'),
+    statTile(String(st.episodesWatched), 'Episodes Watched'),
+    statTile(String(st.favorites), 'Favorites')
+  );
+}
+
+function statTile(num, label) {
+  return el('div', { class: 'stat-card' },
+    el('div', { class: 'stat-num' }, num),
+    el('div', { class: 'stat-label' }, label)
+  );
+}
+
+function chartsSection(st) {
+  const typeRows = Object.entries(st.byType || {}).sort((a, b) => b[1] - a[1]);
+  const genreRows = Object.entries(st.byGenre || {}).slice(0, 10);
+  const hours = st.hourHistogram || {};
+  const maxHour = Math.max(...Object.values(hours), 1);
+
+  return el('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:1.5rem;' },
+    el('div', { class: 'panel', style: 'margin-bottom:0;' },
+      el('h2', { style: 'font-family:var(--font-serif);font-size:1.5rem;margin-top:0;' }, 'Media Breakdown'),
+      el('table', { style: 'width:100%;border-collapse:collapse;' },
+        el('tbody', {}, typeRows.map(([t, n]) =>
+          el('tr', { style: 'border-bottom:1px solid var(--border-subtle);' },
+            el('td', { style: 'padding:10px 0;' }, el('span', { class: `badge badge-${t.toLowerCase()}` }, t)),
+            el('td', { style: 'padding:10px 0;text-align:right;font-weight:600;' }, String(n))
+          )
+        ))
+      )
+    ),
+    el('div', { class: 'panel', style: 'margin-bottom:0;' },
+      el('h2', { style: 'font-family:var(--font-serif);font-size:1.5rem;margin-top:0;' }, 'Top Genres'),
+      el('table', { style: 'width:100%;border-collapse:collapse;' },
+        el('tbody', {}, genreRows.map(([g, v]) =>
+          el('tr', { style: 'border-bottom:1px solid var(--border-subtle);' },
+            el('td', { style: 'padding:10px 0;' }, g),
+            el('td', { style: 'padding:10px 0;text-align:right;font-weight:600;' }, String(v.count)),
+            el('td', { style: 'padding:10px 0;text-align:right;color:var(--accent-gold);' }, v.avgRating != null ? `★ ${v.avgRating}` : '')
+          )
+        ))
+      )
+    ),
+    el('div', { class: 'panel', style: 'grid-column:1/-1;margin-bottom:0;' },
+      el('h2', { style: 'font-family:var(--font-serif);font-size:1.5rem;margin-top:0;' }, 'Viewing Hours (24h Histogram)'),
+      el('div', { style: 'display:flex;gap:4px;align-items:flex-end;height:120px;padding-top:1rem;' },
+        Array.from({ length: 24 }, (_, h) => {
+          const val = hours[h] || 0;
+          const hPct = Math.round((val / maxHour) * 100);
+          return el('div', {
+            title: `${h}:00 — ${val} events`,
+            style: `flex:1;background:var(--accent-gold);border-radius:2px 2px 0 0;height:${Math.max(4, hPct)}%;opacity:${val ? 1 : 0.2};`
+          });
+        })
+      ),
+      el('div', { class: 'text-muted', style: 'display:flex;justify-content:space-between;margin-top:8px;font-size:0.8rem;' },
+        el('span', {}, '00:00'), el('span', {}, '06:00'), el('span', {}, '12:00'), el('span', {}, '18:00'), el('span', {}, '23:59')
+      )
+    )
+  );
 }

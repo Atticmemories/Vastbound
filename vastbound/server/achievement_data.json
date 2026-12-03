@@ -1,0 +1,23 @@
+[
+    {"key": "first-entry", "name": "Opening Night", "tier": "Common", "description": "Add your first title", "rule": {"metric": "library.length", "op": ">=", "value": 1}, "icon": "ticket"},
+    {"key": "ten-entries", "name": "Shelf Starter", "tier": "Common", "description": "Track 10 titles", "rule": {"metric": "stats.total", "op": ">=", "value": 10}, "icon": "books"},
+    {"key": "fifty-entries", "name": "The Collector", "tier": "Rare", "description": "Track 50 titles", "rule": {"metric": "stats.total", "op": ">=", "value": 50}, "icon": "cabinet"},
+    {"key": "hundred-entries", "name": "Private Archive", "tier": "Epic", "description": "Track 100 titles", "rule": {"metric": "stats.total", "op": ">=", "value": 100}, "icon": "vault"},
+    {"key": "two-fifty", "name": "Universe Builder", "tier": "Legendary", "description": "Track 250 titles", "rule": {"metric": "stats.total", "op": ">=", "value": 250}, "icon": "galaxy"},
+    {"key": "first-finish", "name": "Credits Roll", "tier": "Common", "description": "Complete your first title", "rule": {"metric": "stats.completed", "op": ">=", "value": 1}, "icon": "film"},
+    {"key": "ten-finish", "name": "Serial Finisher", "tier": "Common", "description": "Complete 10 titles", "rule": {"metric": "stats.completed", "op": ">=", "value": 10}, "icon": "checkmark"},
+    {"key": "fifty-finish", "name": "Closer", "tier": "Rare", "description": "Complete 50 titles", "rule": {"metric": "stats.completed", "op": ">=", "value": 50}, "icon": "stamp"},
+    {"key": "hundred-finish", "name": "Omnivore", "tier": "Epic", "description": "Complete 100 titles", "rule": {"metric": "stats.completed", "op": ">=", "value": 100}, "icon": "crown"},
+    {"key": "first-rating", "name": "The Critic", "tier": "Common", "description": "Rate your first title", "rule": {"metric": "stats.rated", "op": ">=", "value": 1}, "icon": "star"},
+    {"key": "twenty-ratings", "name": "Opinionated", "tier": "Rare", "description": "Rate 20 titles", "rule": {"metric": "stats.rated", "op": ">=", "value": 20}, "icon": "scales"},
+    {"key": "fifty-ratings", "name": "Jury of One", "tier": "Epic", "description": "Rate 50 titles", "rule": {"metric": "stats.rated", "op": ">=", "value": 50}, "icon": "gavel"},
+    {"key": "time-600", "name": "Six-Hour Mark", "tier": "Common", "description": "Log 10 tracked hours", "rule": {"metric": "stats.loggedMinutes", "op": ">=", "value": 600}, "icon": "clock"},
+    {"key": "time-3000", "name": "Dedicated", "tier": "Rare", "description": "Log 50 tracked hours", "rule": {"metric": "stats.loggedMinutes", "op": ">=", "value": 3000}, "icon": "hourglass"},
+    {"key": "time-10000", "name": "Marathon Legs", "tier": "Legendary", "description": "Log over 160 hours", "rule": {"metric": "stats.loggedMinutes", "op": ">=", "value": 10000}, "icon": "lightning"},
+    {"key": "streak-7", "name": "Seven-Day Run", "tier": "Rare", "description": "7 days in a row with activity", "rule": {"metric": "stats.longestStreak", "op": ">=", "value": 7}, "icon": "flame"},
+    {"key": "streak-30", "name": "The Habit", "tier": "Epic", "description": "30 days in a row with activity", "rule": {"metric": "stats.longestStreak", "op": ">=", "value": 30}, "icon": "calendar"},
+    {"key": "episodes-100", "name": "Episode Diver", "tier": "Common", "description": "Watch 100 episodes", "rule": {"metric": "stats.episodesWatched", "op": ">=", "value": 100}, "icon": "tv"},
+    {"key": "all-types", "name": "Renaissance Soul", "tier": "Epic", "description": "Track titles across 5 distinct media types", "rule": {"metric": "stats.typeBreadth", "op": ">=", "value": 5}, "icon": "compass"},
+    {"key": "favorites-10", "name": "Inner Circle", "tier": "Rare", "description": "Mark 10 favorites", "rule": {"metric": "stats.favorites", "op": ">=", "value": 10}, "icon": "heart"},
+    {"key": "rewatch-5", "name": "Again, From the Top", "tier": "Rare", "description": "Rewatch/replay 5 titles", "rule": {"metric": "stats.rewatches", "op": ">=", "value": 5}, "icon": "loop"}
+]

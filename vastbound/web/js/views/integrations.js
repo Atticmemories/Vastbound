@@ -1,64 +1,91 @@
-// Sync — Jellyfin webhook + sync, Kodi sync, with clear setup instructions.
+// Vastbound Sync & Integrations View
 import { api } from '../api.js';
 import { el, toast } from '../ui.js';
 
 export async function renderIntegrations(root) {
   root.innerHTML = '';
-  root.append(el('h1', {}, 'Sync'));
-
-  const jfBase = el('input', { placeholder: 'Jellyfin URL (http://jellyfin:8096)', class: 'full' });
-  const jfKey = el('input', { placeholder: 'API key (Dashboard → API Keys)' });
-  const jfUser = el('input', { placeholder: 'User ID' });
-  const jfOut = el('p', { class: 'muted' });
-
-  const kodiBase = el('input', { placeholder: 'Kodi URL (http://kodi:8080)', class: 'full' });
-  const kodiUser = el('input', { placeholder: 'Username (Kodi web interface)' });
-  const kodiPass = el('input', { type: 'password', placeholder: 'Password' });
-  const kodiOut = el('p', { class: 'muted' });
-
   root.append(
-    el('div', { class: 'panel' },
-      el('h2', {}, 'Jellyfin'),
-      el('p', { class: 'muted' }, 'Two ways in. Realtime: install the Webhooks plugin, add a Generic destination pointed at the URL below — plays mark themselves instantly. Bulk: run a sync to pull your whole watched history.'),
-      el('p', {}, el('code', {}, `${location.origin}/api/webhooks/jellyfin`)),
-      el('div', { class: 'form-grid' },
-        el('label', { class: 'full' }, 'Server ', jfBase),
-        el('label', {}, 'API key ', jfKey),
-        el('label', {}, 'User ID ', jfUser),
-      ),
-      el('div', { class: 'toolbar' },
-        el('button', {
-          class: 'primary', onclick: async () => {
-            jfOut.textContent = 'Syncing…';
-            try {
-              const r = await api.jellyfinSync({ base_url: jfBase.value, api_key: jfKey.value, user_id: jfUser.value });
-              jfOut.textContent = `Imported ${r.imported} new, merged ${r.merged} existing.`;
-            } catch (e) { jfOut.textContent = e.message; jfOut.className = 'error-text'; }
-          },
-        }, 'Sync watched history'),
-      ),
-      jfOut,
+    el('div', { class: 'page-header' }, el('h1', { class: 'page-title' }, 'Sync & Integrations')),
+    jellyfinPanel(),
+    kodiPanel()
+  );
+}
+
+function jellyfinPanel() {
+  const base = el('input', { class: 'search-input', placeholder: 'http://jellyfin.local:8096' });
+  const key = el('input', { class: 'search-input', placeholder: 'Jellyfin API Key' });
+  const user = el('input', { class: 'search-input', placeholder: 'Jellyfin User ID' });
+  const out = el('p', { style: 'margin-top:1rem;' });
+
+  const webhookUrl = `${location.origin}/api/webhooks/jellyfin`;
+
+  return el('div', { class: 'panel' },
+    el('h2', { style: 'font-family:var(--font-serif);font-size:1.75rem;margin-top:0;' }, 'Jellyfin Live Sync & Webhooks'),
+    el('p', { class: 'text-muted', style: 'margin-bottom:1rem;' }, 'Two ways to integrate with your Jellyfin server:'),
+    el('ol', { style: 'padding-left:1.25rem;margin-bottom:1.5rem;color:var(--text-muted);' },
+      el('li', {}, 'Realtime Webhook: Install the Jellyfin Webhooks plugin, create a Generic destination pointing to the webhook URL below, and select all playback events.'),
+      el('li', {}, 'Bulk History Sync: Enter your server credentials below and pull your entire watched history instantly.')
     ),
-    el('div', { class: 'panel' },
-      el('h2', {}, 'Kodi'),
-      el('p', { class: 'muted' }, 'Enable the web interface in Kodi settings (Control → Web interface), then pull watched movies below. Episodes and series follow in a later release.'),
-      el('div', { class: 'form-grid' },
-        el('label', { class: 'full' }, 'Server ', kodiBase),
-        el('label', {}, 'Username ', kodiUser),
-        el('label', {}, 'Password ', kodiPass),
-      ),
-      el('div', { class: 'toolbar' },
-        el('button', {
-          class: 'primary', onclick: async () => {
-            kodiOut.textContent = 'Syncing…';
-            try {
-              const r = await api.kodiSync({ base_url: kodiBase.value, username: kodiUser.value, password: kodiPass.value });
-              kodiOut.textContent = `Imported ${r.imported} of ${r.movies} watched movies.`;
-            } catch (e) { kodiOut.textContent = e.message; kodiOut.className = 'error-text'; }
-          },
-        }, 'Sync watched movies'),
-      ),
-      kodiOut,
+    el('div', { style: 'margin-bottom:1.5rem;' },
+      el('label', { class: 'text-muted', style: 'display:block;font-size:0.85rem;margin-bottom:4px;' }, 'Webhook Endpoint URL'),
+      el('div', { style: 'font-family:monospace;background:var(--bg-app);padding:10px;border-radius:var(--radius-sm);border:1px solid var(--border-subtle);color:var(--accent-gold);user-select:all;' }, webhookUrl)
     ),
+    el('div', { style: 'display:grid;grid-template-columns:1fr;gap:1rem;margin-bottom:1rem;' },
+      el('div', {}, el('label', { class: 'text-muted', style: 'display:block;font-size:0.85rem;margin-bottom:4px;' }, 'Jellyfin Server URL'), base),
+      el('div', {}, el('label', { class: 'text-muted', style: 'display:block;font-size:0.85rem;margin-bottom:4px;' }, 'API Key'), key),
+      el('div', {}, el('label', { class: 'text-muted', style: 'display:block;font-size:0.85rem;margin-bottom:4px;' }, 'User ID'), user),
+    ),
+    el('div', { style: 'display:flex;justify-content:flex-end;' },
+      el('button', {
+        class: 'btn btn-primary', onclick: async () => {
+          out.textContent = 'Syncing with Jellyfin...';
+          out.style.color = 'var(--text-muted)';
+          try {
+            const res = await api.jellyfinSync({ base_url: base.value, api_key: key.value, user_id: user.value });
+            out.textContent = `Success! Imported ${res.imported} new items, merged ${res.merged} existing.`;
+            out.style.color = 'var(--accent-green)';
+            toast('Jellyfin sync completed!');
+          } catch (e) {
+            out.textContent = `Sync failed: ${e.message}`;
+            out.style.color = 'var(--accent-red)';
+          }
+        }
+      }, 'Run Full Jellyfin History Sync')
+    ),
+    out
+  );
+}
+
+function kodiPanel() {
+  const base = el('input', { class: 'search-input', placeholder: 'http://kodi.local:8080' });
+  const user = el('input', { class: 'search-input', placeholder: 'Username' });
+  const pass = el('input', { type: 'password', class: 'search-input', placeholder: 'Password' });
+  const out = el('p', { style: 'margin-top:1rem;' });
+
+  return el('div', { class: 'panel' },
+    el('h2', { style: 'font-family:var(--font-serif);font-size:1.75rem;margin-top:0;' }, 'Kodi JSON-RPC Sync'),
+    el('p', { class: 'text-muted', style: 'margin-bottom:1.5rem;' }, 'Enable the web interface in Kodi settings (Services → Control) to sync your watched movie database.'),
+    el('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;' },
+      el('div', { style: 'grid-column:1/-1;' }, el('label', { class: 'text-muted', style: 'display:block;font-size:0.85rem;margin-bottom:4px;' }, 'Kodi URL'), base),
+      el('div', {}, el('label', { class: 'text-muted', style: 'display:block;font-size:0.85rem;margin-bottom:4px;' }, 'Username'), user),
+      el('div', {}, el('label', { class: 'text-muted', style: 'display:block;font-size:0.85rem;margin-bottom:4px;' }, 'Password'), pass),
+    ),
+    el('div', { style: 'display:flex;justify-content:flex-end;' },
+      el('button', {
+        class: 'btn btn-primary', onclick: async () => {
+          out.textContent = 'Syncing with Kodi...';
+          try {
+            const res = await api.kodiSync({ base_url: base.value, username: user.value, password: pass.value });
+            out.textContent = `Success! Imported ${res.imported} watched movies.`;
+            out.style.color = 'var(--accent-green)';
+            toast('Kodi sync completed!');
+          } catch (e) {
+            out.textContent = `Sync failed: ${e.message}`;
+            out.style.color = 'var(--accent-red)';
+          }
+        }
+      }, 'Run Kodi Movie Sync')
+    ),
+    out
   );
 }

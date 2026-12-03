@@ -1,4 +1,4 @@
-// Vastbound Server — shared UI helpers
+// Vastbound UI Helpers & Toast System
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -14,50 +14,46 @@ export function el(tag, attrs = {}, ...children) {
 }
 
 export function toast(message) {
-  const box = document.getElementById('toasts');
+  const container = document.getElementById('toast-container');
+  if (!container) return;
   const t = el('div', { class: 'toast' }, message);
-  box.append(t);
-  setTimeout(() => t.remove(), 4200);
+  container.append(t);
+  setTimeout(() => {
+    t.style.opacity = '0';
+    t.style.transform = 'translateX(50px)';
+    t.style.transition = 'all 0.3s ease';
+    setTimeout(() => t.remove(), 300);
+  }, 3500);
 }
-
-const TIER_COLORS = { Common: 'var(--tier-common)', Rare: 'var(--tier-rare)', Epic: 'var(--tier-epic)', Legendary: 'var(--tier-legendary)' };
-const TIER_ICONS = { Common: '◍', Rare: '◆', Epic: '✦', Legendary: '★' };
 
 export function showUnlock(achievements) {
-  if (!achievements?.length) return;
-  const overlay = document.getElementById('unlock-overlay');
-  const card = document.getElementById('unlock-card');
-  let i = 0;
-  const show = () => {
-    if (i >= achievements.length) { overlay.hidden = true; return; }
-    const a = achievements[i++];
-    const tier = a.tier || 'Common';
-    card.innerHTML = '';
-    card.append(
-      el('div', { class: 'seal' }, TIER_ICONS[tier] || '◆'),
-      el('div', { class: 'u-tier' }, `${tier} unlocked`),
-      el('div', { class: 'u-name' }, a.name),
-      el('div', { class: 'muted' }, a.description || ''),
-    );
-    card.style.borderColor = TIER_COLORS[tier] || 'var(--brass)';
-    overlay.hidden = false;
-    const advance = () => { overlay.removeEventListener('click', advance); show(); };
-    overlay.addEventListener('click', advance);
-    setTimeout(() => { if (!overlay.hidden && card.contains(document.activeElement || document.body)) {} }, 0);
-    // Auto-advance chain after 2.6s unless clicked
-    setTimeout(() => { if (!overlay.hidden && i <= achievements.length) advance(); }, 2600);
-  };
-  show();
-}
+  if (!achievements || !achievements.length) return;
+  const modal = document.getElementById('unlock-modal');
+  const box = document.getElementById('unlock-box');
+  if (!modal || !box) return;
 
-export function tierColor(tier) { return TIER_COLORS[tier] || 'var(--tier-common)'; }
+  let index = 0;
+  const renderNext = () => {
+    if (index >= achievements.length) {
+      modal.hidden = true;
+      return;
+    }
+    const ach = achievements[index++];
+    box.innerHTML = '';
+    box.append(
+      el('div', { class: 'trophy-seal', style: 'margin: 0 auto 1rem;' }, '🏆'),
+      el('div', { class: 'badge', style: 'background:rgba(226,183,20,0.15);color:var(--accent-gold);margin-bottom:0.5rem;' }, `${ach.tier || 'Common'} Trophy Unlocked`),
+      el('h2', { style: 'font-family:var(--font-serif);font-size:2rem;margin:0.25rem 0;' }, ach.name),
+      el('p', { class: 'text-muted', style: 'margin:0 0 1.5rem;' }, ach.description || ''),
+      el('button', { class: 'btn btn-primary', style: 'width:100%;justify-content:center;', onclick: renderNext }, 'Awesome')
+    );
+    modal.hidden = false;
+  };
+  renderNext();
+}
 
 export function fmtHours(minutes) {
   if (!minutes) return '0h';
   const h = Math.floor(minutes / 60), m = minutes % 60;
   return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
-}
-
-export function fmtDate(iso) {
-  return iso ? iso.slice(0, 10) : '';
 }

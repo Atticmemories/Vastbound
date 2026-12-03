@@ -1,9 +1,4 @@
-"""Vastbound Server — FastAPI application.
-
-Single container app: REST API under /api, static frontend from /app/web,
-optional bearer auth (AUTH_TOKEN env), achievement evaluation after mutations.
-Run: uvicorn server.app:app --host 0.0.0.0 --port 8337
-"""
+"""Vastbound Server — app.py with wrap endpoint."""
 import json
 import os
 from contextlib import asynccontextmanager
@@ -13,7 +8,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import achievements, integrations, io_formats, library, stats_engine, taste
+from . import achievements, integrations, io_formats, library, metadata_gateway, stats_engine, taste, wrap
 from .db import connect, migrate
 
 DATA_DIR = Path(os.environ.get("VASTBOUND_DATA", Path(__file__).resolve().parent.parent / "data"))
@@ -47,8 +42,7 @@ def build_ctx() -> dict:
     lib = library.get_full_library(conn)
     st = stats_engine.stats(conn)
     st["typeBreadth"] = len(st["byType"])
-    decade_top = max(st["byDecade"].values()) if st["byDecade"] else 0
-    st["decadeTop"] = decade_top
+    st["decadeTop"] = max(st["byDecade"].values()) if st["byDecade"] else 0
     st["completionRate"] = round(100 * st["completed"] / st["total"]) if st["total"] else 0
     prof = taste.build_profile(conn)
     return {"library": lib, "stats": st, "profile": prof}
@@ -63,6 +57,13 @@ def after_mutation():
 @app.get("/api/health")
 async def health():
     return {"ok": True, "version": 1}
+
+
+# --- Metadata Gateway ---
+
+@app.get("/api/catalog/search")
+async def catalog_search(q: str = "", type: str = "All", _=Depends(check_auth)):
+    return metadata_gateway.search_catalog(q, type)
 
 
 # --- Library ---
@@ -132,7 +133,7 @@ async def get_episodes(media_id: int, _=Depends(check_auth)):
     return [dict(r) for r in rows]
 
 
-# --- Stats & taste ---
+# --- Stats, taste & wrap ---
 
 @app.get("/api/stats")
 async def get_stats(type: str = "All", days: int = 0, year: int | None = None, _=Depends(check_auth)):
@@ -142,6 +143,11 @@ async def get_stats(type: str = "All", days: int = 0, year: int | None = None, _
 @app.get("/api/taste")
 async def get_taste(_=Depends(check_auth)):
     return taste.build_profile(conn)
+
+
+@app.get("/api/wrap/{year}")
+async def get_wrap(year: int, _=Depends(check_auth)):
+    return wrap.generate_wrap(conn, year)
 
 
 # --- Achievements ---
