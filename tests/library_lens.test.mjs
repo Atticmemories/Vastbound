@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import {createLibraryIndex,queryLibrary,possibleDuplicates,lensText,parseLibraryQuery,normalizeSavedViews} from '../src/library_engine.mjs';
+import {validateImport,emptyState,addItem,updateItem,logSession} from '../src/core.mjs';
+import {createBackupPackage,parseBackupPackage} from '../src/backup.mjs';
+const seed=new Date('2026-10-01T11:00:00.000Z');
+let state=emptyState();
+state=addItem(state,{title:'Amélie',type:'Movie',status:'Completed',rating:9,genre:'Romance, Comedy',tags:'French, Rewatch',note:'Paris and art',releaseDate:'2001-04-25'},seed);
+const amelie=state.items[0];
+state=addItem(state,{title:'The Long Night',type:'Game',status:'In progress',rating:'',genre:'Fantasy',progress:70,tags:'Open World',shelves:'Now Playing'},seed);
+const night=state.items[0];state=logSession(state,night.id,600,seed);state=logSession(state,night.id,630,seed);
+state=addItem(state,{title:'Jailer',type:'Movie',status:'Planning',rating:''},seed);
+state=addItem(state,{title:'Jailer 2',type:'Movie',status:'Planning',rating:''},seed);
+state=addItem(state,{title:'Amelie',type:'Movie',status:'Planning',rating:''},seed);
+const index=createLibraryIndex(state);
+const q=(query,opts={})=>queryLibrary(index,{query,...opts}).items.map(i=>i.title);
+assert.deepEqual(q('"Jailer 2"'),['Jailer 2']);
+assert.deepEqual(q('jailer'),['Jailer','Jailer 2']);
+assert.deepEqual(q('jailer -title:"Jailer 2"'),['Jailer']);
+assert.deepEqual(q('type:game time>=20'),['The Long Night']);
+assert.deepEqual(q('type:game time>21'),[]);
+assert.deepEqual(q('rating>=9 genre:romance'),['Amélie']);
+assert.deepEqual(q('is:favorite'),[]);
+assert.deepEqual(q('is:unrated -status:dropped'),['Amelie','Jailer','Jailer 2','The Long Night']);
+assert.deepEqual(q('tag:french note:paris'),['Amélie']);
+assert.deepEqual(q('shelf:"Now Playing"'),['The Long Night']);
+assert.deepEqual(q('year:2001'),['Amélie']);
+assert.deepEqual(q('"long night"'),['The Long Night']);
+assert.equal(lensText('Amélie!'),lensText('Amélie'));
+assert.equal(queryLibrary(index,{query:'type:game'}).facets.minutes,1230);
+assert.equal(queryLibrary(index,{query:'type:game'}).facets.rated,0);
+assert.deepEqual(queryLibrary(index,{sort:'time'}).items[0].title,'The Long Night');
+assert.deepEqual(queryLibrary(index,{sort:'recentActivity'}).items[0].title,'The Long Night');
+assert.equal(parseLibraryQuery('has:terrible').errors.length,1);
+assert.deepEqual(q('rating>=999'),[]); // invalid input must fail closed, especially before bulk selection
+assert.deepEqual(q('is:wrong'),[]);
+assert.deepEqual(possibleDuplicates(state).map(g=>g.items.map(i=>i.title)),[['Amelie','Amélie']]);
+assert.deepEqual(q('',{onlyDuplicates:true}),['Amelie','Amélie']);
+const saved=normalizeSavedViews([{id:'1',name:'  Reads  ',query:'type:book is:unrated',layout:'table',sort:'rating',shelf:'',status:'All',type:'All'},
+ {id:'1',name:'Duplicate',query:'bad'}, {id:'x',name:'<script>',type:'invalid',layout:'invalid'}]);
+assert.equal(saved.length,2);assert.equal(saved[0].layout,'table');assert.equal(saved[1].type,'All');
+assert.equal(normalizeSavedViews([{id:'bad',name:'',query:'x'}]).length,0);
+state={...state,settings:{...state.settings,savedViews:saved}};
+const imported=validateImport(state);assert.deepEqual(imported.settings.savedViews,saved);
+const backup=await createBackupPackage(state);const restored=parseBackupPackage(JSON.stringify(backup)).state;
+assert.deepEqual(restored.settings.savedViews,saved);
+const changed=updateItem(restored,night.id,{status:'Completed'});assert.equal(queryLibrary(createLibraryIndex(changed),{query:'type:game is:completed'}).items.length,1);
+const injection=normalizeSavedViews([{id:'2',name:'<img src=x onerror=alert(1)>',query:'test'}]);assert.equal(injection.length,1); // rendering must HTML-escape names
+console.log('PASS: Library Lens exact/exclusion/operator queries, accent matching, logged time, sorting, conservative duplicate review, import/backup/restore, evolving filters');

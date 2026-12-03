@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+site/
+.planning/
+.playwright-cli/
+vastbound/data/
+vastbound/.playwright-cli/
+vastbound/vb-*.png
+vastbound/vastbound-home*.png

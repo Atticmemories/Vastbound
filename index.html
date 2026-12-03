@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#10131a"><meta name="description" content="Vastbound is a free, private, customizable home for your games, films, books, anime, TV, manga, comics, music, podcasts and audiobooks."><link rel="icon" href="./favicon.svg" type="image/svg+xml"><link rel="manifest" href="./manifest.webmanifest">
+<title>Vastbound — Your personal media archive</title>
+<link rel="stylesheet" href="./src/styles.css">
+</head>
+<body data-theme="obsidian" data-density="cozy">
+<div class="app-shell">
+  <aside class="sidebar" aria-label="Primary navigation">
+    <div class="brand"><span class="brandmark" aria-hidden="true">✧</span><span>VAST<em>BOUND</em><small>EVERY WORLD. YOUR WAY.</small></span></div>
+    <p class="side-kicker">EXPLORE</p>
+    <nav id="navigation">
+      <button class="nav-link selected" data-page="home" aria-label="Overview" title="Overview"><span class="nav-icon">⌂</span>Overview</button>
+      <button class="nav-link" data-page="library" aria-label="My library" title="My library"><span class="nav-icon">▤</span>My library <span id="side-count" class="nav-count">0</span></button>
+      <button class="nav-link" data-page="explore" aria-label="Explore long media lists" title="Explore"><span class="nav-icon">◉</span>Explore atlas</button>
+      <button class="nav-link" data-page="catalog" aria-label="Catalog search" title="Catalog search"><span class="nav-icon">⌕</span>Find media</button>
+      <button class="nav-link" data-page="shelves" aria-label="My shelves" title="My shelves"><span class="nav-icon">▦</span>My shelves</button>
+      <button class="nav-link" data-page="insights" aria-label="Insights" title="Insights"><span class="nav-icon">▥</span>Insights</button>
+      <button class="nav-link" data-page="vault" aria-label="Trophy vault" title="Trophy vault"><span class="nav-icon">✧</span>Trophy vault</button>
+      <button class="nav-link" data-page="studio" aria-label="Appearance studio" title="Appearance studio"><span class="nav-icon">⚙</span>Appearance studio</button>
+    </nav>
+    <div class="side-footer"><div class="local-pill"><span class="local-dot"></span> Private · Local browser</div><p>No accounts. No developer API keys.<br>Your library stays in this browser.</p><span class="version">VASTBOUND · DEV 0.16</span></div>
+  </aside>
+  <div class="main-area">
+    <header class="topbar"><div class="mobile-wordmark">✦ VASTBOUND</div><label class="global-search"><span aria-hidden="true">⌕</span><input id="global-search" type="search" placeholder="Search your collection…" aria-label="Search library" autocomplete="off"><kbd>/</kbd></label><div class="top-actions"><span class="top-badge">OFFLINE-FIRST ALPHA</span><button id="add-top" class="btn btn-primary"><span>⌕</span> Discover</button></div></header>
+    <main id="page-content" tabindex="-1"></main>
+  </div>
+</div>
+<dialog id="media-dialog" class="modal"><form id="media-form" method="dialog" novalidate><div class="modal-head"><div><p class="eyebrow">YOUR COLLECTION</p><h2 id="form-heading">Add a title</h2></div><button type="button" class="icon-button" data-close="media-dialog" aria-label="Close">×</button></div><div class="modal-fields"><label class="field wide">Title<input name="title" type="text" maxlength="160" placeholder="What did you discover?" required></label><label class="field">Media type<select name="type"><option>Movie</option><option>TV</option><option>Anime</option><option>Manga</option><option>Game</option><option>Book</option><option>Comic</option><option>Music</option><option>Podcast</option><option>Audiobook</option></select></label><label class="field">Status<select name="status"><option>Planning</option><option>In progress</option><option>Completed</option><option>Paused</option><option>Dropped</option></select></label><label class="field wide">Genres <span class="field-hint">comma-separated</span><input name="genre" maxlength="70" placeholder="Mystery, Adventure, Fantasy"></label><label class="field">Rating <span class="field-hint">0–10; optional</span><input type="number" name="rating" min="0" max="10" step="0.1" placeholder="—"></label><label class="field">Progress <span class="field-hint">0–100%</span><input type="number" name="progress" min="0" max="100" step="1" value="0"></label><label class="field wide">Shelves <span class="field-hint">comma-separated; make your own collections</span><input name="shelves" maxlength="160" placeholder="Comfort worlds, Weekend queue, Favorites"></label>
+<label class="field wide">Personal tags <span class="field-hint">comma-separated</span><input name="tags" maxlength="180" placeholder="Cozy, Rewatch, Masterpiece"></label>
+<label class="field wide check-field"><input name="favorite" type="checkbox"> <span>Keep close to heart (favorite)</span></label>
+<label class="field">Current progress <span class="field-hint">optional</span><input name="progressCurrent" type="number" min="0" max="1000000" placeholder="12"></label>
+<label class="field">Total units <span class="field-hint">optional</span><input name="progressTotal" type="number" min="1" max="1000000" placeholder="24"></label>
+<label class="field">Progress unit <select name="progressUnit"><option>episodes</option><option>chapters</option><option>volumes</option><option>pages</option><option>hours</option><option>tracks</option><option>issues</option><option>levels</option><option selected>custom</option></select></label>
+<label class="field wide">Release date <span class="field-hint">optional; for your New releases section</span><input type="date" name="releaseDate"></label><label class="field wide">Personal note<textarea name="note" rows="2" maxlength="500" placeholder="A memory, a thought, or just why it matters…"></textarea></label></div><p id="catalog-source-info" class="helper" hidden></p><p id="form-error" class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="btn btn-muted btn-danger" id="delete-title" data-action="delete" hidden>Delete title</button><button type="button" class="btn btn-muted" data-close="media-dialog">Cancel</button><button class="btn btn-primary" type="submit">Save to library</button></div></form></dialog>
+<dialog id="session-dialog" class="modal"><form id="session-form" method="dialog"><div class="modal-head"><div><p class="eyebrow">PERSONAL ACTIVITY</p><h2>Log a session</h2></div><button type="button" class="icon-button" data-close="session-dialog">×</button></div><p class="muted" id="session-title">Track time you actually spent with a title.</p><label class="field">Session date<input name="sessionDate" type="date" required></label><label class="field">Minutes<input name="minutes" type="number" min="1" max="1440" value="45" required></label><p class="helper">Hours shown in Insights come only from sessions you explicitly log, never guessed from completion status.</p><p id="session-error" class="form-error" role="alert"></p><div class="modal-actions"><button type="button" class="btn btn-muted" data-close="session-dialog">Cancel</button><button class="btn btn-primary" type="submit">Log session</button></div></form></dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script type="module" src="./src/app.mjs"></script>
+<script>if((location.protocol==='https:'||location.hostname==='localhost')&&'serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').catch(()=>{});}</script>
+</body>
+</html>

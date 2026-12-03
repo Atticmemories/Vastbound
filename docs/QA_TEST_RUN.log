@@ -1,0 +1,44 @@
+RUN tests/appearance_portability.test.mjs
+PASS: independent theme export/import, no personal data leakage, validation and collection preservation
+RUN tests/core.test.mjs
+PASS: 19 domain assertions (tracking, persistence schema, stats, rewards, exports).
+RUN tests/home.test.mjs
+PASS: homepage layout, filtering, offline recommendations, release dates and sessions.
+RUN tests/personalization.test.mjs
+PASS: opt-in automation idempotence, completion/rating/new triggers, discovery preferences, disabled mode, import/export
+RUN tests/release_domain.test.mjs
+PASS: advanced domain assertions — bulk edits, honest completion dates, CSV, annual recaps, session corrections, themes and import
+RUN tests/service_worker_policy.test.mjs
+PASS: service worker caches only its allowlisted application shell, not private/API or tokenized requests
+RUN tests/storage_contract.test.mjs
+PASS: simulated IndexedDB atomic revision checks, legacy migration, snapshot recovery, and fallback storage
+RUN tests/storage_fallback.test.mjs
+PASS: fallback stale-tab detection and no overwrite of prior saved data
+RUN tests/vastbound.test.mjs
+PASS: Vastbound data schema, progress units, shelving, rewards, analytics, migration, import validation.
+RUN tests/browser_failure.py
+drag order: ['for-you', 'because', 'continue', 'most-time', 'new-releases', 'recent', 'vault-preview']
+PASS: drag layout, keyboard search, XSS escaping, validation, quota failure without false save
+RUN tests/browser_large_library.py
+PASS: 135-item pagination, bounded DOM, cross-page selection, table paging, sorting, search and zero browser exceptions
+RUN tests/browser_personalization.py
+PASS: personalization opt-out, genre controls, disabled-by-default rule, rule activation, cross-view favorite, backup reminder, reload and 320/390px layout
+RUN tests/browser_release.py
+correcting
+corrected click
+waiting corrected stats
+corrected stats
+toggling edit insights
+moving insight
+toggling edit insights
+go studio
+saving theme
+saved theme
+history
+history done
+PASS: standalone reload, filters, bulk edits, session correction, insight layouts, presets
+PASS: 390px responsive viewport
+RUN tests/browser_smoke.py
+Desktop errors: []
+Mobile width: 390 viewport 390
+PASS: browser UI smoke test, persistence, shelves, favorites, progress, session stats, appearance, responsive layout.

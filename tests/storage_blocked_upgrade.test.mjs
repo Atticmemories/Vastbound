@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {openRepository} from '../src/storage.mjs';
+let closed=0,writes=0;
+globalThis.location={origin:'https://vastbound.test',protocol:'https:'};
+globalThis.localStorage={getItem:()=>null,setItem:()=>{writes++;}};
+const database={close(){closed++;},objectStoreNames:{contains:()=>true}};
+globalThis.indexedDB={open(){const req={result:database,onblocked:null,onsuccess:null,onerror:null,onupgradeneeded:null};queueMicrotask(()=>{req.onblocked?.();queueMicrotask(()=>req.onsuccess?.());});return req;}};
+await assert.rejects(openRepository(),/database could not be opened.*blocked by another open tab/i);
+await new Promise(resolve=>setTimeout(resolve,0));
+assert.equal(closed,1,'late successful blocked open must immediately close its connection');
+assert.equal(writes,0,'must not overwrite fallback during a blocked upgrade');
+console.log('PASS: blocked database upgrade fails closed and closes a later-opened connection without fallback writes');

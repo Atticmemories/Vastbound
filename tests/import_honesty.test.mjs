@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {emptyState,addItem,logSession,validateImport,metrics} from '../src/core.mjs';
+import {createBackupPackage} from '../src/backup.mjs';
+let s=addItem(emptyState(),{title:'Kept intact',type:'Comic'},new Date('2025-04-01T00:00:00Z'));
+s=logSession(s,s.items[0].id,60,new Date('2025-04-02T12:00:00Z'));
+const missing=structuredClone(s);delete missing.items[0].addedAt;
+assert.throws(()=>validateImport(missing),/dates were not invented/);
+const missingId=structuredClone(s);delete missingId.items[0].id;
+assert.throws(()=>validateImport(missingId),/require an ID/);
+const vague=structuredClone(s);vague.events[1].at='3';
+assert.throws(()=>validateImport(vague),/Invalid event timestamp/);
+const rawDate=structuredClone(s);rawDate.events[1].at='2025-04-02';
+assert.throws(()=>validateImport(rawDate),/Invalid event timestamp/);
+const normalized=validateImport(s);
+assert.equal(metrics(normalized,{now:new Date('2025-04-03')}).totalMinutes,60);
+assert.equal(createBackupPackage(normalized).summary.sessions,1);
+console.log('PASS: invalid/missing imported timestamps and IDs are rejected instead of fabricated; valid historical sessions preserved');

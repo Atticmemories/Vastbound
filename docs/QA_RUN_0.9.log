@@ -1,0 +1,104 @@
+Created Vastbound-Open-Me.html (313,993 chars)
+Prepared /site static distribution
+
+[DOMAIN/STORAGE] tests/appearance_portability.test.mjs
+PASS: independent theme export/import, no personal data leakage, validation and collection preservation
+
+[DOMAIN/STORAGE] tests/automation_undo.test.mjs
+PASS: automation before/after audit, rule provenance, reversible changes, manual-edit conflict refusal, backup preservation
+
+[DOMAIN/STORAGE] tests/backup_integrity.test.mjs
+PASS: SHA-256 vectors, Unicode, full history/automation round-trip, legacy compatibility, integrity and metadata tamper rejection
+
+[DOMAIN/STORAGE] tests/catalog.test.mjs
+PASS: keyless provider normalization, attribution, duplicate identity, import, error handling
+
+[DOMAIN/STORAGE] tests/core.test.mjs
+PASS: 19 domain assertions (tracking, persistence schema, stats, rewards, exports).
+
+[DOMAIN/STORAGE] tests/explore.test.mjs
+PASS: search precision, multi-provider Jailer sequel, public art normalization, long pages and honest sources
+PASS: public API directory Gutendex addition, cumulative download ranking, artwork host protection, pagination, library identity
+
+[DOMAIN/STORAGE] tests/home.test.mjs
+PASS: homepage layout, filtering, offline recommendations, release dates and sessions.
+
+[DOMAIN/STORAGE] tests/import_honesty.test.mjs
+PASS: invalid/missing imported timestamps and IDs are rejected instead of fabricated; valid historical sessions preserved
+
+[DOMAIN/STORAGE] tests/large_library_perf.test.mjs
+PASS: 10,000 titles + 40,000 sessions, validated/analysed/checksummed/restored; JSON 7.74 MB; elapsed 1068 ms
+
+[DOMAIN/STORAGE] tests/library_lens.test.mjs
+PASS: Library Lens exact/exclusion/operator queries, accent matching, logged time, sorting, conservative duplicate review, import/backup/restore, evolving filters
+
+[DOMAIN/STORAGE] tests/media_cache.test.mjs
+PASS: bounded metadata cache, TTL eviction, clear, and image host restrictions
+
+[DOMAIN/STORAGE] tests/personalization.test.mjs
+PASS: opt-in automation idempotence, completion/rating/new triggers, discovery preferences, disabled mode, import/export
+
+[DOMAIN/STORAGE] tests/rawg_gateway.test.mjs
+PASS: RAWG optional server integration, source/cover retention, identity conflict, paging, key privacy and fallback
+
+[DOMAIN/STORAGE] tests/release_domain.test.mjs
+PASS: advanced domain assertions — bulk edits, honest completion dates, CSV, annual recaps, session corrections, themes and import
+
+[DOMAIN/STORAGE] tests/service_worker_policy.test.mjs
+PASS: service worker caches only its allowlisted application shell, not private/API or tokenized requests
+
+[DOMAIN/STORAGE] tests/storage_blocked_upgrade.test.mjs
+PASS: blocked database upgrade fails closed and closes a later-opened connection without fallback writes
+
+[DOMAIN/STORAGE] tests/storage_contract.test.mjs
+PASS: simulated IndexedDB atomic revision checks, legacy migration, snapshot recovery, and fallback storage
+
+[DOMAIN/STORAGE] tests/storage_failclosed.test.mjs
+PASS: primary IndexedDB error fails closed on hosted origin; only explicit compatibility fallback is allowed
+
+[DOMAIN/STORAGE] tests/storage_fallback.test.mjs
+PASS: fallback stale-tab detection and no overwrite of prior saved data
+
+[DOMAIN/STORAGE] tests/storage_transaction_failure.test.mjs
+PASS: request-error + subsequent transaction-abort does not report a save or leak an unhandled rejection
+
+[DOMAIN/STORAGE] tests/vastbound.test.mjs
+PASS: Vastbound data schema, progress units, shelving, rewards, analytics, migration, import validation.
+PASS: optional RAWG server gateway hides key, sanitizes upstream payload, validates queries and fails safely
+
+[CHROMIUM] tests/browser_5000.py
+PASS: Chromium 5,000 titles / 18,000 sessions rendered paginated grid and table without uncaught exceptions
+
+[CHROMIUM] tests/browser_automation_undo.py
+PASS: browser audit trail shows trigger and safe undo once, preserves reversible event metadata without JS errors
+
+[CHROMIUM] tests/browser_backup.py
+PASS: Chromium UI export, downloaded-file checksum verification, corrupted-file rejection, no mutation on failure, wipe+restore drill
+
+[CHROMIUM] tests/browser_catalog.py
+PASS: catalog lookup, canonical save/rename/reload, XSS escaping, rate limit and honestly unavailable anime source
+PASS: 320px catalog view without horizontal overflow
+PASS: manual-record linking preserves ratings and private notes; no private data in catalog requests
+
+[CHROMIUM] tests/browser_explore.py
+PASS: Explore 60 items, 3 layouts, posters, canonical save, Jailer sequel, library sync
+PASS: Explore 320px category scrolling and poster grid without horizontal overflow
+
+[CHROMIUM] tests/browser_failure.py
+drag order: ['for-you', 'because', 'continue', 'most-time', 'new-releases', 'recent', 'vault-preview']
+PASS: drag layout, keyboard search, XSS escaping, validation, quota failure without false save
+
+[CHROMIUM] tests/browser_game_gateway.py
+PASS: browser game gateway search, source-credit link, artwork persistence, detail platforms and approved crest
+PASS: 320px Appearance Studio brand preview without overflow
+
+[CHROMIUM] tests/browser_large_library.py
+PASS: 135-item pagination, bounded DOM, cross-page selection, table paging, sorting, search and zero browser exceptions
+
+[CHROMIUM] tests/browser_library_lens.py
+PASS: Library Lens browser workflow, phrase filtering, living views, 110-title bulk, safe duplicate suggestions, persisted views, 320px no overflow
+
+[CHROMIUM] tests/browser_personalization.py
+PASS: personalization opt-out, genre controls, disabled-by-default rule, rule activation, cross-view favorite, backup reminder, reload and 320/390px layout
+
+[CHROMIUM] tests/browser_release.py

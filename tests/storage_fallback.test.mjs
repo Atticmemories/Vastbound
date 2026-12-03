@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {openRepository,STORAGE_KEY} from '../src/storage.mjs';
+import {addItem} from '../src/core.mjs';
+delete globalThis.indexedDB;
+const store=new Map();
+globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
+const a=await openRepository();const b=await openRepository();
+assert.equal(a.mode,'localStorage');
+await a.repo.commit(addItem(a.state,{title:'First session',type:'Book'}));
+await assert.rejects(b.repo.commit(addItem(b.state,{title:'Stale session',type:'Movie'})),/different tab/);
+assert.equal(JSON.parse(store.get(STORAGE_KEY)).items.length,1,'no silent loss of previously saved title');
+const bLatest=await b.repo.read();
+await b.repo.commit(addItem(bLatest.state,{title:'Updated session',type:'Movie'}));
+assert.equal((await a.repo.read()).state.items.length,2);
+assert.equal(JSON.parse(store.get(STORAGE_KEY)).items.length,2);
+console.log('PASS: fallback stale-tab detection and no overwrite of prior saved data');

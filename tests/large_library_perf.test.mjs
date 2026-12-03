@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {emptyState,validateImport,metrics,annualRecap} from '../src/core.mjs';
+import {createBackupPackage,parseBackupPackage} from '../src/backup.mjs';
+const started=performance.now();
+const n=10000,events=40000,types=['Movie','TV','Anime','Manga','Game','Book','Comic','Music'];
+const state=emptyState();
+for(let i=0;i<n;i++)state.items.push({id:'large-'+i,title:'Title '+i,type:types[i%types.length],status:i%4===0?'Completed':'In progress',genre:'Fantasy',rating:i%3===0?8:null,progress:10,progressCurrent:null,progressTotal:null,progressUnit:'custom',favorite:false,shelves:'',tags:'',note:'',releaseDate:'',addedAt:'2026-01-01T00:00:00.000Z',updatedAt:'2026-01-01T00:00:00.000Z'});
+for(let i=0;i<events;i++)state.events.push({id:'event-'+i,itemId:'large-'+i%n,action:'session',at:'2026-01-03T12:30:00.000Z',minutes:25});
+const checked=validateImport(state);
+assert.equal(checked.items.length,n);assert.equal(checked.events.length,events);
+assert.equal(metrics(checked,{now:new Date('2027-01-01')}).totalMinutes,events*25);
+assert.equal(annualRecap(checked,2026).sessions,events);
+const pack=createBackupPackage(checked);
+const encoded=JSON.stringify(pack);
+const restored=parseBackupPackage(encoded);
+assert.equal(restored.state.items.length,n);
+assert.equal(restored.state.events.length,events);
+console.log('PASS: 10,000 titles + 40,000 sessions, validated/analysed/checksummed/restored; JSON',Math.round(encoded.length/1e6*100)/100,'MB; elapsed',Math.round(performance.now()-started),'ms');

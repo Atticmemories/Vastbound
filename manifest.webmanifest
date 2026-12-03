@@ -1,0 +1,12 @@
+{
+  "id": "./",
+  "name": "Vastbound — Every world. Your way.",
+  "short_name": "Vastbound",
+  "description": "Your own private, customizable library for everything you watch, read, play and remember.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101319",
+  "theme_color": "#101319",
+  "icons": [{"src":"./favicon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}

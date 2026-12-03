@@ -1,0 +1,17 @@
+services:
+  vastbound:
+    build: .
+    container_name: vastbound
+    ports:
+      - "8337:8337"
+    volumes:
+      - ./data:/data
+    environment:
+      # Optional: set to any token string to require it on API calls.
+      # Leave unset for trusted LAN use (like Jellyfin without reverse proxy).
+      - AUTH_TOKEN=${AUTH_TOKEN:-}
+      # Optional Jellyfin sync defaults (can also be entered in the Sync page):
+      - JELLYFIN_URL=${JELLYFIN_URL:-}
+      - JELLYFIN_TOKEN=${JELLYFIN_TOKEN:-}
+      - JELLYFIN_USER_ID=${JELLYFIN_USER_ID:-}
+    restart: unless-stopped

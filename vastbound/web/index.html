@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vastbound</title>
+<meta name="description" content="Your private media universe — track, earn, discover.">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app" class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="#/library">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 3h4v18H4zM10 3h3l7 18h-3.4L10 7.8z" fill="currentColor"/></svg>
+      <span>Vastbound</span>
+    </a>
+    <nav class="nav">
+      <a href="#/library" data-nav="library">Library</a>
+      <a href="#/add" data-nav="add">Add</a>
+      <a href="#/stats" data-nav="stats">Statistics</a>
+      <a href="#/achievements" data-nav="achievements">Records</a>
+      <a href="#/integrations" data-nav="integrations">Sync</a>
+      <a href="#/settings" data-nav="settings">Settings</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div id="profile-mini" class="profile-mini"></div>
+    </div>
+  </aside>
+  <main id="main" class="main" tabindex="-1"></main>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="unlock-overlay" class="unlock-overlay" hidden>
+  <div class="unlock-card" id="unlock-card"></div>
+</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

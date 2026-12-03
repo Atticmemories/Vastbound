@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import {searchProviders,federatedSearch} from '../src/multi_search.mjs';
+import {parseGoogleBooksPage,parseKitsuPage,parseTmdbPage,parseMusicBrainzPage,parseWikidataPage} from '../src/explore.mjs';
+import {catalogEntry,normalizeCatalogSource,catalogUrl} from '../src/catalog.mjs';
+const ok=data=>({ok:true,status:200,json:async()=>data});
+const bookGoogle={totalItems:2,items:[{id:'G_abc12',volumeInfo:{title:'The Wind Library',authors:['Mira K.'],publishedDate:'2009-04',categories:['Fantasy'],imageLinks:{thumbnail:'http://books.google.com/books/content?id=x'}}},{id:'G_abc13',volumeInfo:{title:'The Wind Library Vol 2',authors:['Mira K.']}}]};
+const google=parseGoogleBooksPage(bookGoogle,'Book',0);
+assert.equal(google.rows.length,2);assert.equal(google.rows[0].poster,'https://books.google.com/books/content?id=x');
+assert.equal(google.hasMore,false);assert.equal(catalogEntry(google.rows[0]).source.provider,'googlebooks');
+assert.equal(catalogUrl(google.rows[0]),'https://books.google.com/books?id=G_abc12');
+const kitsuData={meta:{count:2},links:{next:'https://kitsu.app/api/edge/anime?page[offset]=20'},data:[{id:'12345',attributes:{canonicalTitle:'Cowboy Bebop',posterImage:{small:'https://media.kitsu.app/images/a.jpg'},episodeCount:26,startDate:'1998-01-01'}}]};
+const kitsu=parseKitsuPage(kitsuData,'Anime');assert.equal(kitsu.rows.length,1);assert.equal(kitsu.rows[0].progressTotal,26);assert.equal(kitsu.hasMore,true);assert.equal(catalogEntry(kitsu.rows[0]).source.provider,'kitsu');
+assert.ok(normalizeCatalogSource(kitsu.rows[0]).poster);
+const tmdb=parseTmdbPage({page:1,total_pages:2,total_results:21,results:[{id:51,title:'Jailer 2',release_date:'2026-12-24',poster_path:'/abcdef.jpg',overview:'Tamil film'}]});
+assert.equal(tmdb.rows.length,1);assert.equal(tmdb.rows[0].title,'Jailer 2');assert.equal(tmdb.hasMore,true);assert.ok(tmdb.rows[0].poster.includes('image.tmdb.org'));assert.equal(catalogEntry(tmdb.rows[0]).source.provider,'tmdb');
+const mbid='0e31f96c-9e3e-4d45-a954-6974d6248215';
+const mb=parseMusicBrainzPage({'release-group-count':1,'release-groups':[{id:mbid,title:'Moonlight', 'artist-credit':[{name:'Aurora'}]}]});
+assert.equal(mb.rows[0].creator,'Aurora');assert.equal(catalogEntry(mb.rows[0]).source.provider,'musicbrainz');
+assert.equal(parseWikidataPage({search:[{id:'Q101',label:'Cowboy Bebop',description:'Japanese anime television series'}]},'Anime').rows.length,1);
+for(const [category,atLeast] of Object.entries({Book:3,Comic:3,Manga:4,Anime:2,Movie:2,TV:2,Music:2}))assert.ok(searchProviders(category).length>=atLeast,category);
+assert.equal(searchProviders('Movie',{metadataGateway:'/api/catalog/metadata'}).length,3);
+assert.equal(searchProviders('TV',{metadataGateway:'/api/catalog/metadata'}).length,3);
+assert.equal(searchProviders('Music',{metadataGateway:'/api/catalog/metadata'}).length,3);
+assert.equal(searchProviders('Movie',{metadataGateway:'https://evil.example/?key=x'}).length,2);
+const calls=[];
+const book=await federatedSearch({category:'Book',query:'Wind Library',fetchImpl:async url=>{
+ calls.push(url);
+ if(String(url).includes('openlibrary'))return ok({numFound:1,docs:[{key:'/works/OL123W',title:'The Wind Library'}]});
+ if(String(url).includes('googleapis'))return ok(bookGoogle);
+ if(String(url).includes('gutendex'))return ok({count:1,next:null,results:[{id:999,title:'The Wind Library',authors:[],formats:{}}]});
+ throw Error('unexpected '+url);
+}});
+assert.equal(calls.length,3);assert.equal(book.rows.length,4);assert.equal(book.hasMore,false);
+assert.equal(new Set(book.rows.map(x=>x.provider)).size,3);
+const movie=await federatedSearch({category:'Movie',query:'Jailer',metadataGateway:'/api/catalog/metadata',fetchImpl:async url=>{
+ if(String(url).includes('itunes.apple.com'))return ok({results:[{trackId:1,trackName:'Jailer'}]});
+ if(String(url).includes('wikidata.org'))return {ok:false,status:429,json:async()=>({})};
+ if(String(url).startsWith('/api/catalog/metadata'))return ok({page:1,total_pages:1,total_results:2,results:[{id:10,title:'Jailer'},{id:11,title:'Jailer 2'}]});
+ throw Error('unexpected '+url);
+}});
+assert.equal(movie.rows.length,3);assert.equal(movie.sources.wikidata.status,'error');assert.equal(movie.sources.tmdb.status,'done');assert.equal(movie.hasMore,true);
+let retry=await federatedSearch({category:'Movie',query:'Jailer',previous:movie,metadataGateway:'/api/catalog/metadata',fetchImpl:async url=>{
+ assert.match(url,/wikidata/);return ok({search:[{id:'Q12',label:'Jailer 2',description:'2026 Tamil film'}]});
+}});
+assert.equal(retry.rows.length,4);assert.equal(retry.hasMore,false);
+console.log('PASS: multi-source expansion, three independent book catalogs, anime and music normalization, optional secure TMDB, partial results and independent source retry');

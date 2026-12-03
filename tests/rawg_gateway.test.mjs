@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import {parseRawgPage,browseExplore,validGameGateway,validateExploreImage} from '../src/explore.mjs';
+import {catalogEntry,catalogUrl,normalizeCatalogSource,matchSavedCatalogItem} from '../src/catalog.mjs';
+import {emptyState,addItem,updateItem,validateImport} from '../src/core.mjs';
+const page={count:124,next:'https://api.rawg.io/api/games?page=2&key=REDACTED',results:[
+ {id:42,slug:'outer-wilds',name:'Outer Wilds',released:'2019-05-28',background_image:'https://media.rawg.io/media/games/covers/ow.jpg',genres:[{name:'Adventure'},{name:'Puzzle'}],platforms:[{platform:{name:'PC'}},{platform:{name:'PlayStation 5'}}]},
+ {id:43,slug:'outer-worlds',name:'The Outer Worlds',released:'2019-10-25',background_image:'https://media.rawg.io/media/games/covers/tow.jpg',genres:[{name:'RPG'}],platforms:[]}]};
+const parsed=parseRawgPage(page);
+assert.equal(parsed.rows.length,2);assert.equal(parsed.hasMore,true);assert.equal(parsed.total,124);
+assert.equal(parsed.rows[0].platforms,'PC, PlayStation 5');
+assert.equal(parsed.rows[0].poster,'https://media.rawg.io/media/games/covers/ow.jpg');
+assert.equal(catalogUrl(parsed.rows[0]),'https://rawg.io/games/outer-wilds');
+assert.equal(validateExploreImage('https://media.rawg.io/media/games/foo.png'),'https://media.rawg.io/media/games/foo.png');
+assert.equal(validateExploreImage('https://malicious.io/secret.jpg'),'');
+const first=catalogEntry(parsed.rows[0]);assert.equal(first.source.slug,'outer-wilds');assert.equal(first.source.platforms,'PC, PlayStation 5');
+const original=addItem(emptyState(),first);
+const updated=updateItem(original,original.items[0].id,{title:'Outer Wilds — favorite',rating:'9.5',note:'My journal'});
+const restored=validateImport(JSON.parse(JSON.stringify(updated)));
+assert.equal(restored.items[0].source.poster,parsed.rows[0].poster);
+assert.equal(restored.items[0].source.storeUrl,'https://rawg.io/games/outer-wilds');
+assert.equal(restored.items[0].note,'My journal');
+assert.equal(matchSavedCatalogItem(restored,parsed.rows[0]).id,original.items[0].id);
+assert.equal(normalizeCatalogSource({provider:'rawg',id:'42',slug:'../../foo'}),null);
+assert.equal(normalizeCatalogSource({provider:'rawg',id:'42',slug:'outer-wilds',poster:'https://evil.example/foo.jpg'}).poster,'');
+assert.equal(validGameGateway('https://untrusted.example/api/catalog/games'),false);
+assert.equal(validGameGateway('/api/catalog/games?key=LEAK'),false);
+assert.equal(validGameGateway('/api/catalog/games'),true);
+let requested='';
+const result=await browseExplore({category:'Game',term:'Outer',mode:'search',page:2,gameGateway:'/api/catalog/games',fetchImpl:async url=>{requested=String(url);return {ok:true,json:async()=>page};}});
+assert.equal(result.rows.length,2);assert.equal(result.hasMore,true);
+assert.match(requested,/^\/api\/catalog\/games\?page=2/);
+assert.match(requested,/search=Outer/);
+assert.match(requested,/search_precise=true/);
+assert.doesNotMatch(requested,/key=/);
+const browse=await browseExplore({category:'Game',mode:'popular',page:1,gameGateway:'/api/catalog/games',fetchImpl:async url=>{requested=String(url);return {ok:true,json:async()=>page};}});
+assert.match(requested,/ordering=-added/);assert.equal(browse.rows.length,2);
+const wikidata=await browseExplore({category:'Game',term:'Outer',gameGateway:'/api/catalog/games',fetchImpl:async url=>({ok:url.includes('wikidata'),status:url.includes('wikidata')?200:503,json:async()=>({search:[{id:'Q42',label:'Outer Wilds',description:'2019 video game'}]})})});
+assert.equal(wikidata.rows[0].provider,'wikidata');
+const trending=await browseExplore({category:'Game',mode:'trending',gameGateway:'/api/catalog/games',fetchImpl:async()=>{throw Error('Trending must not fetch');}});
+assert.match(trending.notice,/does not expose a verified/i);
+const absent=await browseExplore({category:'Game',mode:'popular',fetchImpl:async()=>{throw Error('No network permitted without keyless query');}});
+assert.equal(absent.rows.length,0);assert.match(absent.notice,/explicit query/i);
+// A matching text title with a conflicting, existing provider identity is NOT a matched record.
+const mismatched=addItem(emptyState(),catalogEntry({...parsed.rows[0],id:'111',slug:'different-game',title:'Outer Wilds'}));
+assert.equal(matchSavedCatalogItem(mismatched,parsed.rows[0]),null);
+console.log('PASS: RAWG optional server integration, source/cover retention, identity conflict, paging, key privacy and fallback');
