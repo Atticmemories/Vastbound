@@ -21,7 +21,7 @@ class FakeDatabase{
 const fake=new FakeDatabase();
 globalThis.indexedDB={open(){const req={onsuccess:null,onerror:null,onupgradeneeded:null,result:fake};setTimeout(()=>{req.onupgradeneeded?.();req.onsuccess?.();},0);return req;}};
 let previous=addItem(emptyState(),{title:'Old Universe',type:'Book'});
-local.set('universe-lab-local-v1',JSON.stringify(previous));
+local.set('vastbound-local-v1',JSON.stringify(previous));
 const first=await openRepository();
 assert.equal(first.mode,'indexeddb');
 assert.equal(first.state.items.length,1,'migrated legacy library');

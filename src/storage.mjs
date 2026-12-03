@@ -3,7 +3,7 @@
    Neither medium is off-device backup or multi-device sync. */
 import {emptyState,validateImport} from './core.mjs';
 export const STORAGE_KEY='vastbound-local-v1';
-const LEGACY_KEY='universe-lab-local-v1';
+const LEGACY_KEY='vastbound-local-v1';
 const DATABASE='vastbound-records-v2';
 const MAX_HISTORY=12;
 const HISTORY_BYTE_BUDGET=24_000_000;

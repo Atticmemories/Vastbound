@@ -87,6 +87,6 @@ export function parseBackupPackage(input){
   return {state,format:'verified',verified:true,createdAt:dateStamp(obj.createdAt)};
  }
  if(obj.kind)throw new Error('Unrecognized backup format. No data was changed.');
- // Early Universe Lab and Vastbound JSON exports were plain state objects.
+ // Early Vastbound and Vastbound JSON exports were plain state objects.
  return {state:validateImport(obj,{preserveDemo:true}),format:'legacy',verified:false,createdAt:null};
 }

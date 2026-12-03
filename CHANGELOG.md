@@ -82,7 +82,7 @@ New in this release:
 - Improved offline service worker precache coverage for the new database module.
 - Four additional domain/storage and browser test suites; real hosted IndexedDB verification still outstanding.
 
-Earlier versions: Universe Lab v0.2 and Vastbound Alpha 0.3.1 are kept conceptually compatible through the JSON schema version, with newer settings normalized from defaults.
+Earlier versions: Vastbound v0.2 and Vastbound Alpha 0.3.1 are kept conceptually compatible through the JSON schema version, with newer settings normalized from defaults.
 
 ## Development update 0.10 — Multi-source coverage and failover
 - Federated query fanout for every eligible provider and per-provider independent continuation/error reporting. New keyless Google Books, Gutenberg book search, Kitsu anime/manga search (experimental), and additional Wikidata typed searches (TV/anime/manga/comics).

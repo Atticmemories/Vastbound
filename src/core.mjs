@@ -9,7 +9,7 @@ import {normalizeQueues,normalizeDossierDock} from './living_dossier.mjs';
 import {normalizeConnections,setConnectionUpdate,pruneConnections} from './connections.mjs';
 export const TYPES = ['Movie','TV','Anime','Manga','Game','Book','Comic','Music','Podcast','Audiobook'];
 export const STATUSES = ['Planning','In progress','Completed','Paused','Dropped'];
-export const VERSION = 1; // Existing Universe Lab/Vastbound JSON remains importable
+export const VERSION = 1; // Existing Vastbound/Vastbound JSON remains importable
 export const UNITS=['episodes','chapters','volumes','pages','hours','tracks','issues','levels','custom'];
 export const HOME_WIDGETS = [
  {id:'continue',label:'Continue exploring',description:'Your in-progress titles'},

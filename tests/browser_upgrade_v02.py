@@ -16,7 +16,7 @@ with sync_playwright() as p:
  browser=p.chromium.launch(headless=True,executable_path='/usr/bin/chromium',args=['--no-sandbox','--disable-dev-shm-usage'])
  page=browser.new_page(viewport={'width':1280,'height':800})
  errors=[];page.on('pageerror',lambda error: errors.append(str(error)))
- page.evaluate('''(data)=>{let s={'universe-lab-local-v1':JSON.stringify(data)};Object.defineProperty(window,'localStorage',{configurable:true,value:{getItem:k=>s[k]??null,setItem:(k,v)=>s[k]=v,removeItem:k=>delete s[k]}});window.__legacy=s;}''', legacy)
+ page.evaluate('''(data)=>{let s={'vastbound-local-v1':JSON.stringify(data)};Object.defineProperty(window,'localStorage',{configurable:true,value:{getItem:k=>s[k]??null,setItem:(k,v)=>s[k]=v,removeItem:k=>delete s[k]}});window.__legacy=s;}''', legacy)
  page.set_content(html,wait_until='load')
  page.locator('.home-page').wait_for(timeout=15000)
  page.locator('[data-page="library"].nav-link').click()

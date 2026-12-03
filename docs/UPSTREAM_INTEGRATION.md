@@ -2,7 +2,7 @@
 
 ## Evidence and scope
 
-Official public GitHub repository pages and READMEs were reviewed. The complete upstream source archives could **not** be transferred into the current workspace because external source downloads were blocked. **No GitHub fork, upstream checkout, merge or commit has been performed.** The original Universe Lab prototype, now branded Vastbound, is separately authored code; the Alpha 0.3.1 release adds original features without importing upstream source. Do not claim it is upstream-compatible without completing the code review and integration tests below.
+Official public GitHub repository pages and READMEs were reviewed. The complete upstream source archives could **not** be transferred into the current workspace because external source downloads were blocked. **No GitHub fork, upstream checkout, merge or commit has been performed.** The original Vastbound prototype, now branded Vastbound, is separately authored code; the Alpha 0.3.1 release adds original features without importing upstream source. Do not claim it is upstream-compatible without completing the code review and integration tests below.
 
 Upstream sources:
 

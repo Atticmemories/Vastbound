@@ -1,10 +1,10 @@
 # Vastbound 0.5.1 (internal development patch) — verification record
 
-**Status:** The overlay is suitable for development testing over the supplied Universe Lab v0.2 folder. It is **not** a completed or approved public product release.
+**Status:** The overlay is suitable for development testing over the supplied Vastbound v0.2 folder. It is **not** a completed or approved public product release.
 
 ## Grounded upgrade verification
 
-- Confirmed base ZIP `Universe-lab.zip` includes root `Universe-lab/`, with `src/core.mjs`, `src/app.mjs`, `src/styles.css`, and both legacy HTML launch names.
+- Confirmed base ZIP `vastbound.zip` includes root `vastbound/`, with `src/core.mjs`, `src/app.mjs`, `src/styles.css`, and both legacy HTML launch names.
 - Generated a **root-relative overlay ZIP**: the archive does not create a nested top-level project directory and overwrites only enumerated source/entrypoint/documentation files.
 - Extracted the old ZIP into a fresh temporary directory, applied the actual patch on top, verified the SHA-256 file manifest and rebuilt the self-contained HTML successfully.
 - Ensured old shortcuts (`Universe-Lab-Open-Me.html` and `Universe-Lab-v0.2-Open-Me.html`) both launch exactly the same updated bundle as `Vastbound-Open-Me.html` after overlay.
