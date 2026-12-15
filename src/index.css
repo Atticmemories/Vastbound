@@ -1,0 +1,191 @@
+@import "tailwindcss";
+
+:root {
+  --vb-bg: #0c0f15;
+  --vb-surface: #131822;
+  --vb-surface-2: #19202d;
+  --vb-border: rgba(255, 255, 255, 0.08);
+  --vb-border-strong: rgba(255, 255, 255, 0.16);
+  --vb-text: #f3f1eb;
+  --vb-muted: #98a0b3;
+  --vb-accent: #d9a441;
+  --vb-accent-fg: #12100b;
+  --vb-accent-soft: rgba(217, 164, 65, 0.14);
+  --vb-hero-a: #181f2c;
+  --vb-hero-b: #13161f;
+  --vb-radius: 12px;
+  --vb-font-display: 'Fraunces', Georgia, serif;
+  --vb-font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --vb-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--vb-bg);
+  color: var(--vb-text);
+  font-family: var(--vb-font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display {
+  font-family: var(--vb-font-display);
+}
+
+.font-mono-num {
+  font-family: var(--vb-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Handcrafted Living Vector Seal Animations (no AI art — pure SVG + CSS motion) */
+@keyframes vb-orbit-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vb-orbit-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes vb-drift {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translateY(-6px) scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes vb-shimmer-sweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+.vb-animate-orbit {
+  transform-origin: center;
+  animation: vb-orbit-slow 26s linear infinite;
+}
+
+.vb-animate-orbit-rev {
+  transform-origin: center;
+  animation: vb-orbit-reverse 34s linear infinite;
+}
+
+.vb-animate-drift {
+  animation: vb-drift 5.5s ease-in-out infinite;
+}
+
+.vb-foil-sweep {
+  animation: vb-shimmer-sweep 4.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Hide scrollbars cleanly for Media Hub carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom slim scrollbars that respect theme tokens */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--vb-border-strong);
+  border-radius: 999px;
+}
+
+/* Reduced motion support via system or Appearance Studio override */
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Couch / Remote Navigation Mode: crisp, high-visibility spatial focus rings */
+[data-couch-mode="true"] button:focus,
+[data-couch-mode="true"] a:focus,
+[data-couch-mode="true"] input:focus,
+[data-couch-mode="true"] select:focus,
+[data-couch-mode="true"] textarea:focus,
+[data-couch-mode="true"] [tabindex]:focus {
+  outline: 3px solid var(--vb-accent) !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 6px var(--vb-accent-soft) !important;
+}
+
+/* Tactile Surface Atmosphere Overlays (35mm Film Grain / Archival Paper) */
+[data-texture="film-grain"] body::after,
+[data-texture="paper-grain"] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+}
+
+[data-texture="film-grain"] body::after {
+  opacity: 0.045;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+[data-texture="paper-grain"] body::after {
+  opacity: 0.055;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.45' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
+}
+
+

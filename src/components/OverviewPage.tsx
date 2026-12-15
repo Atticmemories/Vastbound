@@ -1,0 +1,1283 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Crown,
+  Dices,
+  Eye,
+  EyeOff,
+  Film,
+  Heart,
+  LayoutGrid,
+  Plus,
+  Quote,
+  Shuffle,
+  SlidersHorizontal,
+  Sparkles,
+  Timer,
+} from 'lucide-react';
+import {
+  HOME_WIDGET_META,
+  computeHeadlineMetrics,
+  evaluateAchievements,
+  formatMinutes,
+  formatRatingCompact,
+  getBecauseYouLoved,
+  getOverviewNarrative,
+  getPickedForUniverse,
+  type IdeaSuggestion,
+} from '../lib/core';
+import {
+  MEDIA_TYPES,
+  type AchievementResult,
+  type AppearanceSettings,
+  type HomeWidgetId,
+  type LayoutMode,
+  type MediaType,
+  type PageId,
+  type VastboundState,
+  type WorldItem,
+} from '../types/vastbound';
+import { PosterArt } from './PosterArt';
+import { TrophyCardArt } from './TrophyCardArt';
+import { TonightPickPanel } from './TonightPickPanel';
+
+interface OverviewPageProps {
+  state: VastboundState;
+  onOpenWorld: (world: WorldItem) => void;
+  onLogSession: (world: WorldItem) => void;
+  onStartTimer: (world: WorldItem) => void;
+  onQuickStepProgress: (world: WorldItem) => void;
+  onQuickUpdateWorld?: (world: WorldItem, patch: Partial<WorldItem>) => void;
+  onAddIdea: (idea: IdeaSuggestion) => void;
+  onNavigate: (page: PageId) => void;
+  onUpdateSettings: (patch: Partial<AppearanceSettings>) => void;
+  onOpenAddManual: () => void;
+  onInspectAchievement: (ach: AchievementResult) => void;
+}
+
+const LAYOUT_OPTIONS: Array<{ id: LayoutMode; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'cinematic', label: 'Cinematic Stage', icon: Film },
+  { id: 'editorial', label: 'Editorial Journal', icon: BookOpen },
+  { id: 'hub', label: 'Media Hub', icon: LayoutGrid },
+];
+
+const CarouselShelf: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const scrollBy = (dx: number) => {
+    scrollerRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
+  };
+  return (
+    <div className="group/shelf relative">
+      <button
+        onClick={() => scrollBy(-420)}
+        aria-label="Scroll shelf left"
+        className="hidden md:flex absolute -left-3 top-1/3 z-20 h-9 w-9 items-center justify-center rounded-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/95 text-[var(--vb-text)] opacity-0 shadow-lg backdrop-blur-sm transition-opacity group-hover/shelf:opacity-100 hover:border-[var(--vb-accent)]"
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+      <div
+        ref={scrollerRef}
+        className="no-scrollbar flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2"
+      >
+        {children}
+      </div>
+      <button
+        onClick={() => scrollBy(420)}
+        aria-label="Scroll shelf right"
+        className="hidden md:flex absolute -right-3 top-1/3 z-20 h-9 w-9 items-center justify-center rounded-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/95 text-[var(--vb-text)] opacity-0 shadow-lg backdrop-blur-sm transition-opacity group-hover/shelf:opacity-100 hover:border-[var(--vb-accent)]"
+      >
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </div>
+  );
+};
+
+export const OverviewPage: React.FC<OverviewPageProps> = ({
+  state,
+  onOpenWorld,
+  onLogSession,
+  onStartTimer,
+  onQuickStepProgress,
+  onQuickUpdateWorld,
+  onAddIdea,
+  onNavigate,
+  onUpdateSettings,
+  onOpenAddManual,
+  onInspectAchievement,
+}) => {
+  const [editingLayout, setEditingLayout] = useState(false);
+  const [dealerOpen, setDealerOpen] = useState(false);
+  const [editingHall, setEditingHall] = useState(false);
+  const [memoryIndex, setMemoryIndex] = useState(0);
+  const { settings } = state;
+  const layoutMode = settings.layoutMode || 'cinematic';
+  const ratingScale = settings.ratingScale || 'decimal10';
+
+  const metrics = useMemo(() => computeHeadlineMetrics(state), [state]);
+  const narrative = useMemo(() => getOverviewNarrative(state, settings.tone), [state, settings.tone]);
+  const achievements = useMemo(() => evaluateAchievements(state), [state]);
+
+  // Hall of Fame: up to 4 explicitly pinned worlds (falls back to top favorites if user hasn't curated yet)
+  const hallOfFameWorlds = useMemo(() => {
+    const pinned = state.items.filter((i) => i.hallOfFame);
+    if (pinned.length > 0) return pinned.slice(0, 4);
+    return state.items
+      .filter((i) => i.favorite)
+      .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
+      .slice(0, 4);
+  }, [state.items]);
+
+  // Archive Memory Echo: surfaces real quotes, reflections, or revisit notes from the user's own archive
+  const archiveMemories = useMemo(() => {
+    const out: Array<{ world: WorldItem; text: string; context: string }> = [];
+    for (const item of state.items) {
+      if (item.memorableQuote?.trim()) {
+        out.push({
+          world: item,
+          text: item.memorableQuote.trim(),
+          context: item.completedAt ? `Stamped ${item.completedAt.slice(0, 10)}` : 'Stamped memory',
+        });
+      }
+      if (item.note?.trim()) {
+        out.push({
+          world: item,
+          text: item.note.trim(),
+          context: item.withWho ? `With ${item.withWho}` : 'Personal reflection',
+        });
+      }
+      for (const rev of item.revisits || []) {
+        if (rev.note?.trim()) {
+          out.push({
+            world: item,
+            text: rev.note.trim(),
+            context: `Revisited ${rev.date}`,
+          });
+        }
+      }
+      for (const mem of item.scrapbook || []) {
+        if (mem.kind === 'quote' && mem.content?.trim()) {
+          out.push({
+            world: item,
+            text: mem.content.trim(),
+            context: mem.timestampLabel ? `Scrapbook · ${mem.timestampLabel}` : 'Scrapbook quote',
+          });
+        }
+      }
+    }
+    return out;
+  }, [state.items]);
+
+  const activeMemory =
+    archiveMemories.length > 0 ? archiveMemories[memoryIndex % archiveMemories.length] : null;
+
+  const focusedItems = useMemo(() => {
+    if (settings.homeFocus === 'All') return state.items;
+    return state.items.filter((i) => i.type === settings.homeFocus);
+  }, [state.items, settings.homeFocus]);
+
+  // Spotlight world for Cinematic Stage hero
+  const spotlightWorld = useMemo(() => {
+    return (
+      focusedItems.find((i) => i.status === 'In progress' && i.poster) ||
+      focusedItems.find((i) => i.status === 'In progress') ||
+      focusedItems.find((i) => i.favorite) ||
+      focusedItems[0] ||
+      null
+    );
+  }, [focusedItems]);
+
+  const continueItems = useMemo(
+    () =>
+      focusedItems
+        .filter((i) => i.status === 'In progress')
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, layoutMode === 'hub' ? 10 : settings.homeCards),
+    [focusedItems, settings.homeCards, layoutMode]
+  );
+
+  const pickedIdeas = useMemo(
+    () => getPickedForUniverse(state, layoutMode === 'hub' ? 8 : settings.homeCards),
+    [state, settings.homeCards, layoutMode]
+  );
+  const becauseMatch = useMemo(() => getBecauseYouLoved(state), [state]);
+
+  const mostTimeWorlds = useMemo(() => {
+    const minutesById = new Map<string, number>();
+    for (const ev of state.events) {
+      if (ev.action === 'session' && ev.minutes) {
+        minutesById.set(ev.itemId, (minutesById.get(ev.itemId) || 0) + ev.minutes);
+      }
+    }
+    return focusedItems
+      .map((item) => ({ item, minutes: minutesById.get(item.id) || 0 }))
+      .filter((x) => x.minutes > 0)
+      .sort((a, b) => b.minutes - a.minutes)
+      .slice(0, 4);
+  }, [focusedItems, state.events]);
+
+  const releaseItems = useMemo(
+    () =>
+      focusedItems
+        .filter((i) => Boolean(i.releaseDate))
+        .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate))
+        .slice(0, layoutMode === 'hub' ? 8 : settings.homeCards),
+    [focusedItems, settings.homeCards, layoutMode]
+  );
+
+  const recentItems = useMemo(
+    () =>
+      [...focusedItems]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, layoutMode === 'hub' ? 10 : settings.homeCards),
+    [focusedItems, settings.homeCards, layoutMode]
+  );
+
+  const closestMilestones = useMemo(() => {
+    const inProgress = achievements
+      .filter((a) => !a.unlocked)
+      .sort((a, b) => b.progress / b.goal - a.progress / a.goal);
+    const unlocked = achievements.filter((a) => a.unlocked);
+    return [...unlocked.slice(0, 2), ...inProgress.slice(0, 2)].slice(0, 4);
+  }, [achievements]);
+
+  const moveWidget = (id: HomeWidgetId, dir: -1 | 1) => {
+    const order = [...settings.homeOrder];
+    const idx = order.indexOf(id);
+    const nextIdx = idx + dir;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= order.length) return;
+    [order[idx], order[nextIdx]] = [order[nextIdx], order[idx]];
+    onUpdateSettings({ homeOrder: order });
+  };
+
+  const toggleWidgetVisibility = (id: HomeWidgetId) => {
+    const hidden = new Set(settings.homeHidden);
+    if (hidden.has(id)) hidden.delete(id);
+    else hidden.add(id);
+    onUpdateSettings({ homeHidden: Array.from(hidden) });
+  };
+
+  // Frameless theatrical poster slab used across Cinematic & Hub modes
+  const renderTheatricalWorldCard = (world: WorldItem, inCarousel = false) => (
+    <article
+      key={world.id}
+      className={`group flex flex-col ${inCarousel ? 'w-[185px] sm:w-[205px] shrink-0 snap-start' : 'min-w-0'}`}
+    >
+      <div
+        className="relative aspect-[2/3] w-full overflow-hidden bg-[var(--vb-surface)] transition-transform duration-200 group-hover:-translate-y-1"
+        style={{
+          borderRadius: 'var(--vb-radius)',
+          boxShadow: '0 10px 26px rgba(0,0,0,0.28)',
+        }}
+      >
+        <button
+          onClick={() => onOpenWorld(world)}
+          className="block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)]"
+        >
+          <PosterArt
+            src={world.poster}
+            title={world.title}
+            type={world.type}
+            year={world.year}
+            className="h-full w-full"
+          />
+        </button>
+
+        {/* Bottom progress hairline embedded cleanly into poster edge */}
+        {world.progress > 0 && world.status !== 'Completed' && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/50">
+            <div className="h-full bg-[var(--vb-accent)]" style={{ width: `${world.progress}%` }} />
+          </div>
+        )}
+
+        {/* Quick-action hover scrim (manual agency made effortless) */}
+        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-black/90 via-black/65 to-transparent p-2.5 pt-8 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => onLogSession(world)}
+              className="inline-flex items-center gap-1 bg-white/15 px-2 py-1 text-[11px] font-medium text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] transition-colors"
+              style={{ borderRadius: '6px' }}
+            >
+              <Clock className="h-3 w-3" /> Log
+            </button>
+            <button
+              onClick={() => onStartTimer(world)}
+              title="Start live session timer"
+              aria-label={`Start live timer for ${world.title}`}
+              className="inline-flex items-center justify-center bg-white/15 p-1 text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] transition-colors"
+              style={{ borderRadius: '6px' }}
+            >
+              <Timer className="h-3 w-3" />
+            </button>
+          </div>
+          {world.status !== 'Completed' && (
+            <button
+              onClick={() => onQuickStepProgress(world)}
+              className="bg-white/15 px-2 py-1 font-mono-num text-[11px] font-medium text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] transition-colors"
+              style={{ borderRadius: '6px' }}
+            >
+              {world.progressTotal ? '+1' : '+10%'}
+            </button>
+          )}
+        </div>
+
+        {world.favorite && (
+          <span
+            className="pointer-events-none absolute right-2.5 top-2.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-[var(--vb-accent)] backdrop-blur-sm"
+            aria-hidden="true"
+          >
+            <Heart className="h-3 w-3" fill="currentColor" />
+          </span>
+        )}
+      </div>
+
+      {/* Unboxed clean typography below poster */}
+      <div className="mt-2.5 space-y-0.5 px-0.5">
+        <button
+          onClick={() => onOpenWorld(world)}
+          className="block w-full truncate text-left text-sm font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] transition-colors"
+        >
+          {world.title}
+        </button>
+        <p className="truncate text-xs text-[var(--vb-muted)] font-mono-num">
+          {world.type}
+          {world.progressCurrent !== null && world.progressTotal
+            ? ` · ${world.progressCurrent}/${world.progressTotal}`
+            : world.rating !== null
+              ? ` · ${world.rating.toFixed(1)}`
+              : ` · ${world.status}`}
+        </p>
+      </div>
+    </article>
+  );
+
+  const renderWidget = (id: HomeWidgetId) => {
+    if (settings.homeHidden.includes(id)) return null;
+
+    switch (id) {
+      case 'continue':
+        return (
+          <section key={id} className="space-y-4">
+            <div className="flex items-end justify-between gap-4 border-b border-[var(--vb-border)] pb-2.5">
+              <div>
+                <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
+                  Continue exploring
+                </h2>
+                <p className="text-xs text-[var(--vb-muted)]">
+                  Active worlds in motion—hover any poster to log a session or advance progress.
+                </p>
+              </div>
+              <button
+                onClick={() => onNavigate('library')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap shrink-0"
+              >
+                Full library <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {continueItems.length === 0 ? (
+              <div
+                className="flex flex-wrap items-center justify-between gap-4 border border-dashed border-[var(--vb-border-strong)] p-6"
+                style={{ borderRadius: 'var(--vb-radius)' }}
+              >
+                <div>
+                  <p className="font-medium text-[var(--vb-text)]">Nothing in progress right now</p>
+                  <p className="text-xs text-[var(--vb-muted)]">
+                    Mark any world as “In progress” or discover something new to start tracking sessions.
+                  </p>
+                </div>
+                <button
+                  onClick={() => onNavigate('explore')}
+                  className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                  style={{ borderRadius: '8px' }}
+                >
+                  Explore atlas
+                </button>
+              </div>
+            ) : layoutMode === 'hub' ? (
+              <CarouselShelf>{continueItems.map((w) => renderTheatricalWorldCard(w, true))}</CarouselShelf>
+            ) : layoutMode === 'editorial' ? (
+              <div className="divide-y divide-[var(--vb-border)]">
+                {continueItems.map((world) => (
+                  <div key={world.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
+                    <div className="flex items-center gap-4 min-w-0 flex-1">
+                      <button onClick={() => onOpenWorld(world)} className="shrink-0">
+                        <PosterArt
+                          src={world.poster}
+                          title={world.title}
+                          type={world.type}
+                          year={world.year}
+                          className="h-20 w-14 overflow-hidden"
+                          compact
+                        />
+                      </button>
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-xs text-[var(--vb-muted)]">
+                          {world.type}
+                          {world.creator ? ` · ${world.creator}` : ''}
+                          {world.year ? ` · ${world.year}` : ''}
+                        </p>
+                        <button
+                          onClick={() => onOpenWorld(world)}
+                          className="font-display block truncate text-left text-xl font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                        >
+                          {world.title}
+                        </button>
+                        <p className="font-mono-num text-xs text-[var(--vb-muted)]">
+                          {world.progressCurrent !== null && world.progressTotal
+                            ? `${world.progressCurrent} of ${world.progressTotal} ${world.progressUnit} (${world.progress}%)`
+                            : `${world.progress}% complete`}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={() => onQuickStepProgress(world)}
+                        className="border border-[var(--vb-border-strong)] px-3 py-1.5 font-mono-num text-xs text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        {world.progressTotal ? '+1 unit' : '+10%'}
+                      </button>
+                      <button
+                        onClick={() => onLogSession(world)}
+                        className="bg-[var(--vb-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        Log session
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {continueItems.map((w) => renderTheatricalWorldCard(w))}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'for-you':
+        return (
+          <section key={id} className="space-y-4">
+            <div className="flex items-end justify-between gap-4 border-b border-[var(--vb-border)] pb-2.5">
+              <div>
+                <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
+                  Picked for your universe
+                </h2>
+                <p className="text-xs text-[var(--vb-muted)]">
+                  Transparent local suggestions derived from genres you rated highly.
+                </p>
+              </div>
+              <button
+                onClick={() => onNavigate('catalog')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap shrink-0"
+              >
+                Live catalog search <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {layoutMode === 'hub' ? (
+              <CarouselShelf>
+                {pickedIdeas.map((idea) => (
+                  <article
+                    key={idea.id}
+                    className="flex w-[240px] shrink-0 snap-start flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                    style={{ borderRadius: 'var(--vb-radius)' }}
+                  >
+                    <PosterArt title={idea.title} type={idea.type} year={idea.year} className="h-32 w-full" compact />
+                    <div className="flex flex-1 flex-col gap-2 p-3.5">
+                      <p className="text-[11px] text-[var(--vb-muted)]">
+                        {idea.type} · {idea.year}
+                      </p>
+                      <h3 className="truncate font-display text-base font-semibold text-[var(--vb-text)]">{idea.title}</h3>
+                      <p className="text-[11px] text-[var(--vb-accent)]">{idea.reason}</p>
+                      <button
+                        onClick={() => onAddIdea(idea)}
+                        className="mt-auto inline-flex items-center gap-1 self-start text-xs font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add to planning
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </CarouselShelf>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {pickedIdeas.map((idea) => (
+                  <article
+                    key={idea.id}
+                    className="flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                    style={{ borderRadius: 'var(--vb-radius)' }}
+                  >
+                    <PosterArt title={idea.title} type={idea.type} year={idea.year} className="h-32 w-full" compact />
+                    <div className="flex flex-1 flex-col gap-2 p-4">
+                      <p className="text-xs text-[var(--vb-muted)]">
+                        {idea.type} · {idea.year} · {idea.creator}
+                      </p>
+                      <h3 className="truncate font-display text-base font-semibold text-[var(--vb-text)]">
+                        {idea.title}
+                      </h3>
+                      <p className="text-xs text-[var(--vb-accent)]">{idea.reason}</p>
+                      <p className="text-xs leading-relaxed text-[var(--vb-muted)] line-clamp-2">{idea.description}</p>
+                      <button
+                        onClick={() => onAddIdea(idea)}
+                        className="mt-auto inline-flex items-center gap-1.5 self-start border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-accent)]"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add to planning
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'because':
+        if (!becauseMatch) return null;
+        return (
+          <section key={id} className="space-y-4">
+            <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
+              Because you loved…
+            </h2>
+            <div
+              className="grid grid-cols-1 items-center gap-6 border border-[var(--vb-border)] p-6 md:grid-cols-[1fr_auto_1fr]"
+              style={{
+                borderRadius: 'var(--vb-radius)',
+                background: 'linear-gradient(125deg, var(--vb-hero-a), var(--vb-surface) 55%, var(--vb-hero-b))',
+              }}
+            >
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-[var(--vb-accent)]">
+                  From your favorites · {becauseMatch.anchor.type}
+                </p>
+                <button
+                  onClick={() => onOpenWorld(becauseMatch.anchor)}
+                  className="font-display text-2xl font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] text-left"
+                >
+                  {becauseMatch.anchor.title}
+                </button>
+                <p className="text-sm text-[var(--vb-muted)]">
+                  {becauseMatch.anchor.genre || becauseMatch.anchor.creator}
+                  {becauseMatch.anchor.rating !== null ? ` · Rated ${becauseMatch.anchor.rating.toFixed(1)}/10` : ''}
+                </p>
+              </div>
+
+              <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--vb-border-strong)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]">
+                <ArrowRight className="h-4 w-4" />
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-[var(--vb-muted)]">
+                  Companion pick · {becauseMatch.match.type} · {becauseMatch.match.year}
+                </p>
+                <h3 className="font-display text-2xl font-semibold text-[var(--vb-text)]">
+                  {becauseMatch.match.title}
+                </h3>
+                <p className="text-sm text-[var(--vb-muted)]">{becauseMatch.reason}</p>
+                <button
+                  onClick={() => onAddIdea(becauseMatch.match)}
+                  className="inline-flex items-center gap-1.5 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                  style={{ borderRadius: '6px' }}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add to universe
+                </button>
+              </div>
+            </div>
+          </section>
+        );
+
+      case 'most-time':
+        return (
+          <section key={id} className="space-y-4">
+            <div className="flex items-end justify-between gap-4 border-b border-[var(--vb-border)] pb-2.5">
+              <div>
+                <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
+                  Most time spent with
+                </h2>
+                <p className="text-xs text-[var(--vb-muted)]">
+                  Ranked strictly by explicit session minutes—never estimated.
+                </p>
+              </div>
+              <button
+                onClick={() => onNavigate('insights')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap shrink-0"
+              >
+                Deep insights <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {mostTimeWorlds.length === 0 ? (
+              <p className="text-xs text-[var(--vb-muted)]">
+                No sessions logged yet. Open any world to record real time spent.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {mostTimeWorlds.map(({ item, minutes }, idx) => {
+                  const maxMins = mostTimeWorlds[0].minutes || 1;
+                  const widthPct = Math.max(8, Math.round((minutes / maxMins) * 100));
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => onOpenWorld(item)}
+                      className="flex flex-col gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-4 text-left hover:border-[var(--vb-border-strong)] transition-colors"
+                      style={{ borderRadius: 'var(--vb-radius)' }}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-baseline gap-3 min-w-0">
+                          <span className="font-mono-num text-lg font-semibold text-[var(--vb-accent)]">
+                            0{idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-[var(--vb-text)]">{item.title}</p>
+                            <p className="text-xs text-[var(--vb-muted)]">
+                              {item.type} · {item.status}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="font-mono-num text-sm font-semibold text-[var(--vb-text)] shrink-0">
+                          {formatMinutes(minutes)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--vb-surface-2)]">
+                        <div className="h-full rounded-full bg-[var(--vb-accent)]" style={{ width: `${widthPct}%` }} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'new-releases':
+        if (releaseItems.length === 0) return null;
+        return (
+          <section key={id} className="space-y-4">
+            <div className="border-b border-[var(--vb-border)] pb-2.5">
+              <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
+                Newest by release date
+              </h2>
+              <p className="text-xs text-[var(--vb-muted)]">Sorted from release dates recorded in your archive.</p>
+            </div>
+            {layoutMode === 'hub' ? (
+              <CarouselShelf>{releaseItems.map((w) => renderTheatricalWorldCard(w, true))}</CarouselShelf>
+            ) : (
+              <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {releaseItems.map((w) => renderTheatricalWorldCard(w))}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'recent':
+        if (recentItems.length === 0) return null;
+        return (
+          <section key={id} className="space-y-4">
+            <div className="flex items-end justify-between gap-4 border-b border-[var(--vb-border)] pb-2.5">
+              <div>
+                <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
+                  Recently collected
+                </h2>
+                <p className="text-xs text-[var(--vb-muted)]">Latest additions to your canonical universe.</p>
+              </div>
+              <button
+                onClick={onOpenAddManual}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add manually
+              </button>
+            </div>
+            {layoutMode === 'hub' ? (
+              <CarouselShelf>{recentItems.map((w) => renderTheatricalWorldCard(w, true))}</CarouselShelf>
+            ) : (
+              <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {recentItems.map((w) => renderTheatricalWorldCard(w))}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'vault-preview':
+        return (
+          <section key={id} className="space-y-4">
+            <div className="flex items-end justify-between gap-4 border-b border-[var(--vb-border)] pb-2.5">
+              <div>
+                <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
+                  Collectible seals in motion
+                </h2>
+                <p className="text-xs text-[var(--vb-muted)]">
+                  Click any seal to inspect it in full 3D foil perspective.
+                </p>
+              </div>
+              <button
+                onClick={() => onNavigate('vault')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap shrink-0"
+              >
+                Trophy Vault <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              {closestMilestones.map((ach) => (
+                <button
+                  key={ach.id}
+                  onClick={() => onInspectAchievement(ach)}
+                  className="group flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] text-left transition-all hover:-translate-y-0.5 hover:border-[var(--vb-border-strong)]"
+                  style={{ borderRadius: 'var(--vb-radius)' }}
+                >
+                  <div className="relative h-36 w-full overflow-hidden">
+                    <TrophyCardArt
+                      emblemKey={ach.emblemKey}
+                      tier={ach.tier}
+                      unlocked={ach.unlocked}
+                      customMediaUrl={settings.trophyMedia?.[ach.id]}
+                    />
+                  </div>
+                  <div className="p-3.5 space-y-0.5">
+                    <p className="font-mono-num text-[10px] tracking-[0.14em] text-[var(--vb-accent)] uppercase">
+                      {ach.tier} · {ach.unlocked ? 'Earned' : `${ach.progress}/${ach.goal}`}
+                    </p>
+                    <p className="truncate font-display text-sm font-semibold text-[var(--vb-text)]">{ach.name}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Playful One-Click Layout Mode Switcher + Customize Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="flex items-center gap-1 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-1"
+          style={{ borderRadius: '10px' }}
+          role="group"
+          aria-label="Choose layout architecture"
+        >
+          {LAYOUT_OPTIONS.map(({ id, label, icon: Icon }) => {
+            const active = layoutMode === id;
+            return (
+              <button
+                key={id}
+                onClick={() => onUpdateSettings({ layoutMode: id })}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
+                    : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                }`}
+                style={{ borderRadius: '7px' }}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setDealerOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              dealerOpen
+                ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                : 'border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]'
+            }`}
+            style={{ borderRadius: '8px' }}
+          >
+            <Dices className="h-3.5 w-3.5" />
+            Tonight’s pick
+          </button>
+
+          <button
+            onClick={() => setEditingLayout((v) => !v)}
+            className="inline-flex items-center gap-1.5 border border-[var(--vb-border)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)] transition-colors whitespace-nowrap"
+            style={{ borderRadius: '8px' }}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            {editingLayout ? 'Done arranging' : 'Arrange sections'}
+          </button>
+        </div>
+      </div>
+
+      {/* Tonight's Pick Backlog Dealer */}
+      {dealerOpen && (
+        <TonightPickPanel
+          items={state.items}
+          onOpenWorld={onOpenWorld}
+          onStartTimer={(w) => {
+            onStartTimer(w);
+            setDealerOpen(false);
+          }}
+          onClose={() => setDealerOpen(false)}
+        />
+      )}
+
+      {/* HERO STAGE — Adapts authentically to Cinematic Stage, Editorial Journal, or Media Hub */}
+      {layoutMode === 'cinematic' ? (
+        <section
+          className="relative overflow-hidden border border-[var(--vb-border)]"
+          style={{ borderRadius: 'calc(var(--vb-radius) + 4px)' }}
+        >
+          {/* Ambient Spotlight Backdrop from custom wallpaper or active world */}
+          {(settings.customHeroImage || spotlightWorld?.poster) ? (
+            <img
+              src={settings.customHeroImage || spotlightWorld?.poster}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className={`pointer-events-none absolute inset-0 h-full w-full object-cover object-center ${
+                settings.customHeroImage ? 'blur-[2px] scale-102' : 'blur-xl scale-110'
+              }`}
+              style={{ opacity: 'var(--vb-backdrop-opacity, 0.28)' }}
+            />
+          ) : null}
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(105deg, var(--vb-hero-b) 18%, rgba(12,15,21,0.72) 55%, var(--vb-hero-a) 100%)',
+            }}
+          />
+
+          <div className="relative z-10 grid grid-cols-1 items-center gap-8 px-6 py-8 md:grid-cols-[1fr_200px] md:px-10 md:py-10">
+            <div className="space-y-4">
+              {(settings.curatorName || narrative.kicker) && (
+                <p className="font-mono-num text-[11px] tracking-[0.18em] text-[var(--vb-accent)] uppercase">
+                  {settings.curatorName ? `${settings.curatorName}’s Archive` : narrative.kicker}
+                </p>
+              )}
+              <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)] text-balance md:text-5xl">
+                {narrative.headline}
+              </h1>
+              {settings.curatorMotto ? (
+                <p className="max-w-xl font-display text-base italic text-[var(--vb-text)]/85">
+                  “{settings.curatorMotto}”
+                </p>
+              ) : narrative.body ? (
+                <p className="max-w-xl text-sm leading-relaxed text-[var(--vb-muted)] md:text-base">
+                  {narrative.body}
+                </p>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                {spotlightWorld ? (
+                  <>
+                    <button
+                      onClick={() => onOpenWorld(spotlightWorld)}
+                      className="inline-flex items-center gap-2 bg-[var(--vb-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-90 whitespace-nowrap"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      Resume “{spotlightWorld.title}”
+                    </button>
+                    <button
+                      onClick={() => onLogSession(spotlightWorld)}
+                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-4 py-2.5 text-xs font-medium text-[var(--vb-text)] backdrop-blur-sm hover:border-[var(--vb-accent)] whitespace-nowrap"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <Clock className="h-3.5 w-3.5" /> Log session
+                    </button>
+                    <button
+                      onClick={() => onStartTimer(spotlightWorld)}
+                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-3.5 py-2.5 text-xs font-medium text-[var(--vb-text)] backdrop-blur-sm hover:border-[var(--vb-accent)] whitespace-nowrap"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <Timer className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Live timer
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => onNavigate('catalog')}
+                    className="inline-flex items-center gap-2 bg-[var(--vb-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Discover media
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {spotlightWorld && (
+              <button
+                onClick={() => onOpenWorld(spotlightWorld)}
+                className="group hidden md:block overflow-hidden shadow-2xl transition-transform hover:scale-[1.02]"
+                style={{ borderRadius: 'var(--vb-radius)' }}
+              >
+                <PosterArt
+                  src={spotlightWorld.poster}
+                  title={spotlightWorld.title}
+                  type={spotlightWorld.type}
+                  year={spotlightWorld.year}
+                  className="aspect-[2/3] w-full"
+                />
+              </button>
+            )}
+          </div>
+        </section>
+      ) : layoutMode === 'editorial' ? (
+        <section className="space-y-6 border-b border-[var(--vb-border-strong)] pb-8 pt-2">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-[1.4fr_1fr] md:items-end">
+            <div className="space-y-3">
+              {narrative.kicker && (
+                <p className="font-mono-num text-[11px] tracking-[0.18em] text-[var(--vb-accent)] uppercase">
+                  {narrative.kicker}
+                </p>
+              )}
+              <h1 className="font-display text-4xl font-semibold leading-[1.08] tracking-tight text-[var(--vb-text)] text-balance md:text-5xl">
+                {narrative.headline}
+              </h1>
+            </div>
+            <div className="space-y-4">
+              {narrative.body && (
+                <p className="text-sm leading-relaxed text-[var(--vb-muted)]">{narrative.body}</p>
+              )}
+              <div className="flex flex-wrap gap-3">
+                <button
+                  onClick={() => onNavigate('catalog')}
+                  className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                  style={{ borderRadius: '6px' }}
+                >
+                  Discover media
+                </button>
+                <button
+                  onClick={() => onNavigate('insights')}
+                  className="border border-[var(--vb-border-strong)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                  style={{ borderRadius: '6px' }}
+                >
+                  Open Personal Atlas
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
+        /* MEDIA HUB HERO */
+        <section
+          className="flex flex-col justify-between gap-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6 md:flex-row md:items-center"
+          style={{ borderRadius: 'var(--vb-radius)' }}
+        >
+          <div className="space-y-1.5">
+            <p className="font-mono-num text-[11px] tracking-[0.16em] text-[var(--vb-accent)] uppercase">
+              Living-Room Media Hub
+            </p>
+            <h1 className="font-display text-2xl font-semibold text-[var(--vb-text)] md:text-3xl">
+              {narrative.headline}
+            </h1>
+            {narrative.body && <p className="text-xs text-[var(--vb-muted)] max-w-2xl">{narrative.body}</p>}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => onNavigate('explore')}
+              className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] whitespace-nowrap"
+              style={{ borderRadius: '8px' }}
+            >
+              Browse Atlas
+            </button>
+            <button
+              onClick={onOpenAddManual}
+              className="border border-[var(--vb-border-strong)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] whitespace-nowrap"
+              style={{ borderRadius: '8px' }}
+            >
+              Add world
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Inline Homepage Section Arranger */}
+      {editingLayout && (
+        <section
+          className="space-y-4 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] p-5"
+          style={{ borderRadius: 'var(--vb-radius)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--vb-text)]">Homepage section order & focus</h2>
+              <p className="text-xs text-[var(--vb-muted)]">
+                Reorder or hide rows below. Detailed charts stay cleanly inside Insights.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--vb-muted)]">
+              <label className="flex items-center gap-2">
+                <span>Focus medium</span>
+                <select
+                  value={settings.homeFocus}
+                  onChange={(e) => onUpdateSettings({ homeFocus: e.target.value as MediaType | 'All' })}
+                  className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2.5 py-1.5 text-xs text-[var(--vb-text)]"
+                  style={{ borderRadius: '6px' }}
+                >
+                  <option value="All">All media</option>
+                  {MEDIA_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2">
+                <span>Cards per row</span>
+                <select
+                  value={settings.homeCards}
+                  onChange={(e) => onUpdateSettings({ homeCards: Number(e.target.value) })}
+                  className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2.5 py-1.5 text-xs text-[var(--vb-text)]"
+                  style={{ borderRadius: '6px' }}
+                >
+                  <option value={4}>4 cards</option>
+                  <option value={5}>5 cards</option>
+                  <option value={8}>8 cards</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {settings.homeOrder.map((widgetId, idx) => {
+              const meta = HOME_WIDGET_META[widgetId];
+              const isHidden = settings.homeHidden.includes(widgetId);
+              return (
+                <div
+                  key={widgetId}
+                  className={`flex items-center justify-between gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3.5 py-2.5 ${
+                    isHidden ? 'opacity-50' : ''
+                  }`}
+                  style={{ borderRadius: '8px' }}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--vb-text)]">
+                      <span className="mr-2 font-mono-num text-[var(--vb-accent)]">0{idx + 1}</span>
+                      {meta.label}
+                    </p>
+                    <p className="truncate text-[11px] text-[var(--vb-muted)]">{meta.description}</p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => moveWidget(widgetId, -1)}
+                      disabled={idx === 0}
+                      aria-label={`Move ${meta.label} up`}
+                      className="p-1.5 text-[var(--vb-muted)] hover:text-[var(--vb-text)] disabled:opacity-30"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => moveWidget(widgetId, 1)}
+                      disabled={idx === settings.homeOrder.length - 1}
+                      aria-label={`Move ${meta.label} down`}
+                      className="p-1.5 text-[var(--vb-muted)] hover:text-[var(--vb-text)] disabled:opacity-30"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => toggleWidgetVisibility(widgetId)}
+                      aria-label={isHidden ? `Show ${meta.label}` : `Hide ${meta.label}`}
+                      className="p-1.5 text-[var(--vb-muted)] hover:text-[var(--vb-accent)]"
+                    >
+                      {isHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* EXACTLY FOUR HEADLINE METRICS (Quiet architectural strip — zero bloat) */}
+      <section
+        aria-label="Headline universe metrics"
+        className={
+          layoutMode === 'editorial'
+            ? 'grid grid-cols-2 divide-y divide-[var(--vb-border)] md:grid-cols-4 md:divide-x md:divide-y-0 border-b border-[var(--vb-border)] pb-6'
+            : 'grid grid-cols-2 gap-4 lg:grid-cols-4'
+        }
+      >
+        {[
+          {
+            label: 'Titles collected',
+            value: String(metrics.collected),
+            sub: `Across ${metrics.mediaTypeCount} ${metrics.mediaTypeCount === 1 ? 'format' : 'formats'}`,
+          },
+          {
+            label: 'Completed',
+            value: String(metrics.completed),
+            sub:
+              metrics.collected > 0
+                ? `${Math.round((metrics.completed / metrics.collected) * 100)}% of archive`
+                : 'Ready when you are',
+          },
+          {
+            label: 'Time logged',
+            value: formatMinutes(metrics.loggedMinutes),
+            sub: 'Explicit sessions only',
+          },
+          {
+            label: 'Average rating',
+            value:
+              metrics.averageRating !== null
+                ? formatRatingCompact(metrics.averageRating, ratingScale)
+                : '—',
+            sub: metrics.ratedCount > 0 ? `From ${metrics.ratedCount} rated worlds` : 'No ratings yet',
+          },
+        ].map((m) => (
+          <div
+            key={m.label}
+            className={
+              layoutMode === 'editorial'
+                ? 'px-4 py-2 first:pl-0'
+                : 'border border-[var(--vb-border)] bg-[var(--vb-surface)]/80 px-5 py-4'
+            }
+            style={layoutMode === 'editorial' ? undefined : { borderRadius: 'var(--vb-radius)' }}
+          >
+            <p className="text-xs text-[var(--vb-muted)]">{m.label}</p>
+            <p
+              className={`mt-1.5 font-semibold text-[var(--vb-text)] ${
+                layoutMode === 'editorial'
+                  ? 'font-display text-4xl tabular-nums'
+                  : 'font-mono-num text-2xl md:text-3xl'
+              }`}
+            >
+              {m.value}
+            </p>
+            <p className="mt-1 text-xs text-[var(--vb-muted)]">{m.sub}</p>
+          </div>
+        ))}
+      </section>
+
+      {/* Archive Memory Echo — Quiet Reflection from Your Own Words */}
+      {activeMemory && (
+        <section
+          className="flex flex-wrap items-center justify-between gap-4 border-y border-[var(--vb-border)] py-3.5"
+          aria-label="Archive memory echo"
+        >
+          <button
+            type="button"
+            onClick={() => onOpenWorld(activeMemory.world)}
+            className="flex min-w-0 flex-1 items-baseline gap-3 text-left group"
+          >
+            <Quote className="h-3.5 w-3.5 shrink-0 text-[var(--vb-accent)] translate-y-0.5" />
+            <p className="truncate font-display text-sm italic text-[var(--vb-text)] group-hover:text-[var(--vb-accent)] transition-colors">
+              “{activeMemory.text}”
+            </p>
+            <span className="hidden sm:inline shrink-0 text-xs text-[var(--vb-muted)]">
+              — {activeMemory.world.title} · {activeMemory.context}
+            </span>
+          </button>
+          {archiveMemories.length > 1 && (
+            <button
+              type="button"
+              onClick={() => setMemoryIndex((i) => i + 1)}
+              className="inline-flex items-center gap-1.5 text-xs text-[var(--vb-muted)] hover:text-[var(--vb-accent)] whitespace-nowrap shrink-0"
+            >
+              <Shuffle className="h-3 w-3" /> Echo another
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* Personal Hall of Fame — Four Defining Worlds */}
+      {hallOfFameWorlds.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="font-display flex items-center gap-2 text-2xl font-semibold text-[var(--vb-text)]">
+                <Crown className="h-5 w-5 text-[var(--vb-accent)]" />
+                {settings.curatorName ? `${settings.curatorName}’s Hall of Fame` : 'Personal Hall of Fame'}
+              </h2>
+              <p className="text-xs text-[var(--vb-muted)]">
+                Your four defining worlds across every medium—pin or swap any title anytime.
+              </p>
+            </div>
+            {onQuickUpdateWorld && (
+              <button
+                type="button"
+                onClick={() => setEditingHall((v) => !v)}
+                className="text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+              >
+                {editingHall ? 'Done curating' : 'Curate 4 favorites'}
+              </button>
+            )}
+          </div>
+
+          {editingHall && onQuickUpdateWorld && (
+            <div
+              className="max-h-48 overflow-y-auto grid grid-cols-1 gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] p-4 sm:grid-cols-2 md:grid-cols-3"
+              style={{ borderRadius: 'var(--vb-radius)' }}
+            >
+              {state.items.map((item) => {
+                const pinned = Boolean(item.hallOfFame);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onQuickUpdateWorld(item, { hallOfFame: !pinned })}
+                    className={`flex items-center justify-between gap-2 border px-3 py-2 text-left text-xs transition-colors ${
+                      pinned
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-text)] font-semibold'
+                        : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
+                    style={{ borderRadius: '6px' }}
+                  >
+                    <span className="truncate">{item.title}</span>
+                    <span className="shrink-0 font-mono-num text-[10px] text-[var(--vb-accent)]">
+                      {pinned ? 'Pinned' : item.type}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-5 md:grid-cols-4">
+            {hallOfFameWorlds.map((world, idx) => (
+              <button
+                key={world.id}
+                type="button"
+                onClick={() => onOpenWorld(world)}
+                className="group flex flex-col text-left"
+              >
+                <div
+                  className="relative aspect-[2/3] w-full overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] transition-transform duration-200 group-hover:-translate-y-1 group-hover:border-[var(--vb-accent)]"
+                  style={{
+                    borderRadius: 'var(--vb-radius)',
+                    boxShadow: '0 14px 32px rgba(0,0,0,0.34)',
+                  }}
+                >
+                  <PosterArt
+                    src={world.poster}
+                    title={world.title}
+                    type={world.type}
+                    year={world.year}
+                    className="h-full w-full"
+                  />
+                  <span className="pointer-events-none absolute left-2.5 top-2.5 bg-black/70 px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)] backdrop-blur-sm" style={{ borderRadius: '5px' }}>
+                    0{idx + 1}
+                  </span>
+                </div>
+                <p className="mt-2.5 truncate text-sm font-semibold text-[var(--vb-text)] group-hover:text-[var(--vb-accent)] transition-colors">
+                  {world.title}
+                </p>
+                <p className="truncate text-xs text-[var(--vb-muted)] font-mono-num">
+                  {world.type}
+                  {world.rating !== null ? ` · ${formatRatingCompact(world.rating, ratingScale)}` : ''}
+                  {world.withWho ? ` · ${world.withWho}` : ''}
+                </p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Customizable Discovery Widgets */}
+      <div className="space-y-10">{settings.homeOrder.map((id) => renderWidget(id))}</div>
+    </div>
+  );
+};

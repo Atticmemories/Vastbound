@@ -1,0 +1,9 @@
+node_modules
+dist
+dev-dist
+.vastbound-data
+vastbound-data
+.git
+.env
+*.log
+.DS_Store

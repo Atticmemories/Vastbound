@@ -1,0 +1,25 @@
+services:
+  vastbound:
+    build: .
+    container_name: vastbound
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./vastbound-data:/app/.vastbound-data
+    # Allows Vastbound inside Docker on Ubuntu to reach Jellyfin on the host via http://host.docker.internal:8096
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - NODE_ENV=production
+      - VASTBOUND_DATA_DIR=/app/.vastbound-data
+      # Set your local timezone (e.g. Asia/Kolkata, America/New_York, Europe/London)
+      - TZ=UTC
+      # Optional: set a shared secret if you expose Jellyfin webhooks beyond your LAN
+      # - JELLYFIN_WEBHOOK_SECRET=replace-with-random-secret
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

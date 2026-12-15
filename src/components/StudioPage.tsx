@@ -1,0 +1,1587 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Copy,
+  Download,
+  FileUp,
+  Film,
+  Gamepad2,
+  History,
+  ImagePlus,
+  LayoutGrid,
+  Palette,
+  Plus,
+  Radio,
+  RefreshCw,
+  RotateCcw,
+  Scale,
+  Server,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
+import { ACCENT_SWATCHES, THEME_LIST, createSkinPresetJson, parseSkinPresetJson } from '../lib/themes';
+import {
+  createVerifiedBackup,
+  exportLibraryCsv,
+  formatRating,
+  getRubricForType,
+  importLibraryCsv,
+  parseAndVerifyBackup,
+  uid,
+} from '../lib/core';
+import { compressImageFileToDataUrl } from '../lib/imageUtils';
+import { commitSmartImport, previewSmartImport, type ImportPreviewReport } from '../lib/importers';
+import { listSnapshots, restoreSnapshotById, type VaultSnapshotMeta } from '../lib/storage';
+import {
+  MEDIA_TYPES,
+  type AppearanceSettings,
+  type CardShape,
+  type DensityMode,
+  type FontStyle,
+  type LayoutMode,
+  type MediaType,
+  type NarrativeTone,
+  type PageId,
+  type PosterSize,
+  type RatingScale,
+  type RubricCriterion,
+  type SurfaceTexture,
+  type VastboundState,
+} from '../types/vastbound';
+
+interface StudioPageProps {
+  state: VastboundState;
+  activeVaultId: string;
+  serverVaultSynced: boolean;
+  onNavigate: (page: PageId) => void;
+  onUpdateSettings: (patch: Partial<AppearanceSettings>) => void;
+  onReplaceState: (next: VastboundState, message: string) => void;
+  onResetToDemo: () => void;
+  onStartCleanLibrary: () => void;
+  onRefreshFromServerVault: () => Promise<void>;
+}
+
+const JELLYFIN_WEBHOOK_TEMPLATE = `{
+  "NotificationType": "{{NotificationType}}",
+  "Name": "{{Name}}",
+  "SeriesName": "{{SeriesName}}",
+  "ItemType": "{{ItemType}}",
+  "ItemId": "{{ItemId}}",
+  "Year": {{Year}},
+  "EpisodeNumber": {{EpisodeNumber}},
+  "EpisodeTitle": "{{Name}}",
+  "RunTimeTicks": {{RunTimeTicks}},
+  "PlaybackPositionTicks": {{PlaybackPositionTicks}},
+  "PlayedToCompletion": {{PlayedToCompletion}}
+}`;
+
+const LAYOUT_MODES: Array<{
+  id: LayoutMode;
+  name: string;
+  desc: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  {
+    id: 'cinematic',
+    name: 'Cinematic Stage',
+    desc: 'Ambient hero spotlight driven by your active world, frameless 2:3 theatrical posters, and hover quick-actions.',
+    icon: Film,
+  },
+  {
+    id: 'editorial',
+    name: 'Editorial Journal',
+    desc: 'Print-inspired broadsheet rhythm, architectural hairline dividers, and oversized serif numerals.',
+    icon: BookOpen,
+  },
+  {
+    id: 'hub',
+    name: 'Media Hub',
+    desc: 'Living-room horizontal snap-scrolling poster carousels with scroll arrows and collapsible rail sidebar.',
+    icon: LayoutGrid,
+  },
+];
+
+export const StudioPage: React.FC<StudioPageProps> = ({
+  state,
+  activeVaultId,
+  serverVaultSynced,
+  onNavigate,
+  onUpdateSettings,
+  onReplaceState,
+  onResetToDemo,
+  onStartCleanLibrary,
+  onRefreshFromServerVault,
+}) => {
+  const { settings } = state;
+  const jsonInputRef = useRef<HTMLInputElement>(null);
+  const verifyInputRef = useRef<HTMLInputElement>(null);
+  const csvInputRef = useRef<HTMLInputElement>(null);
+  const smartImportRef = useRef<HTMLInputElement>(null);
+  const skinImportRef = useRef<HTMLInputElement>(null);
+  const heroWallpaperRef = useRef<HTMLInputElement>(null);
+
+  const [snapshots, setSnapshots] = useState<VaultSnapshotMeta[]>([]);
+  const [statusMessage, setStatusMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [testingJellyfin, setTestingJellyfin] = useState(false);
+  const [jfServerUrl, setJfServerUrl] = useState('http://host.docker.internal:8096');
+  const [jfApiKey, setJfApiKey] = useState('');
+  const [pullingJellyfin, setPullingJellyfin] = useState(false);
+  const [importPreview, setImportPreview] = useState<ImportPreviewReport | null>(null);
+  const [draggingImport, setDraggingImport] = useState(false);
+  const [newMoodInput, setNewMoodInput] = useState('');
+  const [rubricType, setRubricType] = useState<MediaType>('Movie');
+  const [newCriterionLabel, setNewCriterionLabel] = useState('');
+  const [newCriterionWeight, setNewCriterionWeight] = useState<number>(2);
+
+  useEffect(() => {
+    listSnapshots().then(setSnapshots).catch(() => {});
+  }, [state.updatedAt]);
+
+  useEffect(() => {
+    fetch('/api/integrations/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.jellyfinWebhookUrl) setWebhookUrl(d.jellyfinWebhookUrl);
+      })
+      .catch(() => {});
+  }, []);
+
+  const effectiveWebhookUrl = useMemo(() => {
+    const base = webhookUrl || 'http://your-ubuntu-ip:3000/api/integrations/jellyfin';
+    return activeVaultId && activeVaultId !== 'main'
+      ? `${base}?vaultId=${encodeURIComponent(activeVaultId)}`
+      : base;
+  }, [webhookUrl, activeVaultId]);
+
+  const checklistItems = useMemo(() => {
+    const hasName = Boolean(settings.curatorName?.trim());
+    const hasHallOfFame = state.items.some((i) => i.hallOfFame);
+    const hasRubricOrScale =
+      (settings.ratingScale && settings.ratingScale !== 'decimal10') ||
+      Boolean(settings.ratingRubrics && Object.keys(settings.ratingRubrics).length > 0) ||
+      state.items.some((i) => i.rubricScores && Object.keys(i.rubricScores).length > 0);
+    const hasEra = (state.lifeEras || []).length > 0;
+    const hasScrapbook = state.items.some((i) => (i.scrapbook || []).length > 0);
+    const hasBackup = Boolean(settings.lastBackupAt);
+
+    return [
+      { id: 'name', label: 'Set your Curator Name & Archive Motto', done: hasName, actionLabel: null, onAction: null },
+      { id: 'hof', label: 'Pin your Four Defining Worlds Hall of Fame', done: hasHallOfFame, actionLabel: 'Open Overview', onAction: () => onNavigate('home') },
+      { id: 'rubric', label: 'Customize your Rating Scale or Weighted Rubric', done: hasRubricOrScale, actionLabel: null, onAction: null },
+      { id: 'era', label: 'Create a personal Life Era chapter', done: hasEra, actionLabel: 'Open Life Eras', onAction: () => onNavigate('eras') },
+      { id: 'scrapbook', label: 'Save a favorite still or quote to a world’s Scrapbook', done: hasScrapbook, actionLabel: 'Open Library', onAction: () => onNavigate('library') },
+      { id: 'backup', label: 'Export your first verified SHA-256 JSON backup', done: hasBackup, actionLabel: null, onAction: null },
+    ];
+  }, [settings, state.items, state.lifeEras, onNavigate]);
+
+  const completedChecklistCount = checklistItems.filter((c) => c.done).length;
+
+  const handleCopy = (text: string, label: string) => {
+    navigator.clipboard?.writeText(text).then(() => {
+      setStatusMessage({ ok: true, text: `Copied ${label} to clipboard.` });
+    });
+  };
+
+  const handleTestJellyfinWebhook = async () => {
+    setTestingJellyfin(true);
+    try {
+      const vaultQuery = activeVaultId !== 'main' ? `?vaultId=${encodeURIComponent(activeVaultId)}` : '';
+      const res = await fetch(`/api/integrations/jellyfin${vaultQuery}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vaultId: activeVaultId,
+          Name: 'Severance',
+          SeriesName: 'Severance',
+          ItemType: 'Episode',
+          EpisodeNumber: 12,
+          EpisodeTitle: 'Synced Episode Check',
+          minutes: 48,
+          PlayedToCompletion: true,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Webhook failed');
+      await onRefreshFromServerVault();
+      setStatusMessage({
+        ok: true,
+        text: `Jellyfin webhook synced “${json.title}” (${json.minutesLogged}m) directly into vault “${activeVaultId}” with zero duplicates.`,
+      });
+    } catch (err: any) {
+      setStatusMessage({ ok: false, text: err?.message || 'Could not trigger Jellyfin test event.' });
+    } finally {
+      setTestingJellyfin(false);
+    }
+  };
+
+  const handlePullJellyfinLibrary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!jfServerUrl.trim() || !jfApiKey.trim()) return;
+    setPullingJellyfin(true);
+    try {
+      const res = await fetch('/api/integrations/jellyfin/pull', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vaultId: activeVaultId,
+          serverUrl: jfServerUrl.trim(),
+          apiKey: jfApiKey.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Jellyfin library pull failed');
+      await onRefreshFromServerVault();
+      setStatusMessage({
+        ok: true,
+        text: `Pulled ${json.totalFetched} items from Jellyfin: ${json.added} added, ${json.updated} merged cleanly into vault “${activeVaultId}”.`,
+      });
+      setJfApiKey('');
+    } catch (err: any) {
+      setStatusMessage({ ok: false, text: err?.message || 'Could not pull Jellyfin library.' });
+    } finally {
+      setPullingJellyfin(false);
+    }
+  };
+
+  const handleExportSkinPreset = () => {
+    const json = createSkinPresetJson(settings, `Vastbound ${settings.theme} skin`);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vastbound-${settings.theme}.vastbound-skin.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMessage({ ok: true, text: 'Exported shareable .vastbound-skin.json preset.' });
+  };
+
+  const handleImportSkinPreset = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const res = parseSkinPresetJson(text);
+    if (!res.ok || !res.skin) {
+      setStatusMessage({ ok: false, text: res.error || 'Invalid skin preset file.' });
+      return;
+    }
+    onUpdateSettings(res.skin);
+    setStatusMessage({ ok: true, text: `Applied skin preset “${res.name}”.` });
+  };
+
+  const handleUploadHeroWallpaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 1440, 810, 0.82);
+      onUpdateSettings({ customHeroImage: dataUrl });
+      setStatusMessage({ ok: true, text: 'Pinned your custom Overview hero wallpaper.' });
+    } catch {
+      setStatusMessage({ ok: false, text: 'Could not process image file.' });
+    }
+  };
+
+  const toggleHiddenMediaType = (t: MediaType) => {
+    const current = new Set(settings.hiddenMediaTypes || []);
+    if (current.has(t)) current.delete(t);
+    else current.add(t);
+    onUpdateSettings({ hiddenMediaTypes: Array.from(current) });
+  };
+
+  const handleAddCustomMood = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newMoodInput.trim();
+    if (!clean) return;
+    const existing = settings.customMoods || [];
+    if (!existing.some((m) => m.toLowerCase() === clean.toLowerCase())) {
+      onUpdateSettings({ customMoods: [clean, ...existing] });
+    }
+    setNewMoodInput('');
+  };
+
+  const activeRubric = getRubricForType(settings, rubricType);
+  const totalRubricWeight = activeRubric.reduce((sum, c) => sum + (Number(c.weight) || 1), 0);
+
+  const saveRubricForType = (type: MediaType, criteria: RubricCriterion[]) => {
+    onUpdateSettings({
+      ratingRubrics: {
+        ...(settings.ratingRubrics || {}),
+        [type]: criteria,
+      },
+    });
+  };
+
+  const handleAddCriterion = (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = newCriterionLabel.trim();
+    if (!label || activeRubric.length >= 8) return;
+    saveRubricForType(rubricType, [
+      ...activeRubric,
+      { id: uid('crit'), label: label.slice(0, 40), weight: Math.max(1, Math.min(5, newCriterionWeight)) },
+    ]);
+    setNewCriterionLabel('');
+    setNewCriterionWeight(2);
+  };
+
+  const handleUpdateCriterionWeight = (id: string, weight: number) => {
+    saveRubricForType(
+      rubricType,
+      activeRubric.map((c) => (c.id === id ? { ...c, weight } : c))
+    );
+  };
+
+  const handleRemoveCriterion = (id: string) => {
+    if (activeRubric.length <= 1) return;
+    saveRubricForType(
+      rubricType,
+      activeRubric.filter((c) => c.id !== id)
+    );
+  };
+
+  const handleResetRubric = () => {
+    const next = { ...(settings.ratingRubrics || {}) };
+    delete next[rubricType];
+    onUpdateSettings({ ratingRubrics: next });
+    setStatusMessage({ ok: true, text: `Restored default ${rubricType} rating rubric.` });
+  };
+
+  const handleSmartImportFile = async (file: File) => {
+    const text = await file.text();
+    const report = previewSmartImport(state, file.name, text);
+    if (report.error) {
+      setImportPreview(null);
+      setStatusMessage({ ok: false, text: report.error });
+      return;
+    }
+    setImportPreview(report);
+  };
+
+  const handleCommitSmartImport = () => {
+    if (!importPreview) return;
+    const res = commitSmartImport(state, importPreview.candidates);
+    onReplaceState(
+      res.state,
+      `Imported ${importPreview.sourceLabel}: ${res.added} added, ${res.merged} merged cleanly.`
+    );
+    setStatusMessage({
+      ok: true,
+      text: `Merged ${importPreview.sourceLabel} into your single canonical archive: ${res.added} new titles, ${res.merged} matched & enriched.`,
+    });
+    setImportPreview(null);
+  };
+
+  const handleDownloadJsonBackup = async () => {
+    const json = await createVerifiedBackup(state);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vastbound-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onUpdateSettings({ lastBackupAt: new Date().toISOString() });
+    setStatusMessage({ ok: true, text: 'Downloaded SHA-256 verified JSON backup.' });
+  };
+
+  const handleDownloadCsv = () => {
+    const csv = exportLibraryCsv(state);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vastbound-library-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMessage({ ok: true, text: 'Exported formula-safe library CSV.' });
+  };
+
+  const handleRestoreJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const res = await parseAndVerifyBackup(text);
+    if (!res.valid || !res.state) {
+      setStatusMessage({ ok: false, text: res.error || 'Backup validation failed.' });
+      return;
+    }
+    onReplaceState(
+      res.state,
+      `Restored ${res.itemCount} worlds (${res.verifiedChecksum ? 'SHA-256 verified' : 'legacy backup compatible'}).`
+    );
+    setStatusMessage({
+      ok: true,
+      text: `Restored ${res.itemCount} worlds from ${file.name} (${
+        res.verifiedChecksum ? 'SHA-256 checksum matched' : 'legacy schema migrated'
+      }).`,
+    });
+  };
+
+  const handleVerifyJsonOnly = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const res = await parseAndVerifyBackup(text);
+    if (!res.valid) {
+      setStatusMessage({ ok: false, text: `Verification failed: ${res.error}` });
+      return;
+    }
+    setStatusMessage({
+      ok: true,
+      text: `Backup verified without modifying your library: ${res.itemCount} worlds, ${
+        res.verifiedChecksum ? 'SHA-256 checksum intact.' : 'legacy Vastbound JSON structure valid.'
+      }`,
+    });
+  };
+
+  const handleImportCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const text = await file.text();
+    const res = importLibraryCsv(state, text);
+    if (res.added === 0 && res.updated === 0) {
+      setStatusMessage({ ok: false, text: 'No valid rows found in CSV file.' });
+      return;
+    }
+    onReplaceState(res.state, `CSV imported: ${res.added} added, ${res.updated} updated.`);
+    setStatusMessage({
+      ok: true,
+      text: `Merged CSV cleanly: ${res.added} new worlds added, ${res.updated} existing updated.`,
+    });
+  };
+
+  const handleRestoreSnapshot = async (snapId: string) => {
+    const restored = await restoreSnapshotById(snapId);
+    if (!restored) {
+      setStatusMessage({ ok: false, text: 'Could not read snapshot from local IndexedDB.' });
+      return;
+    }
+    onReplaceState(restored, 'Restored library from local rolling snapshot.');
+    setStatusMessage({ ok: true, text: 'Restored library from rolling snapshot.' });
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">
+            Appearance Studio & Self-Host Vault
+          </h1>
+          <p className="mt-1 text-sm text-[var(--vb-muted)]">
+            Switch layout architectures, palettes, and narrative voice effortlessly—or connect Jellyfin on your Ubuntu server.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <PWAInstallButton />
+        </div>
+      </div>
+
+      {statusMessage && (
+        <div
+          className={`flex items-center gap-2 border px-4 py-3 text-xs ${
+            statusMessage.ok
+              ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-text)]'
+              : 'border-red-500/40 bg-red-500/10 text-red-300'
+          }`}
+          style={{ borderRadius: '8px' }}
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{statusMessage.text}</span>
+        </div>
+      )}
+
+      {/* Personalization & Launch Checklist */}
+      <section
+        className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-[var(--vb-text)]">
+              Archive Setup Checklist
+            </h2>
+            <p className="text-xs text-[var(--vb-muted)]">
+              Make this vault feel unmistakably yours before moving it onto your Ubuntu server.
+            </p>
+          </div>
+          <span className="font-mono-num text-xs font-semibold text-[var(--vb-accent)]">
+            {completedChecklistCount} / {checklistItems.length} complete
+          </span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden bg-[var(--vb-border)]" style={{ borderRadius: '4px' }}>
+          <div
+            className="h-full bg-[var(--vb-accent)] transition-all duration-300"
+            style={{ width: `${Math.round((completedChecklistCount / checklistItems.length) * 100)}%` }}
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {checklistItems.map((step) => (
+            <div
+              key={step.id}
+              className={`flex items-center justify-between gap-2 border px-3 py-2 text-xs ${
+                step.done
+                  ? 'border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] text-[var(--vb-text)]'
+                  : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)]'
+              }`}
+              style={{ borderRadius: '8px' }}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <CheckCircle2
+                  className={`h-3.5 w-3.5 shrink-0 ${step.done ? 'text-[var(--vb-accent)]' : 'opacity-35'}`}
+                />
+                <span className="truncate">{step.label}</span>
+              </span>
+              {!step.done && step.actionLabel && step.onAction && (
+                <button
+                  type="button"
+                  onClick={step.onAction}
+                  className="shrink-0 font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+                >
+                  {step.actionLabel}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Personal Identity & Signature Rituals ("The Vastbound Touch") */}
+      <section
+        className="space-y-6 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div>
+          <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
+            <Sparkles className="h-5 w-5 text-[var(--vb-accent)]" /> Personal Identity & Signature Rituals
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--vb-muted)]">
+            Make Vastbound unmistakably yours—your nameplate, rating language, tactile atmosphere, active formats, and personal mood vocabulary.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <label className="space-y-1.5 text-xs text-[var(--vb-muted)]">
+            <span className="font-semibold text-[var(--vb-text)]">Your Curator Name</span>
+            <input
+              value={settings.curatorName || ''}
+              onChange={(e) => onUpdateSettings({ curatorName: e.target.value })}
+              placeholder="e.g. Damodar, Maya, Midnight Curator…"
+              className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+              style={{ borderRadius: '8px' }}
+            />
+          </label>
+          <label className="space-y-1.5 text-xs text-[var(--vb-muted)]">
+            <span className="font-semibold text-[var(--vb-text)]">Archive Motto / Subtitle</span>
+            <input
+              value={settings.curatorMotto || ''}
+              onChange={(e) => onUpdateSettings({ curatorMotto: e.target.value })}
+              placeholder="e.g. Stories I never want to forget."
+              className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+              style={{ borderRadius: '8px' }}
+            />
+          </label>
+        </div>
+
+        {/* Custom Rating Scale + Tactile Surface Texture */}
+        <div className="grid grid-cols-1 gap-6 border-t border-[var(--vb-border)] pt-5 lg:grid-cols-2">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[var(--vb-text)]">Signature Rating Scale</span>
+              <span className="font-mono-num text-[var(--vb-accent)]">
+                Preview: {formatRating(9.2, settings.ratingScale || 'decimal10')}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ['decimal10', '10-Point Decimal', '9.2 / 10'],
+                  ['stars5', '5-Star Classic', '4.5 ★'],
+                  ['percent100', '100-Point Critic', '92 / 100'],
+                  ['tiers', 'Tier Letters', 'S+ · S · A · B'],
+                ] as Array<[RatingScale, string, string]>
+              ).map(([val, label, ex]) => {
+                const active = (settings.ratingScale || 'decimal10') === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ratingScale: val })}
+                    className={`flex flex-col items-start border px-3 py-2 text-left transition-colors ${
+                      active
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-text)]'
+                        : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <span className="text-xs font-semibold text-[var(--vb-text)]">{label}</span>
+                    <span className="font-mono-num text-[11px] text-[var(--vb-accent)]">{ex}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-[var(--vb-text)]">Tactile Surface Texture</span>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ['clean', 'Clean Matte'],
+                    ['film-grain', '35mm Grain'],
+                    ['paper-grain', 'Archival Paper'],
+                  ] as Array<[SurfaceTexture, string]>
+                ).map(([val, label]) => {
+                  const active = (settings.surfaceTexture || 'clean') === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => onUpdateSettings({ surfaceTexture: val })}
+                      className={`border px-3 py-2 text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                          : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                      }`}
+                      style={{ borderRadius: '8px' }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-[var(--vb-text)]">
+                Custom Overview Hero Wallpaper
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => heroWallpaperRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                  style={{ borderRadius: '8px' }}
+                >
+                  <ImagePlus className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Upload still / wallpaper
+                </button>
+                {settings.customHeroImage && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ customHeroImage: '' })}
+                    className="text-xs text-[var(--vb-muted)] hover:text-red-400"
+                  >
+                    Reset to active world
+                  </button>
+                )}
+                <input
+                  ref={heroWallpaperRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={handleUploadHeroWallpaper}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Active Media Formats + Personal Mood Vocabulary */}
+        <div className="grid grid-cols-1 gap-6 border-t border-[var(--vb-border)] pt-5 lg:grid-cols-2">
+          <div className="space-y-2">
+            <span className="block text-xs font-semibold text-[var(--vb-text)]">
+              Active Media Formats in Library Bar
+            </span>
+            <p className="text-[11px] text-[var(--vb-muted)]">
+              Toggle off formats you don’t track so your workspace stays uncluttered.
+            </p>
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {MEDIA_TYPES.map((type) => {
+                const hidden = (settings.hiddenMediaTypes || []).includes(type);
+                return (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => toggleHiddenMediaType(type)}
+                    className={`border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      !hidden
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-text)]'
+                        : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] line-through opacity-55'
+                    }`}
+                    style={{ borderRadius: '6px' }}
+                  >
+                    {type}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <span className="block text-xs font-semibold text-[var(--vb-text)]">
+              Personal Mood Vocabulary (Completion Stamps)
+            </span>
+            <form onSubmit={handleAddCustomMood} className="flex gap-2">
+              <input
+                value={newMoodInput}
+                onChange={(e) => setNewMoodInput(e.target.value)}
+                placeholder="Add your own mood (e.g. Rainy Sunday, Changed Me)…"
+                className="flex-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-1.5 text-xs text-[var(--vb-text)]"
+                style={{ borderRadius: '6px' }}
+              />
+              <button
+                type="submit"
+                className="bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                style={{ borderRadius: '6px' }}
+              >
+                Add
+              </button>
+            </form>
+            {(settings.customMoods || []).length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {(settings.customMoods || []).map((m) => (
+                  <span
+                    key={m}
+                    className="inline-flex items-center gap-1 border border-[var(--vb-accent)]/50 bg-[var(--vb-accent-soft)] px-2.5 py-0.5 text-xs text-[var(--vb-text)]"
+                    style={{ borderRadius: '6px' }}
+                  >
+                    {m}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          customMoods: (settings.customMoods || []).filter((x) => x !== m),
+                        })
+                      }
+                      aria-label={`Remove mood ${m}`}
+                      className="text-[var(--vb-muted)] hover:text-red-400"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Custom Weighted Rating Rubrics per Format */}
+        <div className="space-y-4 border-t border-[var(--vb-border)] pt-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--vb-text)]">
+                <Scale className="h-4 w-4 text-[var(--vb-accent)]" /> Custom Weighted Rating Rubrics
+              </h3>
+              <p className="mt-0.5 text-xs text-[var(--vb-muted)]">
+                Define the exact scoring pillars and weights for each media format. Score any world in its Living Dossier or Completion Stamp to compute its weighted score automatically.
+              </p>
+            </div>
+            {settings.ratingRubrics?.[rubricType] && (
+              <button
+                type="button"
+                onClick={handleResetRubric}
+                className="inline-flex items-center gap-1 text-xs text-[var(--vb-muted)] hover:text-[var(--vb-text)] whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Reset {rubricType} default
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {MEDIA_TYPES.map((t) => {
+              const active = rubricType === t;
+              const customized = Boolean(settings.ratingRubrics?.[t]);
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setRubricType(t)}
+                  className={`border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
+                      : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  {t}
+                  {customized ? ' *' : ''}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/60" style={{ borderRadius: '8px' }}>
+            {activeRubric.map((criterion) => {
+              const sharePct = totalRubricWeight > 0 ? Math.round((criterion.weight / totalRubricWeight) * 100) : 0;
+              return (
+                <div key={criterion.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[var(--vb-text)]">{criterion.label}</p>
+                    <p className="font-mono-num text-[11px] text-[var(--vb-muted)]">
+                      {sharePct}% of final {rubricType.toLowerCase()} score
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1" aria-label={`Weight for ${criterion.label}`}>
+                      {[1, 2, 3, 4, 5].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => handleUpdateCriterionWeight(criterion.id, w)}
+                          className={`h-7 w-7 border font-mono-num text-[11px] font-medium transition-colors ${
+                            criterion.weight === w
+                              ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                              : 'border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                          }`}
+                          style={{ borderRadius: '6px' }}
+                        >
+                          {w}×
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCriterion(criterion.id)}
+                      disabled={activeRubric.length <= 1}
+                      aria-label={`Remove ${criterion.label}`}
+                      className="p-1.5 text-[var(--vb-muted)] hover:text-red-400 disabled:opacity-30"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <form onSubmit={handleAddCriterion} className="flex flex-wrap items-center gap-2">
+            <input
+              value={newCriterionLabel}
+              onChange={(e) => setNewCriterionLabel(e.target.value)}
+              placeholder={`Add ${rubricType} pillar (e.g. Cinematography, Ending, Worldbuilding)…`}
+              className="min-w-[220px] flex-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-1.5 text-xs text-[var(--vb-text)]"
+              style={{ borderRadius: '6px' }}
+            />
+            <select
+              value={newCriterionWeight}
+              onChange={(e) => setNewCriterionWeight(Number(e.target.value))}
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2.5 py-1.5 font-mono-num text-xs text-[var(--vb-text)]"
+              style={{ borderRadius: '6px' }}
+            >
+              <option value={1}>Weight 1×</option>
+              <option value={2}>Weight 2×</option>
+              <option value={3}>Weight 3×</option>
+              <option value={4}>Weight 4×</option>
+              <option value={5}>Weight 5×</option>
+            </select>
+            <button
+              type="submit"
+              disabled={!newCriterionLabel.trim() || activeRubric.length >= 8}
+              className="inline-flex items-center gap-1 bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)] disabled:opacity-40 whitespace-nowrap"
+              style={{ borderRadius: '6px' }}
+            >
+              <Plus className="h-3.5 w-3.5" /> Add pillar
+            </button>
+          </form>
+        </div>
+      </section>
+
+      {/* 3 Layout Architectures */}
+      <section className="space-y-4">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">Layout Architecture</h2>
+          <p className="text-xs text-[var(--vb-muted)]">
+            Pick how Vastbound stages your archive—also switchable anytime with ⌘K or directly on Overview.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {LAYOUT_MODES.map(({ id, name, desc, icon: Icon }) => {
+            const active = settings.layoutMode === id;
+            return (
+              <button
+                key={id}
+                onClick={() => onUpdateSettings({ layoutMode: id })}
+                className={`flex flex-col gap-2.5 border p-5 text-left transition-colors ${
+                  active
+                    ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)]'
+                    : 'border-[var(--vb-border)] bg-[var(--vb-surface)] hover:border-[var(--vb-border-strong)]'
+                }`}
+                style={{ borderRadius: 'var(--vb-radius)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <Icon className="h-5 w-5 text-[var(--vb-accent)]" />
+                  {active && (
+                    <span className="font-mono-num text-[10px] tracking-[0.16em] text-[var(--vb-accent)] uppercase">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <p className="font-display text-lg font-semibold text-[var(--vb-text)]">{name}</p>
+                <p className="text-xs leading-relaxed text-[var(--vb-muted)]">{desc}</p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Theme Gallery */}
+      <section className="space-y-4">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">Color Themes</h2>
+          <p className="text-xs text-[var(--vb-muted)]">Six dark and daylight palettes crafted for readability.</p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {THEME_LIST.map((theme) => {
+            const active = settings.theme === theme.id;
+            return (
+              <button
+                key={theme.id}
+                onClick={() => onUpdateSettings({ theme: theme.id })}
+                className={`flex flex-col gap-3 border p-4 text-left transition-colors ${
+                  active
+                    ? 'border-[var(--vb-accent)] bg-[var(--vb-surface)]'
+                    : 'border-[var(--vb-border)] bg-[var(--vb-surface)] hover:border-[var(--vb-border-strong)]'
+                }`}
+                style={{ borderRadius: 'var(--vb-radius)' }}
+              >
+                <div
+                  className="flex h-12 w-full items-center justify-between px-3 border"
+                  style={{
+                    backgroundColor: theme.bg,
+                    borderColor: theme.borderStrong,
+                    borderRadius: '8px',
+                  }}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-5 w-5 rounded"
+                      style={{ backgroundColor: theme.surface, border: `1px solid ${theme.borderStrong}` }}
+                    />
+                    <span className="h-5 w-5 rounded" style={{ backgroundColor: theme.accent }} />
+                  </div>
+                  <span className="text-[11px] font-medium" style={{ color: theme.text }}>
+                    Aa
+                  </span>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[var(--vb-text)]">
+                    {theme.name}
+                    {active ? ' · Active' : ''}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--vb-muted)]">{theme.subtitle}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Kodi-Grade Theme Workshop */}
+      <section
+        className="space-y-6 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--vb-border)] pb-4">
+          <div>
+            <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
+              <Palette className="h-5 w-5 text-[var(--vb-accent)]" /> Theme & Skin Workshop
+            </h2>
+            <p className="text-xs text-[var(--vb-muted)]">
+              Dial in any custom accent color, corner geometry, hero backdrop intensity, and exportable skin presets.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleExportSkinPreset}
+              className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+              style={{ borderRadius: '8px' }}
+            >
+              <Download className="h-3.5 w-3.5" /> Export skin
+            </button>
+            <button
+              onClick={() => skinImportRef.current?.click()}
+              className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+              style={{ borderRadius: '8px' }}
+            >
+              <Upload className="h-3.5 w-3.5" /> Import skin
+            </button>
+            <input ref={skinImportRef} type="file" accept=".json,application/json" hidden onChange={handleImportSkinPreset} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[var(--vb-text)]">Accent Color</h3>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--vb-muted)]">
+                <span>Custom picker</span>
+                <input
+                  type="color"
+                  value={settings.accent !== 'auto' && /^#[0-9a-fA-F]{6}$/.test(settings.accent) ? settings.accent : '#d9a441'}
+                  onChange={(e) => onUpdateSettings({ accent: e.target.value })}
+                  className="h-6 w-8 cursor-pointer border border-[var(--vb-border-strong)] bg-transparent p-0"
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {ACCENT_SWATCHES.map((sw) => {
+                const active = settings.accent === sw.id;
+                return (
+                  <button
+                    key={sw.id}
+                    onClick={() => onUpdateSettings({ accent: sw.id })}
+                    className={`inline-flex items-center gap-2 border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-text)]'
+                        : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
+                    style={{ borderRadius: '6px' }}
+                  >
+                    {sw.hex && (
+                      <span className="h-3 w-3 rounded-full" style={{ backgroundColor: sw.hex }} aria-hidden="true" />
+                    )}
+                    {sw.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-[var(--vb-text)]">Narrative Voice</h3>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ['reflective', 'Reflective'],
+                  ['playful', 'Playful'],
+                  ['minimal', 'Minimal'],
+                  ['off', 'Off'],
+                ] as Array<[NarrativeTone, string]>
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  onClick={() => onUpdateSettings({ tone: val })}
+                  className={`px-3 py-1.5 text-xs font-medium transition-colors ${
+                    settings.tone === val
+                      ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
+                      : 'border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[var(--vb-text)]">Poster & Card Corner Radius</span>
+                <span className="font-mono-num text-[var(--vb-accent)]">
+                  {settings.customRadiusPx ?? 12}px
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={24}
+                value={settings.customRadiusPx ?? 12}
+                onChange={(e) => {
+                  const px = Number(e.target.value);
+                  const shape: CardShape = px <= 5 ? 'sharp' : px >= 17 ? 'rounded' : 'soft';
+                  onUpdateSettings({ customRadiusPx: px, cardShape: shape });
+                }}
+                className="w-full accent-[var(--vb-accent)]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[var(--vb-text)]">Cinematic Hero Backdrop Intensity</span>
+                <span className="font-mono-num text-[var(--vb-accent)]">
+                  {settings.backdropOpacity ?? 28}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={60}
+                value={settings.backdropOpacity ?? 28}
+                onChange={(e) => onUpdateSettings({ backdropOpacity: Number(e.target.value) })}
+                className="w-full accent-[var(--vb-accent)]"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-[var(--vb-text)]">Typography, Density & Sensory</h3>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ['editorial', 'Editorial Serif'],
+                  ['modern', 'Modern Sans'],
+                  ['archival', 'Classic Archival'],
+                ] as Array<[FontStyle, string]>
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  onClick={() => onUpdateSettings({ fontStyle: val })}
+                  className={`px-3 py-1.5 text-xs font-medium transition-colors ${
+                    settings.fontStyle === val
+                      ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
+                      : 'border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
+                {(['small', 'medium', 'large'] as PosterSize[]).map((sz) => (
+                  <button
+                    key={sz}
+                    onClick={() => onUpdateSettings({ posterSize: sz })}
+                    className={`px-2.5 py-1 text-xs font-medium capitalize ${
+                      settings.posterSize === sz
+                        ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
+                        : 'text-[var(--vb-muted)]'
+                    }`}
+                    style={{ borderRadius: '6px' }}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
+                {(['compact', 'cozy', 'spacious'] as DensityMode[]).map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => onUpdateSettings({ density: d })}
+                    className={`px-2.5 py-1 text-xs font-medium capitalize ${
+                      settings.density === d
+                        ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
+                        : 'text-[var(--vb-muted)]'
+                    }`}
+                    style={{ borderRadius: '6px' }}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-5 pt-1">
+              <label className="flex items-center gap-2 text-xs text-[var(--vb-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.soundEffects !== false}
+                  onChange={(e) => onUpdateSettings({ soundEffects: e.target.checked })}
+                />
+                <span>Subtle unlock & stamp chimes</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[var(--vb-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.reducedMotion}
+                  onChange={(e) => onUpdateSettings({ reducedMotion: e.target.checked })}
+                />
+                <span>Reduce 3D & transition motion</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[var(--vb-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.couchMode)}
+                  onChange={(e) => onUpdateSettings({ couchMode: e.target.checked })}
+                />
+                <span className="inline-flex items-center gap-1.5">
+                  <Gamepad2 className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Couch & Gamepad navigation
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Zero-Friction Smart Importers (No API Keys, No Phone Numbers) */}
+      <section
+        className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div>
+          <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
+            <FileUp className="h-5 w-5 text-[var(--vb-accent)]" /> Zero-Friction Smart Importers
+          </h2>
+          <p className="mt-1 text-xs text-[var(--vb-muted)]">
+            Drop an export from <strong>Letterboxd CSV</strong>, <strong>Goodreads CSV</strong>,{' '}
+            <strong>Backloggd CSV</strong>, <strong>MyAnimeList XML</strong>, <strong>AniList JSON</strong>, or{' '}
+            <strong>Yamtrack JSON</strong>. Vastbound auto-detects the format, scales 5-star scores to 10, and merges
+            cleanly with zero duplicates.
+          </p>
+        </div>
+
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDraggingImport(true);
+          }}
+          onDragLeave={() => setDraggingImport(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDraggingImport(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file) handleSmartImportFile(file);
+          }}
+          onClick={() => smartImportRef.current?.click()}
+          className={`flex cursor-pointer flex-col items-center justify-center gap-2 border-2 border-dashed p-7 text-center transition-colors ${
+            draggingImport
+              ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)]'
+              : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)]/60 hover:border-[var(--vb-accent)]'
+          }`}
+          style={{ borderRadius: 'var(--vb-radius)' }}
+        >
+          <Upload className="h-6 w-6 text-[var(--vb-accent)]" />
+          <p className="text-sm font-semibold text-[var(--vb-text)]">
+            Drop your export file here, or click to choose
+          </p>
+          <p className="text-xs text-[var(--vb-muted)]">
+            Accepts .csv, .xml, and .json exports · Parsed 100% locally in your browser
+          </p>
+          <input
+            ref={smartImportRef}
+            type="file"
+            accept=".csv,.xml,.json,text/csv,application/xml,text/xml,application/json"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) handleSmartImportFile(f);
+            }}
+          />
+        </div>
+
+        {importPreview && (
+          <div
+            className="space-y-3 border border-[var(--vb-accent)] bg-[var(--vb-surface-2)] p-4"
+            style={{ borderRadius: '8px' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-mono-num text-[10px] font-semibold tracking-[0.16em] text-[var(--vb-accent)] uppercase">
+                  Detected: {importPreview.sourceLabel}
+                </p>
+                <p className="text-sm font-semibold text-[var(--vb-text)]">
+                  Ready to merge {importPreview.candidates.length} titles ({importPreview.newCount} new ·{' '}
+                  {importPreview.mergeCount} existing updated)
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setImportPreview(null)}
+                  className="border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                  style={{ borderRadius: '6px' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleCommitSmartImport}
+                  className="bg-[var(--vb-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                  style={{ borderRadius: '6px' }}
+                >
+                  Merge into archive
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-40 overflow-y-auto divide-y divide-[var(--vb-border)] text-xs">
+              {importPreview.candidates.slice(0, 12).map((c, idx) => (
+                <div key={`${c.title}-${idx}`} className="flex items-center justify-between py-1.5">
+                  <span className="truncate font-medium text-[var(--vb-text)]">
+                    {c.title}{' '}
+                    <span className="text-[var(--vb-muted)]">
+                      ({c.type}
+                      {c.year ? ` · ${c.year}` : ''})
+                    </span>
+                  </span>
+                  <span className="font-mono-num shrink-0 text-[var(--vb-muted)]">
+                    {c.status}
+                    {c.rating !== null ? ` · ${c.rating}/10` : ''}
+                  </span>
+                </div>
+              ))}
+              {importPreview.candidates.length > 12 && (
+                <p className="pt-2 text-[11px] text-[var(--vb-muted)]">
+                  + {importPreview.candidates.length - 12} more titles ready to merge…
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Self-Hosting on Ubuntu + Canonical Jellyfin Webhook Sync */}
+      <section
+        className="space-y-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
+              <Server className="h-5 w-5 text-[var(--vb-accent)]" /> Self-Host & Jellyfin Webhook Sync
+            </h2>
+            <p className="text-xs text-[var(--vb-muted)]">
+              Built to run right beside Jellyfin on your Ubuntu server via Docker Compose. Inbound plays update your
+              single canonical library directly—eliminating dual-library sync gaps.
+            </p>
+          </div>
+          <button
+            onClick={handleTestJellyfinWebhook}
+            disabled={testingJellyfin}
+            className="inline-flex items-center gap-1.5 border border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--vb-accent)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+            style={{ borderRadius: '8px' }}
+          >
+            <Radio className="h-3.5 w-3.5" />
+            {testingJellyfin ? 'Syncing…' : 'Simulate Jellyfin play'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="space-y-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4" style={{ borderRadius: '8px' }}>
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[var(--vb-text)]">Jellyfin Webhook Plugin URL</span>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(JELLYFIN_WEBHOOK_TEMPLATE, 'Jellyfin JSON template')}
+                  className="inline-flex items-center gap-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)] whitespace-nowrap"
+                >
+                  <Copy className="h-3 w-3" /> JSON template
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(effectiveWebhookUrl, 'Jellyfin webhook URL')}
+                  className="inline-flex items-center gap-1 text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+                >
+                  <Copy className="h-3 w-3" /> Copy URL
+                </button>
+              </div>
+            </div>
+            <code className="block break-all font-mono-num text-[11px] text-[var(--vb-muted)]">
+              {effectiveWebhookUrl}
+            </code>
+            <p className="text-[11px] text-[var(--vb-muted)]">
+              In Jellyfin → Dashboard → Plugins → Webhook, enable <strong>Playback Stop</strong> and{' '}
+              <strong>User Data Saved</strong> with the JSON template above. Syncs directly into active vault{' '}
+              <code className="text-[var(--vb-text)]">{activeVaultId}</code>.
+            </p>
+          </div>
+
+          <div className="space-y-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4" style={{ borderRadius: '8px' }}>
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[var(--vb-text)]">Ubuntu Docker Launch</span>
+              <button
+                type="button"
+                onClick={() => handleCopy('docker compose up -d --build', 'Docker command')}
+                className="inline-flex items-center gap-1 text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+              >
+                <Copy className="h-3 w-3" /> Copy
+              </button>
+            </div>
+            <code className="block font-mono-num text-[11px] text-[var(--vb-accent)]">
+              docker compose up -d --build
+            </code>
+            <p className="text-[11px] text-[var(--vb-muted)]">
+              Uses the included <code>Dockerfile</code>, <code>docker-compose.yml</code>, and <code>SELF_HOST_UBUNTU.md</code>{' '}
+              with persistent volume <code>./vastbound-data</code> and <code>host.docker.internal</code> access to Jellyfin.
+            </p>
+          </div>
+        </div>
+
+        {/* One-Click Jellyfin Library Pull */}
+        <form
+          onSubmit={handlePullJellyfinLibrary}
+          className="grid grid-cols-1 gap-3 border-t border-[var(--vb-border)] pt-4 md:grid-cols-[1fr_1fr_auto]"
+        >
+          <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+            <span>One-click Jellyfin Server URL (LAN or Docker host)</span>
+            <input
+              value={jfServerUrl}
+              onChange={(e) => setJfServerUrl(e.target.value)}
+              placeholder="http://192.168.1.50:8096"
+              className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-xs text-[var(--vb-text)]"
+              style={{ borderRadius: '6px' }}
+            />
+          </label>
+          <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+            <span>Jellyfin API Key (used once, never stored)</span>
+            <input
+              type="password"
+              value={jfApiKey}
+              onChange={(e) => setJfApiKey(e.target.value)}
+              placeholder="Paste from Jellyfin → Dashboard → API Keys"
+              className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-xs text-[var(--vb-text)]"
+              style={{ borderRadius: '6px' }}
+            />
+          </label>
+          <div className="flex items-end">
+            <button
+              type="submit"
+              disabled={pullingJellyfin || !jfApiKey.trim()}
+              className="inline-flex w-full items-center justify-center gap-1.5 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-90 disabled:opacity-45 whitespace-nowrap"
+              style={{ borderRadius: '6px' }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${pullingJellyfin ? 'animate-spin' : ''}`} />
+              {pullingJellyfin ? 'Pulling…' : 'Pull Jellyfin library'}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* Data Vault & Verified Backups */}
+      <section
+        className="space-y-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">
+              Data Vault & Portable Backups
+            </h2>
+            <p className="mt-1 text-xs text-[var(--vb-muted)]">
+              Stored locally in IndexedDB with rolling snapshots
+              {serverVaultSynced ? ' and atomically synced to your server vault.' : '.'} Compatible with Vastbound
+              v0.2–v0.16 JSON and Yamtrack/Floppy CSV exports.
+            </p>
+          </div>
+          {settings.lastBackupAt && (
+            <span className="font-mono-num text-xs text-[var(--vb-muted)]">
+              Last exported: {settings.lastBackupAt.slice(0, 10)}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            onClick={handleDownloadJsonBackup}
+            className="inline-flex items-center gap-2 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+            style={{ borderRadius: '8px' }}
+          >
+            <Download className="h-3.5 w-3.5" /> Download SHA-256 JSON backup
+          </button>
+          <button
+            onClick={() => jsonInputRef.current?.click()}
+            className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+            style={{ borderRadius: '8px' }}
+          >
+            <Upload className="h-3.5 w-3.5" /> Restore JSON backup
+          </button>
+          <button
+            onClick={() => verifyInputRef.current?.click()}
+            className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+            style={{ borderRadius: '8px' }}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" /> Verify backup file
+          </button>
+          <button
+            onClick={handleDownloadCsv}
+            className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+            style={{ borderRadius: '8px' }}
+          >
+            <Download className="h-3.5 w-3.5" /> Export CSV
+          </button>
+          <button
+            onClick={() => csvInputRef.current?.click()}
+            className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+            style={{ borderRadius: '8px' }}
+          >
+            <Upload className="h-3.5 w-3.5" /> Import CSV (Yamtrack / Floppy)
+          </button>
+
+          <input ref={jsonInputRef} type="file" accept=".json,application/json" hidden onChange={handleRestoreJson} />
+          <input ref={verifyInputRef} type="file" accept=".json,application/json" hidden onChange={handleVerifyJsonOnly} />
+          <input ref={csvInputRef} type="file" accept=".csv,text/csv" hidden onChange={handleImportCsv} />
+        </div>
+
+        {snapshots.length > 0 && (
+          <div className="space-y-2 border-t border-[var(--vb-border)] pt-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--vb-text)]">
+              <History className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
+              <span>Rolling local recovery snapshots (up to 12)</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {snapshots.slice(0, 6).map((snap) => (
+                <div
+                  key={snap.id}
+                  className="flex items-center justify-between gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs"
+                  style={{ borderRadius: '6px' }}
+                >
+                  <span className="font-mono-num text-[var(--vb-muted)]">
+                    {snap.savedAt.slice(0, 16).replace('T', ' ')} · {snap.itemCount} worlds
+                  </span>
+                  <button
+                    onClick={() => handleRestoreSnapshot(snap.id)}
+                    className="font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-4">
+          <button
+            onClick={onResetToDemo}
+            className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+            style={{ borderRadius: '8px' }}
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Load curated demo universe
+          </button>
+
+          {!confirmClear ? (
+            <button
+              onClick={() => setConfirmClear(true)}
+              className="inline-flex items-center gap-1.5 border border-red-500/35 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-400 hover:bg-red-500/20"
+              style={{ borderRadius: '8px' }}
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Start clean empty archive
+            </button>
+          ) : (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-red-300">Clear all worlds & sessions?</span>
+              <button
+                onClick={() => {
+                  onStartCleanLibrary();
+                  setConfirmClear(false);
+                }}
+                className="bg-red-600 px-3 py-1.5 font-semibold text-white"
+                style={{ borderRadius: '6px' }}
+              >
+                Confirm clean start
+              </button>
+              <button onClick={() => setConfirmClear(false)} className="px-2 py-1.5 text-[var(--vb-muted)]">
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};
