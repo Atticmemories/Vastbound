@@ -1190,6 +1190,14 @@ export const StudioPage: React.FC<StudioPageProps> = ({
               <label className="flex items-center gap-2 text-xs text-[var(--vb-text)] cursor-pointer">
                 <input
                   type="checkbox"
+                  checked={settings.chameleonAtmosphere !== false}
+                  onChange={(e) => onUpdateSettings({ chameleonAtmosphere: e.target.checked })}
+                />
+                <span>Chameleon cover-art atmosphere</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[var(--vb-text)] cursor-pointer">
+                <input
+                  type="checkbox"
                   checked={settings.soundEffects !== false}
                   onChange={(e) => onUpdateSettings({ soundEffects: e.target.checked })}
                 />

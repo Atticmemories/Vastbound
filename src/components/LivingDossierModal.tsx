@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked,
   Camera,
@@ -45,6 +45,7 @@ import {
   findEraForWorld,
   formatMinutes,
   formatRating,
+  formatRatingCompact,
   getConnectedUniverse,
   getConnectionsFor,
   getRubricForType,
@@ -53,7 +54,9 @@ import {
   uid,
 } from '../lib/core';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
-import { PosterArt } from './PosterArt';
+import { useChameleonPalette } from '../lib/colorAtmosphere';
+import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
+import { RubricRadarChart } from './RubricRadarChart';
 
 interface LivingDossierModalProps {
   world: WorldItem;
@@ -162,6 +165,48 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
   const [releaseDate, setReleaseDate] = useState(world.releaseDate);
   const [note, setNote] = useState(world.note);
 
+  // Sync drafts if the user jumps to a connected world while modal stays open
+  useEffect(() => {
+    setTab('overview');
+    setEditingPoster(false);
+    setEditingRubric(false);
+    setPosterUrlDraft(world.poster || '');
+    setTitle(world.title);
+    setType(world.type);
+    setStatus(world.status);
+    setGenre(world.genre);
+    setCreator(world.creator);
+    setRating(world.rating !== null ? String(world.rating) : '');
+    setProgress(String(world.progress));
+    setProgressCurrent(world.progressCurrent !== null ? String(world.progressCurrent) : '');
+    setProgressTotal(world.progressTotal !== null ? String(world.progressTotal) : '');
+    setProgressUnit(world.progressUnit);
+    setShelves(world.shelves);
+    setTags(world.tags);
+    setFavorite(world.favorite);
+    setWithWho(world.withWho || '');
+    setEraId(world.eraId || '');
+    setReleaseDate(world.releaseDate);
+    setNote(world.note);
+    setRevisitRating(world.rating !== null ? String(world.rating) : '');
+
+    const nextRubric: Record<string, number> = { ...(world.rubricScores || {}) };
+    if (Object.keys(nextRubric).length === 0) {
+      const seed = world.rating ?? 8.0;
+      for (const c of rubricCriteria) nextRubric[c.id] = seed;
+    }
+    setRubricDraft(nextRubric);
+  }, [world.id, rubricCriteria]);
+
+  // Chameleon Atmosphere derived from real cover art
+  const chameleonEnabled = state.settings.chameleonAtmosphere !== false;
+  const chameleon = useChameleonPalette(
+    world.banner || world.poster,
+    `${world.title}-${world.type}`,
+    chameleonEnabled,
+    state.settings.theme
+  );
+
   const ratingScale = state.settings.ratingScale || 'decimal10';
   const matchedEra = useMemo(
     () => findEraForWorld(world, state.lifeEras || []),
@@ -172,6 +217,8 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
     [rubricCriteria, rubricDraft]
   );
   const scrapbookMoments = world.scrapbook || [];
+  const hasSavedRubric = Boolean(world.rubricScores && Object.keys(world.rubricScores).length > 0);
+  const activeRadarScores = editingRubric ? rubricDraft : (world.rubricScores || {});
 
   const directConnections = useMemo(() => getConnectionsFor(state, world.id), [state, world.id]);
   const universeCluster = useMemo(() => getConnectedUniverse(state, world.id), [state, world.id]);
@@ -428,116 +475,68 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
     world.progressTotal !== null ||
     ['TV', 'Anime', 'Manga', 'Comic', 'Podcast', 'Book', 'Music', 'Audiobook'].includes(world.type);
 
+  const backdropSrc = world.banner || world.poster;
+  const editionLabel = getPhysicalEditionLabel(world.type);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-5 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={`${world.title} dossier`}
+      aria-label={`${world.title} collector monograph`}
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-2xl flex-col overflow-hidden border-l border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-2xl"
+        className="relative flex h-[94vh] sm:h-[90vh] w-full max-w-5xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-2xl"
+        style={{ borderRadius: 'calc(var(--vb-radius) + 4px)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Dossier Header */}
-        <div className="flex items-center justify-between gap-4 border-b border-[var(--vb-border)] px-6 py-4">
-          <div className="min-w-0">
-            <p className="text-xs text-[var(--vb-muted)]">
-              Living Dossier · {world.type}
-              {world.year ? ` · ${world.year}` : ''}
-              {world.creator ? ` · ${world.creator}` : ''}
-            </p>
-            <h2 className="font-display truncate text-2xl font-semibold text-[var(--vb-text)]">{world.title}</h2>
-          </div>
+        {/* Scrollable Collector's Monograph Canvas */}
+        <div className="flex-1 overflow-y-auto">
+          {/* FULL-BLEED CHAMELEON ATMOSPHERIC HEADER */}
+          <div className="relative overflow-hidden border-b border-[var(--vb-border)]">
+            {backdropSrc && (
+              <img
+                src={backdropSrc}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover object-center blur-2xl"
+                style={{ opacity: 0.24 }}
+              />
+            )}
+            {/* Chameleon cover-art ambient wash + readability scrim */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                background: chameleonEnabled
+                  ? `radial-gradient(ellipse at 18% 15%, ${chameleon.glow} 0%, transparent 62%), linear-gradient(180deg, transparent 0%, var(--vb-surface) 96%)`
+                  : 'linear-gradient(180deg, var(--vb-surface-2) 0%, var(--vb-surface) 96%)',
+              }}
+            />
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() =>
-                onSaveWorld({
-                  id: world.id,
-                  title: world.title,
-                  type: world.type,
-                  hallOfFame: !world.hallOfFame,
-                })
-              }
-              title={world.hallOfFame ? 'Pinned to Hall of Fame' : 'Pin to Personal Hall of Fame'}
-              aria-label="Toggle Hall of Fame pin"
-              className={`p-2 border transition-colors ${
-                world.hallOfFame
-                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                  : 'border-[var(--vb-border)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '8px' }}
-            >
-              <Crown className="h-4 w-4" />
-            </button>
-            <button
-              onClick={() =>
-                onSaveWorld({
-                  id: world.id,
-                  title: world.title,
-                  type: world.type,
-                  favorite: !world.favorite,
-                })
-              }
-              aria-label="Toggle favorite"
-              className={`p-2 border transition-colors ${
-                world.favorite
-                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                  : 'border-[var(--vb-border)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '8px' }}
-            >
-              <Heart className="h-4 w-4" fill={world.favorite ? 'currentColor' : 'none'} />
-            </button>
+            {/* Floating Close Button */}
             <button
               onClick={onClose}
-              aria-label="Close dossier"
-              className="p-2 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+              aria-label="Close monograph"
+              className="absolute right-4 top-4 z-20 flex h-9 w-9 items-center justify-center border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/85 text-[var(--vb-muted)] backdrop-blur-md transition-colors hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
+              style={{ borderRadius: '8px' }}
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
-          </div>
-        </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--vb-border)] px-6 py-2">
-          {(
-            [
-              ['overview', 'Overview'],
-              ['scrapbook', `Scrapbook (${scrapbookMoments.length})`],
-              ['connections', `Connected (${directConnections.length})`],
-              ['chronicle', `Chronicle (${worldSessions.length})`],
-              ['edit', 'Edit'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setTab(id)}
-              className={`px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                tab === id
-                  ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
-                  : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '6px' }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* Dossier Body */}
-        <div className="flex-1 overflow-y-auto p-6">
-          {tab === 'overview' && (
-            <div className="grid grid-cols-1 gap-6 md:grid-cols-[200px_1fr]">
-              <div className="space-y-4">
-                <PosterArt
-                  src={world.poster}
+            <div className="relative z-10 grid grid-cols-1 gap-6 px-6 pb-6 pt-7 md:grid-cols-[176px_1fr] md:items-end md:gap-8 md:px-9 md:pb-7 md:pt-9">
+              {/* Physical Media Object Showcase */}
+              <div className="mx-auto w-36 space-y-2.5 md:mx-0 md:w-full">
+                <PhysicalMediaObject
                   title={world.title}
                   type={world.type}
+                  poster={world.poster}
                   year={world.year}
-                  className="aspect-[2/3] w-full overflow-hidden border border-[var(--vb-border)]"
+                  status={world.status}
+                  progress={world.progress}
+                  size="lg"
                 />
                 <button
                   type="button"
@@ -545,22 +544,23 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                     setPosterUrlDraft(world.poster || '');
                     setEditingPoster((v) => !v);
                   }}
-                  className="inline-flex w-full items-center justify-center gap-1.5 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] py-1.5 text-xs font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 py-1 text-[11px] font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)]"
                 >
-                  <ImagePlus className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Custom cover art
+                  <ImagePlus className="h-3 w-3" style={{ color: chameleon.accent }} />
+                  {editingPoster ? 'Close cover editor' : 'Custom cover art'}
                 </button>
+
                 {editingPoster && (
                   <div
-                    className="space-y-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] p-2.5"
+                    className="space-y-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/95 p-2.5 shadow-lg backdrop-blur-md"
                     style={{ borderRadius: '8px' }}
                   >
                     <input
                       type="url"
                       value={posterUrlDraft}
                       onChange={(e) => setPosterUrlDraft(e.target.value)}
-                      placeholder="Paste poster URL…"
-                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-1.5 text-[11px] text-[var(--vb-text)]"
+                      placeholder="Paste cover URL…"
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-1.5 text-[11px] text-[var(--vb-text)]"
                       style={{ borderRadius: '6px' }}
                     />
                     <div className="flex gap-1.5">
@@ -578,7 +578,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                         className="flex-1 bg-[var(--vb-accent)] py-1 text-[11px] font-semibold text-[var(--vb-accent-fg)]"
                         style={{ borderRadius: '6px' }}
                       >
-                        Apply URL
+                        Apply
                       </button>
                       <button
                         type="button"
@@ -586,7 +586,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                         className="flex-1 border border-[var(--vb-border-strong)] py-1 text-[11px] text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
                         style={{ borderRadius: '6px' }}
                       >
-                        Upload file
+                        Upload
                       </button>
                     </div>
                     <input
@@ -598,369 +598,57 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                     />
                   </div>
                 )}
-                {world.externalUrl && (
-                  <a
-                    href={world.externalUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex w-full items-center justify-center gap-1.5 border border-[var(--vb-border-strong)] py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                    style={{ borderRadius: '8px' }}
-                  >
-                    Source reference <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                )}
               </div>
 
-              <div className="space-y-5">
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-3" style={{ borderRadius: '8px' }}>
-                    <p className="text-[11px] text-[var(--vb-muted)]">Status</p>
-                    <p className="mt-1 text-sm font-semibold text-[var(--vb-text)]">{world.status}</p>
+              {/* Editorial Monograph Title & Vitals */}
+              <div className="min-w-0 space-y-4 pr-0 md:pr-10">
+                <div className="space-y-1.5">
+                  <p className="font-mono-num text-[11px] tracking-[0.14em] uppercase" style={{ color: chameleon.accent }}>
+                    {editionLabel}
+                    {world.year ? ` · ${world.year}` : ''}
+                    {world.creator ? ` · ${world.creator}` : ''}
+                  </p>
+                  <h2 className="font-display text-3xl font-semibold leading-[1.08] tracking-tight text-[var(--vb-text)] text-balance md:text-4xl">
+                    {world.title}
+                  </h2>
+                </div>
+
+                {/* Quiet Architectural Vital Strip (Zero heavy boxes) */}
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[var(--vb-border)] py-3 text-xs">
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Status</span>
+                    <span className="font-semibold text-[var(--vb-text)]">{world.status}</span>
                   </div>
-                  <div className="border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-3" style={{ borderRadius: '8px' }}>
-                    <p className="text-[11px] text-[var(--vb-muted)]">Rating</p>
-                    <p className="mt-1 font-mono-num text-sm font-semibold text-[var(--vb-text)]">
+                  <div className="h-6 w-px bg-[var(--vb-border)]" aria-hidden="true" />
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Rating</span>
+                    <span className="font-mono-num font-semibold text-[var(--vb-text)]">
                       {formatRating(world.rating, ratingScale)}
-                    </p>
+                    </span>
                   </div>
-                  <div className="border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-3" style={{ borderRadius: '8px' }}>
-                    <p className="text-[11px] text-[var(--vb-muted)]">Progress</p>
-                    <p className="mt-1 font-mono-num text-sm font-semibold text-[var(--vb-text)]">
+                  <div className="h-6 w-px bg-[var(--vb-border)]" aria-hidden="true" />
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Progress</span>
+                    <span className="font-mono-num font-semibold text-[var(--vb-text)]">
                       {world.progressCurrent !== null && world.progressTotal
                         ? `${world.progressCurrent}/${world.progressTotal} ${world.progressUnit}`
                         : `${world.progress}%`}
-                    </p>
+                    </span>
                   </div>
-                  <div className="border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-3" style={{ borderRadius: '8px' }}>
-                    <p className="text-[11px] text-[var(--vb-muted)]">Logged time</p>
-                    <p className="mt-1 font-mono-num text-sm font-semibold text-[var(--vb-text)]">
+                  <div className="h-6 w-px bg-[var(--vb-border)]" aria-hidden="true" />
+                  <div>
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Logged time</span>
+                    <span className="font-mono-num font-semibold text-[var(--vb-text)]">
                       {formatMinutes(totalLoggedMinutes)}
-                    </p>
+                    </span>
                   </div>
                 </div>
 
-                {world.description && (
-                  <div className="space-y-1">
-                    <p className="text-xs font-medium text-[var(--vb-muted)]">Synopsis</p>
-                    <p className="text-sm leading-relaxed text-[var(--vb-text)]/90">{world.description}</p>
-                  </div>
-                )}
-
-                {world.note && (
-                  <div className="space-y-1">
-                    <p className="text-xs font-medium text-[var(--vb-accent)]">Personal reflection</p>
-                    <p className="text-sm leading-relaxed text-[var(--vb-text)]">“{world.note}”</p>
-                  </div>
-                )}
-
-                {world.memorableQuote && (
-                  <div className="space-y-1 border-t border-[var(--vb-border)] pt-3">
-                    <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--vb-accent)]">
-                      <Quote className="h-3.5 w-3.5" /> Stamped memory
-                    </p>
-                    <p className="font-display text-sm italic leading-relaxed text-[var(--vb-text)]">
-                      “{world.memorableQuote}”
-                    </p>
-                  </div>
-                )}
-
-                <div className="space-y-1.5 border-t border-[var(--vb-border)] pt-4 text-xs text-[var(--vb-muted)]">
-                  {world.genre && <p>Genres: <span className="text-[var(--vb-text)]">{world.genre}</span></p>}
-                  {world.moods && world.moods.length > 0 && (
-                    <p>Stamped moods: <span className="text-[var(--vb-accent)]">{world.moods.join(' · ')}</span></p>
-                  )}
-                  {splitList(world.shelves).length > 0 && (
-                    <p>Shelves: <span className="text-[var(--vb-text)]">{splitList(world.shelves).join(' · ')}</span></p>
-                  )}
-                  {splitList(world.tags).length > 0 && (
-                    <p>Personal tags: <span className="text-[var(--vb-text)]">{splitList(world.tags).join(' · ')}</span></p>
-                  )}
-                  {world.withWho && (
-                    <p className="inline-flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
-                      <span>Companion / Recommended by: <span className="text-[var(--vb-text)]">{world.withWho}</span></span>
-                    </p>
-                  )}
-                  {world.revisits && world.revisits.length > 0 && (
-                    <p>
-                      Revisits logged:{' '}
-                      <span className="font-mono-num text-[var(--vb-accent)]">
-                        {world.revisits.length} {world.revisits.length === 1 ? 'return run' : 'return runs'}
-                      </span>
-                    </p>
-                  )}
-                  {matchedEra && (
-                    <p className="inline-flex items-center gap-1.5">
-                      <BookMarked className="h-3.5 w-3.5" style={{ color: matchedEra.accentColor }} />
-                      <span>
-                        Life Era: <span className="font-medium text-[var(--vb-text)]">{matchedEra.title}</span>
-                      </span>
-                    </p>
-                  )}
-                  {world.releaseDate && (
-                    <p>Release date: <span className="font-mono-num text-[var(--vb-text)]">{world.releaseDate}</span></p>
-                  )}
-                </div>
-
-                {/* Weighted Rating Rubric Breakdown & Scorer */}
-                <div
-                  className="space-y-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4"
-                  style={{ borderRadius: '10px' }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Scale className="h-4 w-4 text-[var(--vb-accent)]" />
-                      <p className="text-xs font-semibold text-[var(--vb-text)]">
-                        {world.type} Rating Rubric
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditingRubric((v) => !v)}
-                      className="text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
-                    >
-                      {editingRubric ? 'Close rubric' : world.rubricScores ? 'Adjust rubric' : 'Score with rubric'}
-                    </button>
-                  </div>
-
-                  {!editingRubric ? (
-                    world.rubricScores && Object.keys(world.rubricScores).length > 0 ? (
-                      <div className="space-y-2">
-                        {rubricCriteria.map((c) => {
-                          const val = world.rubricScores?.[c.id];
-                          if (typeof val !== 'number') return null;
-                          return (
-                            <div key={c.id} className="space-y-1">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="text-[var(--vb-muted)]">
-                                  {c.label} <span className="font-mono-num opacity-70">({c.weight}×)</span>
-                                </span>
-                                <span className="font-mono-num font-semibold text-[var(--vb-text)]">
-                                  {val.toFixed(1)}
-                                </span>
-                              </div>
-                              <div className="h-1.5 w-full overflow-hidden bg-[var(--vb-border)]" style={{ borderRadius: '3px' }}>
-                                <div
-                                  className="h-full bg-[var(--vb-accent)]"
-                                  style={{ width: `${Math.max(4, Math.min(100, val * 10))}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[var(--vb-muted)]">
-                        Break your rating down by {rubricCriteria.map((c) => c.label).slice(0, 3).join(', ')}—automatically weighted to compute your final score.
-                      </p>
-                    )
-                  ) : (
-                    <div className="space-y-3 pt-1">
-                      {rubricCriteria.map((c) => {
-                        const val = rubricDraft[c.id] ?? 8;
-                        return (
-                          <div key={c.id} className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px]">
-                              <span className="text-[var(--vb-text)]">
-                                {c.label} <span className="font-mono-num text-[var(--vb-muted)]">({c.weight}×)</span>
-                              </span>
-                              <span className="font-mono-num font-semibold text-[var(--vb-accent)]">
-                                {val.toFixed(1)}
-                              </span>
-                            </div>
-                            <input
-                              type="range"
-                              min={0}
-                              max={10}
-                              step={0.5}
-                              value={val}
-                              onChange={(e) =>
-                                setRubricDraft((prev) => ({
-                                  ...prev,
-                                  [c.id]: Number(e.target.value),
-                                }))
-                              }
-                              className="w-full accent-[var(--vb-accent)]"
-                            />
-                          </div>
-                        );
-                      })}
-                      <div className="flex items-center justify-between border-t border-[var(--vb-border)] pt-2.5">
-                        <span className="text-xs text-[var(--vb-muted)]">
-                          Weighted result:{' '}
-                          <strong className="font-mono-num text-[var(--vb-accent)]">
-                            {computedDraftScore !== null ? formatRating(computedDraftScore, ratingScale) : '—'}
-                          </strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleSaveRubricScores}
-                          className="bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
-                          style={{ borderRadius: '6px' }}
-                        >
-                          Apply weighted score
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Episode / Chapter / Issue Tile Grid */}
-                {supportsUnitGrid && (
-                  <div
-                    className="space-y-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4"
-                    style={{ borderRadius: '10px' }}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Grid3x3 className="h-4 w-4 text-[var(--vb-accent)]" />
-                        <p className="text-xs font-semibold text-[var(--vb-text)]">
-                          {world.progressTotal
-                            ? `${completedUnitSet.size} / ${world.progressTotal} ${world.progressUnit}`
-                            : 'Episode & chapter checklist'}
-                        </p>
-                      </div>
-
-                      {world.progressTotal && world.progressTotal > 0 && (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setFillMode((v) => !v)}
-                            className={`border px-2 py-1 text-[11px] font-medium transition-colors ${
-                              fillMode
-                                ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                                : 'border-[var(--vb-border-strong)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                            }`}
-                            style={{ borderRadius: '6px' }}
-                            title="When enabled, clicking any tile marks every unit from 1 through that tile as completed"
-                          >
-                            {fillMode ? 'Fill 1–N: On' : 'Fill 1–N'}
-                          </button>
-                          {completedUnitSet.size < world.progressTotal && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const all = new Set<number>();
-                                for (let i = 1; i <= (world.progressTotal || 0); i++) all.add(i);
-                                commitUnits(all, world.progressTotal || 0);
-                              }}
-                              className="border border-[var(--vb-border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
-                              style={{ borderRadius: '6px' }}
-                            >
-                              Check all
-                            </button>
-                          )}
-                          {completedUnitSet.size > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => commitUnits(new Set(), world.progressTotal || 0)}
-                              className="border border-[var(--vb-border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--vb-muted)] hover:text-red-400"
-                              style={{ borderRadius: '6px' }}
-                            >
-                              Clear
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {!world.progressTotal ? (
-                      <form onSubmit={handleSetQuickTotal} className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          max={2000}
-                          value={quickTotalInput}
-                          onChange={(e) => setQuickTotalInput(e.target.value)}
-                          placeholder="Total episodes / chapters…"
-                          className="w-48 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1.5 font-mono-num text-xs text-[var(--vb-text)]"
-                          style={{ borderRadius: '6px' }}
-                        />
-                        <button
-                          type="submit"
-                          className="bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
-                          style={{ borderRadius: '6px' }}
-                        >
-                          Enable tile grid
-                        </button>
-                      </form>
-                    ) : (
-                      (() => {
-                        const total = world.progressTotal;
-                        const pageSize = 50;
-                        const pageCount = Math.ceil(total / pageSize);
-                        const safePage = Math.min(unitPage, Math.max(0, pageCount - 1));
-                        const start = safePage * pageSize + 1;
-                        const end = Math.min(total, start + pageSize - 1);
-                        const tiles: number[] = [];
-                        for (let n = start; n <= end; n++) tiles.push(n);
-
-                        return (
-                          <div className="space-y-2.5">
-                            {pageCount > 1 && (
-                              <div className="flex flex-wrap gap-1.5">
-                                {Array.from({ length: pageCount }, (_, idx) => {
-                                  const a = idx * pageSize + 1;
-                                  const b = Math.min(total, (idx + 1) * pageSize);
-                                  return (
-                                    <button
-                                      key={idx}
-                                      type="button"
-                                      onClick={() => setUnitPage(idx)}
-                                      className={`px-2 py-0.5 font-mono-num text-[11px] border ${
-                                        safePage === idx
-                                          ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)] font-semibold'
-                                          : 'border-[var(--vb-border)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                                      }`}
-                                      style={{ borderRadius: '5px' }}
-                                    >
-                                      {a}–{b}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            <div className="grid grid-cols-8 gap-1.5 sm:grid-cols-10">
-                              {tiles.map((num) => {
-                                const done = completedUnitSet.has(num);
-                                return (
-                                  <button
-                                    key={num}
-                                    type="button"
-                                    onClick={() => handleToggleUnit(num)}
-                                    aria-pressed={done}
-                                    title={
-                                      fillMode
-                                        ? `Mark ${world.progressUnit} 1–${num} complete`
-                                        : `${done ? 'Uncheck' : 'Check'} #${num}`
-                                    }
-                                    className={`relative flex h-8 items-center justify-center border font-mono-num text-xs transition-colors ${
-                                      done
-                                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent)] font-semibold text-[var(--vb-accent-fg)]'
-                                        : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]'
-                                    }`}
-                                    style={{ borderRadius: '6px' }}
-                                  >
-                                    {num}
-                                    {done && (
-                                      <Check className="pointer-events-none absolute top-0.5 right-0.5 h-2.5 w-2.5 opacity-80" />
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })()
-                    )}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap gap-2.5 pt-2">
+                {/* Primary Monograph Actions */}
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => setTab('chronicle')}
-                    className="inline-flex items-center gap-1.5 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                    className="inline-flex items-center gap-1.5 bg-[var(--vb-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-90 whitespace-nowrap"
                     style={{ borderRadius: '8px' }}
                   >
                     <Clock className="h-3.5 w-3.5" /> Log session
@@ -971,891 +659,1423 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                         onStartTimer(world);
                         onClose();
                       }}
-                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] whitespace-nowrap"
                       style={{ borderRadius: '8px' }}
                     >
-                      <Timer className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Live timer
+                      <Timer className="h-3.5 w-3.5" style={{ color: chameleon.accent }} /> Live timer
                     </button>
                   )}
                   <button
-                    onClick={() => setTab('connections')}
-                    className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    onClick={() =>
+                      onSaveWorld({
+                        id: world.id,
+                        title: world.title,
+                        type: world.type,
+                        hallOfFame: !world.hallOfFame,
+                      })
+                    }
+                    title={world.hallOfFame ? 'Pinned to Hall of Fame' : 'Pin to Personal Hall of Fame'}
+                    aria-label="Toggle Hall of Fame pin"
+                    className={`inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                      world.hallOfFame
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                        : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
                     style={{ borderRadius: '8px' }}
                   >
-                    <Link2 className="h-3.5 w-3.5" /> Connected worlds ({directConnections.length})
+                    <Crown className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{world.hallOfFame ? 'In Hall of Fame' : 'Hall of Fame'}</span>
                   </button>
                   <button
-                    onClick={() => setTab('edit')}
-                    className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    onClick={() =>
+                      onSaveWorld({
+                        id: world.id,
+                        title: world.title,
+                        type: world.type,
+                        favorite: !world.favorite,
+                      })
+                    }
+                    aria-label="Toggle favorite"
+                    className={`p-2 border transition-colors ${
+                      world.favorite
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                        : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
                     style={{ borderRadius: '8px' }}
                   >
-                    <Pencil className="h-3.5 w-3.5" /> Edit details
+                    <Heart className="h-3.5 w-3.5" fill={world.favorite ? 'currentColor' : 'none'} />
                   </button>
+                  {world.externalUrl && (
+                    <a
+                      href={world.externalUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open source reference"
+                      className="inline-flex items-center gap-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-3 py-2 text-xs font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)] whitespace-nowrap"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      Source <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                 </div>
               </div>
             </div>
-          )}
 
-          {tab === 'scrapbook' && (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-base font-semibold text-[var(--vb-text)]">Scene Scrapbook & Quote Drawer</h3>
-                <p className="text-xs text-[var(--vb-muted)]">
-                  Keep your favorite screenshots, manga panels, book-page photos, unforgettable quotes, or soundtrack links right inside this world’s vault.
-                </p>
-              </div>
+            {/* ARCHITECTURAL UNDERLINE TAB BAR */}
+            <div className="relative z-10 flex items-center gap-6 overflow-x-auto px-6 md:px-9">
+              {(
+                [
+                  ['overview', 'Monograph'],
+                  ['scrapbook', `Scrapbook (${scrapbookMoments.length})`],
+                  ['connections', `Connected (${directConnections.length})`],
+                  ['chronicle', `Chronicle (${worldSessions.length})`],
+                  ['edit', 'Edit details'],
+                ] as const
+              ).map(([id, label]) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
+                    onClick={() => setTab(id)}
+                    className={`relative pb-3 pt-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      active ? 'text-[var(--vb-text)]' : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
+                  >
+                    {label}
+                    {active && (
+                      <span
+                        className="absolute inset-x-0 bottom-0 h-[2px]"
+                        style={{ backgroundColor: chameleon.accent }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-              {/* Add Moment Form */}
-              <form
-                onSubmit={handleAddScrapbookMoment}
-                className="space-y-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4"
-                style={{ borderRadius: '10px' }}
-              >
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      ['still', 'Scene Still / Photo', Camera],
-                      ['quote', 'Favorite Quote', Quote],
-                      ['audio', 'Soundtrack / Clip', Music2],
-                      ['note', 'Scene Reflection', FileText],
-                    ] as Array<[ScrapbookKind, string, React.ComponentType<{ className?: string }>]>
-                  ).map(([kind, label, Icon]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => setMomentKind(kind)}
-                      className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                        momentKind === kind
-                          ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                          : 'border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                      }`}
-                      style={{ borderRadius: '6px' }}
+          {/* MONOGRAPH BODY */}
+          <div className="px-6 py-7 md:px-9 md:py-8">
+            {tab === 'overview' && (
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.25fr_0.95fr]">
+                {/* LEFT COLUMN: Editorial Narrative, Metadata & Episode/Chapter Grid */}
+                <div className="space-y-6">
+                  {world.description && (
+                    <section className="space-y-1.5">
+                      <p className="font-mono-num text-[10px] tracking-[0.16em] text-[var(--vb-muted)] uppercase">
+                        Synopsis
+                      </p>
+                      <p className="text-sm leading-[1.7] text-[var(--vb-text)]/90">{world.description}</p>
+                    </section>
+                  )}
+
+                  {world.note && (
+                    <section className="space-y-1.5 border-t border-[var(--vb-border)] pt-5">
+                      <p
+                        className="font-mono-num text-[10px] tracking-[0.16em] uppercase"
+                        style={{ color: chameleon.accent }}
+                      >
+                        Personal reflection
+                      </p>
+                      <p className="font-display text-base leading-relaxed text-[var(--vb-text)]">“{world.note}”</p>
+                    </section>
+                  )}
+
+                  {world.memorableQuote && (
+                    <section className="space-y-1.5 border-t border-[var(--vb-border)] pt-5">
+                      <p
+                        className="inline-flex items-center gap-1.5 font-mono-num text-[10px] tracking-[0.16em] uppercase"
+                        style={{ color: chameleon.accent }}
+                      >
+                        <Quote className="h-3 w-3" /> Stamped memory
+                      </p>
+                      <p className="font-display text-base italic leading-relaxed text-[var(--vb-text)]">
+                        “{world.memorableQuote}”
+                      </p>
+                    </section>
+                  )}
+
+                  {/* Unboxed Archival Catalogue Details */}
+                  <section className="space-y-2 border-t border-[var(--vb-border)] pt-5 text-xs text-[var(--vb-muted)]">
+                    {world.genre && (
+                      <p>
+                        Genres · <span className="text-[var(--vb-text)]">{world.genre}</span>
+                      </p>
+                    )}
+                    {world.moods && world.moods.length > 0 && (
+                      <p>
+                        Stamped moods ·{' '}
+                        <span style={{ color: chameleon.accent }}>{world.moods.join(' · ')}</span>
+                      </p>
+                    )}
+                    {splitList(world.shelves).length > 0 && (
+                      <p>
+                        Shelves · <span className="text-[var(--vb-text)]">{splitList(world.shelves).join(' · ')}</span>
+                      </p>
+                    )}
+                    {splitList(world.tags).length > 0 && (
+                      <p>
+                        Personal tags ·{' '}
+                        <span className="text-[var(--vb-text)]">{splitList(world.tags).join(' · ')}</span>
+                      </p>
+                    )}
+                    {world.withWho && (
+                      <p className="inline-flex items-center gap-1.5">
+                        <Users className="h-3.5 w-3.5" style={{ color: chameleon.accent }} />
+                        <span>
+                          Companion / Recommended by · <span className="text-[var(--vb-text)]">{world.withWho}</span>
+                        </span>
+                      </p>
+                    )}
+                    {world.revisits && world.revisits.length > 0 && (
+                      <p>
+                        Revisits logged ·{' '}
+                        <span className="font-mono-num" style={{ color: chameleon.accent }}>
+                          {world.revisits.length} {world.revisits.length === 1 ? 'return run' : 'return runs'}
+                        </span>
+                      </p>
+                    )}
+                    {matchedEra && (
+                      <p className="inline-flex items-center gap-1.5">
+                        <BookMarked className="h-3.5 w-3.5" style={{ color: matchedEra.accentColor }} />
+                        <span>
+                          Life Era · <span className="font-medium text-[var(--vb-text)]">{matchedEra.title}</span>
+                        </span>
+                      </p>
+                    )}
+                    {world.releaseDate && (
+                      <p>
+                        Release date · <span className="font-mono-num text-[var(--vb-text)]">{world.releaseDate}</span>
+                      </p>
+                    )}
+                  </section>
+
+                  {/* Episode / Chapter / Issue Tile Grid */}
+                  {supportsUnitGrid && (
+                    <section
+                      className="space-y-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-4"
+                      style={{ borderRadius: '10px' }}
                     >
-                      <Icon className="h-3.5 w-3.5" /> {label}
-                    </button>
-                  ))}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Grid3x3 className="h-4 w-4" style={{ color: chameleon.accent }} />
+                          <p className="text-xs font-semibold text-[var(--vb-text)]">
+                            {world.progressTotal
+                              ? `${completedUnitSet.size} / ${world.progressTotal} ${world.progressUnit}`
+                              : 'Episode & chapter checklist'}
+                          </p>
+                        </div>
+
+                        {world.progressTotal && world.progressTotal > 0 && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setFillMode((v) => !v)}
+                              className={`border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                fillMode
+                                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                                  : 'border-[var(--vb-border-strong)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                              }`}
+                              style={{ borderRadius: '6px' }}
+                              title="When enabled, clicking any tile marks every unit from 1 through that tile as completed"
+                            >
+                              {fillMode ? 'Fill 1–N: On' : 'Fill 1–N'}
+                            </button>
+                            {completedUnitSet.size < world.progressTotal && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const all = new Set<number>();
+                                  for (let i = 1; i <= (world.progressTotal || 0); i++) all.add(i);
+                                  commitUnits(all, world.progressTotal || 0);
+                                }}
+                                className="border border-[var(--vb-border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
+                                style={{ borderRadius: '6px' }}
+                              >
+                                Check all
+                              </button>
+                            )}
+                            {completedUnitSet.size > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => commitUnits(new Set(), world.progressTotal || 0)}
+                                className="border border-[var(--vb-border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--vb-muted)] hover:text-red-400"
+                                style={{ borderRadius: '6px' }}
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {!world.progressTotal ? (
+                        <form onSubmit={handleSetQuickTotal} className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={2000}
+                            value={quickTotalInput}
+                            onChange={(e) => setQuickTotalInput(e.target.value)}
+                            placeholder="Total episodes / chapters…"
+                            className="w-48 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1.5 font-mono-num text-xs text-[var(--vb-text)]"
+                            style={{ borderRadius: '6px' }}
+                          />
+                          <button
+                            type="submit"
+                            className="bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                            style={{ borderRadius: '6px' }}
+                          >
+                            Enable tile grid
+                          </button>
+                        </form>
+                      ) : (
+                        (() => {
+                          const total = world.progressTotal;
+                          const pageSize = 50;
+                          const pageCount = Math.ceil(total / pageSize);
+                          const safePage = Math.min(unitPage, Math.max(0, pageCount - 1));
+                          const start = safePage * pageSize + 1;
+                          const end = Math.min(total, start + pageSize - 1);
+                          const tiles: number[] = [];
+                          for (let n = start; n <= end; n++) tiles.push(n);
+
+                          return (
+                            <div className="space-y-2.5">
+                              {pageCount > 1 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {Array.from({ length: pageCount }, (_, idx) => {
+                                    const a = idx * pageSize + 1;
+                                    const b = Math.min(total, (idx + 1) * pageSize);
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => setUnitPage(idx)}
+                                        className={`px-2 py-0.5 font-mono-num text-[11px] border ${
+                                          safePage === idx
+                                            ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)] font-semibold'
+                                            : 'border-[var(--vb-border)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                                        }`}
+                                        style={{ borderRadius: '5px' }}
+                                      >
+                                        {a}–{b}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              <div className="grid grid-cols-8 gap-1.5 sm:grid-cols-10">
+                                {tiles.map((num) => {
+                                  const done = completedUnitSet.has(num);
+                                  return (
+                                    <button
+                                      key={num}
+                                      type="button"
+                                      onClick={() => handleToggleUnit(num)}
+                                      aria-pressed={done}
+                                      title={
+                                        fillMode
+                                          ? `Mark ${world.progressUnit} 1–${num} complete`
+                                          : `${done ? 'Uncheck' : 'Check'} #${num}`
+                                      }
+                                      className={`relative flex h-8 items-center justify-center border font-mono-num text-xs transition-colors ${
+                                        done
+                                          ? 'border-[var(--vb-accent)] bg-[var(--vb-accent)] font-semibold text-[var(--vb-accent-fg)]'
+                                          : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]'
+                                      }`}
+                                      style={{ borderRadius: '6px' }}
+                                    >
+                                      {num}
+                                      {done && (
+                                        <Check className="pointer-events-none absolute top-0.5 right-0.5 h-2.5 w-2.5 opacity-80" />
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()
+                      )}
+                    </section>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <input
-                    value={momentTitle}
-                    onChange={(e) => setMomentTitle(e.target.value)}
-                    placeholder={
-                      momentKind === 'quote'
-                        ? 'Speaker or chapter (optional)…'
-                        : momentKind === 'audio'
-                          ? 'Track or theme title…'
-                          : 'Moment title (optional)…'
-                    }
-                    className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
-                    style={{ borderRadius: '6px' }}
-                  />
-                  <input
-                    value={momentTimestamp}
-                    onChange={(e) => setMomentTimestamp(e.target.value)}
-                    placeholder="Timestamp / Page (e.g. Ep 12 · 18:42 or p. 214)…"
-                    className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 font-mono-num text-xs text-[var(--vb-text)]"
-                    style={{ borderRadius: '6px' }}
-                  />
-                </div>
-
-                {momentKind === 'still' && (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                {/* RIGHT COLUMN: Weighted Rubric Radar Chart + Scrapbook Preview Strip */}
+                <div className="space-y-6">
+                  {/* Weighted Rating Rubric with Live SVG Radar */}
+                  <section
+                    className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-5"
+                    style={{ borderRadius: '10px' }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Scale className="h-4 w-4" style={{ color: chameleon.accent }} />
+                        <p className="text-xs font-semibold text-[var(--vb-text)]">
+                          {world.type} Rating Rubric
+                        </p>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => scrapbookFileRef.current?.click()}
-                        className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                        style={{ borderRadius: '6px' }}
+                        onClick={() => setEditingRubric((v) => !v)}
+                        className="text-xs font-medium hover:underline whitespace-nowrap"
+                        style={{ color: chameleon.accent }}
                       >
-                        <ImagePlus className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Upload screenshot / page photo
+                        {editingRubric ? 'Done' : hasSavedRubric ? 'Adjust scores' : 'Score with rubric'}
                       </button>
-                      <input
-                        type="url"
-                        value={momentMediaUrl}
-                        onChange={(e) => setMomentMediaUrl(e.target.value)}
-                        placeholder="…or paste image URL (https://…)"
-                        className="min-w-[200px] flex-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs text-[var(--vb-text)]"
-                        style={{ borderRadius: '6px' }}
-                      />
-                      <input
-                        ref={scrapbookFileRef}
-                        type="file"
-                        accept="image/*"
-                        hidden
-                        onChange={handleUploadScrapbookStill}
-                      />
                     </div>
-                    {momentImageDataUrl && (
-                      <div className="relative inline-block">
-                        <img
-                          src={momentImageDataUrl}
-                          alt="Uploaded preview"
-                          referrerPolicy="no-referrer"
-                          className="h-24 w-auto border border-[var(--vb-border)] object-cover"
-                          style={{ borderRadius: '6px' }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setMomentImageDataUrl('')}
-                          aria-label="Remove preview image"
-                          className="absolute -top-2 -right-2 bg-black/80 p-1 text-white"
-                          style={{ borderRadius: '999px' }}
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
+
+                    {hasSavedRubric || editingRubric ? (
+                      <RubricRadarChart
+                        criteria={rubricCriteria}
+                        scores={activeRadarScores}
+                        accentColor={chameleon.accent}
+                        centerLabel={
+                          editingRubric
+                            ? computedDraftScore !== null
+                              ? formatRatingCompact(computedDraftScore, ratingScale)
+                              : '—'
+                            : world.rating !== null
+                              ? formatRatingCompact(world.rating, ratingScale)
+                              : '—'
+                        }
+                      />
+                    ) : (
+                      <div className="space-y-2 py-2">
+                        <p className="text-xs leading-relaxed text-[var(--vb-muted)]">
+                          Map your personal taste fingerprint across{' '}
+                          <span className="text-[var(--vb-text)]">
+                            {rubricCriteria.map((c) => c.label).join(', ')}
+                          </span>
+                          —weighted automatically into your final score.
+                        </p>
                       </div>
                     )}
-                  </div>
-                )}
 
-                {momentKind === 'audio' && (
-                  <input
-                    type="url"
-                    value={momentMediaUrl}
-                    onChange={(e) => setMomentMediaUrl(e.target.value)}
-                    placeholder="Paste soundtrack / clip URL (YouTube, Bandcamp, Spotify, or direct .mp3/.ogg)…"
+                    {editingRubric && (
+                      <div className="space-y-3 border-t border-[var(--vb-border)] pt-3.5">
+                        {rubricCriteria.map((c) => {
+                          const val = rubricDraft[c.id] ?? 8;
+                          return (
+                            <div key={c.id} className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-[var(--vb-text)]">
+                                  {c.label} <span className="font-mono-num text-[var(--vb-muted)]">({c.weight}×)</span>
+                                </span>
+                                <span className="font-mono-num font-semibold" style={{ color: chameleon.accent }}>
+                                  {val.toFixed(1)}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={10}
+                                step={0.5}
+                                value={val}
+                                onChange={(e) =>
+                                  setRubricDraft((prev) => ({
+                                    ...prev,
+                                    [c.id]: Number(e.target.value),
+                                  }))
+                                }
+                                className="w-full accent-[var(--vb-accent)]"
+                              />
+                            </div>
+                          );
+                        })}
+                        <div className="flex items-center justify-between border-t border-[var(--vb-border)] pt-3">
+                          <span className="text-xs text-[var(--vb-muted)]">
+                            Weighted:{' '}
+                            <strong className="font-mono-num text-[var(--vb-text)]">
+                              {computedDraftScore !== null ? formatRating(computedDraftScore, ratingScale) : '—'}
+                            </strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleSaveRubricScores}
+                            className="bg-[var(--vb-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                            style={{ borderRadius: '6px' }}
+                          >
+                            Apply weighted score
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Scrapbook Preview Strip inside Monograph */}
+                  <section
+                    className="space-y-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-5"
+                    style={{ borderRadius: '10px' }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[var(--vb-text)]">
+                        Scene Scrapbook ({scrapbookMoments.length})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setTab('scrapbook')}
+                        className="text-xs font-medium hover:underline whitespace-nowrap"
+                        style={{ color: chameleon.accent }}
+                      >
+                        {scrapbookMoments.length > 0 ? 'Open gallery wall →' : '+ Add moment'}
+                      </button>
+                    </div>
+
+                    {scrapbookMoments.length === 0 ? (
+                      <p className="text-xs leading-relaxed text-[var(--vb-muted)]">
+                        Pin memorable frames, manga panels, favorite quotes, or soundtrack clips inside this world’s vault.
+                      </p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {scrapbookMoments.slice(0, 3).map((m) => {
+                          const imgSrc = m.imageDataUrl || (m.kind === 'still' ? m.mediaUrl : undefined);
+                          const safeImg = imgSrc && isSafeMediaUrl(imgSrc) ? imgSrc : undefined;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() =>
+                                safeImg
+                                  ? setLightboxImage({ src: safeImg, caption: m.content || m.title })
+                                  : setTab('scrapbook')
+                              }
+                              className="flex w-full items-start gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-2.5 text-left transition-colors hover:border-[var(--vb-accent)]"
+                              style={{ borderRadius: '8px' }}
+                            >
+                              {safeImg && (
+                                <img
+                                  src={safeImg}
+                                  alt={m.title || 'Scrapbook still'}
+                                  referrerPolicy="no-referrer"
+                                  className="h-12 w-16 shrink-0 object-cover"
+                                  style={{ borderRadius: '4px' }}
+                                />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <p className="font-mono-num text-[10px] text-[var(--vb-muted)]">
+                                  {m.kind === 'still'
+                                    ? 'Still'
+                                    : m.kind === 'quote'
+                                      ? 'Quote'
+                                      : m.kind === 'audio'
+                                        ? 'Soundtrack'
+                                        : 'Note'}
+                                  {m.timestampLabel ? ` · ${m.timestampLabel}` : ''}
+                                </p>
+                                <p className="mt-0.5 line-clamp-2 text-xs text-[var(--vb-text)]">
+                                  {m.kind === 'quote' ? `“${m.content}”` : m.content}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Quick Jump Row */}
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                      onClick={() => setTab('connections')}
+                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border)] px-3 py-1.5 text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <Link2 className="h-3.5 w-3.5" /> Connected worlds ({directConnections.length})
+                    </button>
+                    <button
+                      onClick={() => setTab('edit')}
+                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border)] px-3 py-1.5 text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <Pencil className="h-3.5 w-3.5" /> Edit record
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'scrapbook' && (
+              <div className="space-y-6">
+                <div>
+                  <h3 className="font-display text-xl font-semibold text-[var(--vb-text)]">
+                    Scene Scrapbook & Quote Drawer
+                  </h3>
+                  <p className="text-xs text-[var(--vb-muted)]">
+                    Keep your favorite screenshots, manga panels, book-page photos, unforgettable quotes, or soundtrack links right inside this world’s vault.
+                  </p>
+                </div>
+
+                {/* Add Moment Form */}
+                <form
+                  onSubmit={handleAddScrapbookMoment}
+                  className="space-y-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-4"
+                  style={{ borderRadius: '10px' }}
+                >
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ['still', 'Scene Still / Photo', Camera],
+                        ['quote', 'Favorite Quote', Quote],
+                        ['audio', 'Soundtrack / Clip', Music2],
+                        ['note', 'Scene Reflection', FileText],
+                      ] as Array<[ScrapbookKind, string, React.ComponentType<{ className?: string }>]>
+                    ).map(([kind, label, Icon]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => setMomentKind(kind)}
+                        className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          momentKind === kind
+                            ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                            : 'border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                        }`}
+                        style={{ borderRadius: '6px' }}
+                      >
+                        <Icon className="h-3.5 w-3.5" /> {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <input
+                      value={momentTitle}
+                      onChange={(e) => setMomentTitle(e.target.value)}
+                      placeholder={
+                        momentKind === 'quote'
+                          ? 'Speaker or chapter (optional)…'
+                          : momentKind === 'audio'
+                            ? 'Track or theme title…'
+                            : 'Moment title (optional)…'
+                      }
+                      className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
+                      style={{ borderRadius: '6px' }}
+                    />
+                    <input
+                      value={momentTimestamp}
+                      onChange={(e) => setMomentTimestamp(e.target.value)}
+                      placeholder="Timestamp / Page (e.g. Ep 12 · 18:42 or p. 214)…"
+                      className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 font-mono-num text-xs text-[var(--vb-text)]"
+                      style={{ borderRadius: '6px' }}
+                    />
+                  </div>
+
+                  {momentKind === 'still' && (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => scrapbookFileRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                          style={{ borderRadius: '6px' }}
+                        >
+                          <ImagePlus className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Upload screenshot / page photo
+                        </button>
+                        <input
+                          type="url"
+                          value={momentMediaUrl}
+                          onChange={(e) => setMomentMediaUrl(e.target.value)}
+                          placeholder="…or paste image URL (https://…)"
+                          className="min-w-[200px] flex-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs text-[var(--vb-text)]"
+                          style={{ borderRadius: '6px' }}
+                        />
+                        <input
+                          ref={scrapbookFileRef}
+                          type="file"
+                          accept="image/*"
+                          hidden
+                          onChange={handleUploadScrapbookStill}
+                        />
+                      </div>
+                      {momentImageDataUrl && (
+                        <div className="relative inline-block">
+                          <img
+                            src={momentImageDataUrl}
+                            alt="Uploaded preview"
+                            referrerPolicy="no-referrer"
+                            className="h-24 w-auto border border-[var(--vb-border)] object-cover"
+                            style={{ borderRadius: '6px' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setMomentImageDataUrl('')}
+                            aria-label="Remove preview image"
+                            className="absolute -top-2 -right-2 bg-black/80 p-1 text-white"
+                            style={{ borderRadius: '999px' }}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {momentKind === 'audio' && (
+                    <input
+                      type="url"
+                      value={momentMediaUrl}
+                      onChange={(e) => setMomentMediaUrl(e.target.value)}
+                      placeholder="Paste soundtrack / clip URL (YouTube, Bandcamp, Spotify, or direct .mp3/.ogg)…"
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
+                      style={{ borderRadius: '6px' }}
+                    />
+                  )}
+
+                  <textarea
+                    rows={2}
+                    value={momentContent}
+                    onChange={(e) => setMomentContent(e.target.value)}
+                    placeholder={
+                      momentKind === 'quote'
+                        ? 'Paste the exact line you never want to forget…'
+                        : momentKind === 'still'
+                          ? 'Caption or why this frame stayed with you…'
+                          : 'What makes this moment unforgettable?'
+                    }
                     className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
                     style={{ borderRadius: '6px' }}
                   />
-                )}
 
-                <textarea
-                  rows={2}
-                  value={momentContent}
-                  onChange={(e) => setMomentContent(e.target.value)}
-                  placeholder={
-                    momentKind === 'quote'
-                      ? 'Paste the exact line you never want to forget…'
-                      : momentKind === 'still'
-                        ? 'Caption or why this frame stayed with you…'
-                        : 'What makes this moment unforgettable?'
-                  }
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
-                  style={{ borderRadius: '6px' }}
-                />
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
-                    style={{ borderRadius: '6px' }}
-                  >
-                    Pin to Scrapbook
-                  </button>
-                </div>
-              </form>
-
-              {/* Saved Moments Gallery */}
-              {scrapbookMoments.length === 0 ? (
-                <p className="py-8 text-center text-sm text-[var(--vb-muted)]">
-                  Your Scrapbook for {world.title} is empty. Save a favorite frame, quote, or soundtrack link above—it lives permanently in your local vault.
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {scrapbookMoments.map((m) => {
-                    const imgSrc = m.imageDataUrl || (m.kind === 'still' ? m.mediaUrl : undefined);
-                    const safeImg = imgSrc && isSafeMediaUrl(imgSrc) ? imgSrc : undefined;
-                    const safeLink = m.mediaUrl && isSafeMediaUrl(m.mediaUrl) ? m.mediaUrl : undefined;
-                    const isDirectAudio =
-                      m.kind === 'audio' && safeLink && /\.(mp3|ogg|wav|m4a|flac)(\?.*)?$/i.test(safeLink);
-
-                    return (
-                      <article
-                        key={m.id}
-                        className={`flex flex-col justify-between gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4 ${
-                          m.kind === 'still' && safeImg ? 'sm:col-span-2' : ''
-                        }`}
-                        style={{ borderRadius: '10px' }}
-                      >
-                        <div className="space-y-2.5">
-                          <div className="flex items-start justify-between gap-2 text-[11px] text-[var(--vb-muted)]">
-                            <span className="font-mono-num">
-                              {m.kind === 'still'
-                                ? 'Scene still'
-                                : m.kind === 'quote'
-                                  ? 'Quote'
-                                  : m.kind === 'audio'
-                                    ? 'Soundtrack'
-                                    : 'Note'}
-                              {m.timestampLabel ? ` · ${m.timestampLabel}` : ''}
-                              {m.title ? ` · ${m.title}` : ''}
-                            </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {m.kind === 'quote' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    navigator.clipboard?.writeText(m.content);
-                                    setCopiedQuoteId(m.id);
-                                    setTimeout(() => setCopiedQuoteId(null), 1600);
-                                  }}
-                                  aria-label="Copy quote"
-                                  className="text-[var(--vb-muted)] hover:text-[var(--vb-accent)]"
-                                >
-                                  {copiedQuoteId === m.id ? (
-                                    <Check className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
-                                  ) : (
-                                    <Copy className="h-3.5 w-3.5" />
-                                  )}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteScrapbookMoment(m.id)}
-                                aria-label="Remove scrapbook moment"
-                                className="text-[var(--vb-muted)] hover:text-red-400"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          {safeImg && (
-                            <button
-                              type="button"
-                              onClick={() => setLightboxImage({ src: safeImg, caption: m.content || m.title })}
-                              className="block w-full overflow-hidden border border-[var(--vb-border)] text-left"
-                              style={{ borderRadius: '8px' }}
-                            >
-                              <img
-                                src={safeImg}
-                                alt={m.title || m.content || 'Scene still'}
-                                referrerPolicy="no-referrer"
-                                className="max-h-72 w-full object-cover transition-transform duration-300 hover:scale-[1.01]"
-                              />
-                            </button>
-                          )}
-
-                          {m.kind === 'quote' ? (
-                            <blockquote className="font-display text-base italic leading-relaxed text-[var(--vb-text)]">
-                              “{m.content}”
-                            </blockquote>
-                          ) : (
-                            <p className="text-xs leading-relaxed text-[var(--vb-text)]/90">{m.content}</p>
-                          )}
-
-                          {isDirectAudio && safeLink && (
-                            <audio controls src={safeLink} className="h-9 w-full" />
-                          )}
-
-                          {m.kind === 'audio' && safeLink && !isDirectAudio && (
-                            <a
-                              href={safeLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--vb-accent)] hover:underline"
-                            >
-                              <Music2 className="h-3.5 w-3.5" /> Open soundtrack / clip <ExternalLink className="h-3 w-3" />
-                            </a>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Lightbox Preview */}
-              {lightboxImage && (
-                <div
-                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-6 backdrop-blur-sm"
-                  onClick={() => setLightboxImage(null)}
-                >
-                  <div className="relative max-h-[90vh] max-w-4xl space-y-3" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={() => setLightboxImage(null)}
-                      aria-label="Close image preview"
-                      className="absolute -top-10 right-0 p-1 text-white/80 hover:text-white"
-                    >
-                      <X className="h-6 w-6" />
-                    </button>
-                    <img
-                      src={lightboxImage.src}
-                      alt={lightboxImage.caption || 'Scene still'}
-                      referrerPolicy="no-referrer"
-                      className="max-h-[80vh] w-auto object-contain shadow-2xl"
-                      style={{ borderRadius: '8px' }}
-                    />
-                    {lightboxImage.caption && (
-                      <p className="text-center text-xs text-white/80">{lightboxImage.caption}</p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {tab === 'connections' && (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-semibold text-[var(--vb-text)]">Connected Worlds</h3>
-                  <p className="text-xs text-[var(--vb-muted)]">
-                    Link sequels, prequels, adaptations, or franchise companions explicitly. Reverse links derive automatically.
-                  </p>
-                </div>
-                {universeCluster.length > 0 && (
-                  <button
-                    onClick={() => setShowEntireUniverse((v) => !v)}
-                    className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                    style={{ borderRadius: '6px' }}
-                  >
-                    <Network className="h-3.5 w-3.5" />
-                    {showEntireUniverse ? 'Direct links only' : `Entire universe (${universeCluster.length})`}
-                  </button>
-                )}
-              </div>
-
-              {/* Link Picker Form */}
-              <form
-                onSubmit={handleAddLink}
-                className="grid grid-cols-1 gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4 sm:grid-cols-3"
-                style={{ borderRadius: '8px' }}
-              >
-                <input
-                  type="search"
-                  value={linkQuery}
-                  onChange={(e) => setLinkQuery(e.target.value)}
-                  placeholder="Filter saved titles…"
-                  className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
-                  style={{ borderRadius: '6px' }}
-                />
-                <select
-                  value={linkTargetId}
-                  onChange={(e) => setLinkTargetId(e.target.value)}
-                  className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
-                  style={{ borderRadius: '6px' }}
-                >
-                  <option value="">Choose saved title…</option>
-                  {linkCandidates.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title} ({c.type})
-                    </option>
-                  ))}
-                </select>
-                <div className="flex gap-2">
-                  <select
-                    value={linkKind}
-                    onChange={(e) => setLinkKind(e.target.value as ConnectionKind)}
-                    className="flex-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
-                    style={{ borderRadius: '6px' }}
-                  >
-                    {(Object.keys(CONNECTION_KINDS) as ConnectionKind[]).map((k) => (
-                      <option key={k} value={k}>
-                        {CONNECTION_KINDS[k].label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={!linkTargetId}
-                    className="bg-[var(--vb-accent)] px-3 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] disabled:opacity-40 whitespace-nowrap"
-                    style={{ borderRadius: '6px' }}
-                  >
-                    Link
-                  </button>
-                </div>
-              </form>
-
-              {/* Direct Links */}
-              {!showEntireUniverse ? (
-                directConnections.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-[var(--vb-muted)]">
-                    No explicit connections yet. Link another saved world above to weave your universe together.
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {directConnections.map(({ target, label }) => (
-                      <div
-                        key={target.id}
-                        className="flex items-center justify-between gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-3.5"
-                        style={{ borderRadius: '8px' }}
-                      >
-                        <button onClick={() => onSelectWorld(target)} className="min-w-0 text-left">
-                          <p className="text-[11px] font-medium text-[var(--vb-accent)]">{label}</p>
-                          <p className="truncate text-sm font-semibold text-[var(--vb-text)] hover:underline">
-                            {target.title}
-                          </p>
-                          <p className="text-xs text-[var(--vb-muted)]">
-                            {target.type} · {target.status}
-                          </p>
-                        </button>
-                        <button
-                          onClick={() => onUnlinkWorlds(world.id, target.id)}
-                          aria-label={`Unlink ${target.title}`}
-                          className="p-2 text-[var(--vb-muted)] hover:text-red-400"
-                        >
-                          <Unlink className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )
-              ) : (
-                <div className="space-y-3">
-                  <p className="text-xs text-[var(--vb-muted)]">
-                    All worlds reachable across explicit cross-media connections from {world.title}:
-                  </p>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {universeCluster.map((node) => (
-                      <button
-                        key={node.id}
-                        onClick={() => onSelectWorld(node)}
-                        className="flex items-center justify-between border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-3.5 text-left hover:border-[var(--vb-accent)]"
-                        style={{ borderRadius: '8px' }}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-[var(--vb-text)]">{node.title}</p>
-                          <p className="text-xs text-[var(--vb-muted)]">
-                            {node.type} · {node.status}
-                          </p>
-                        </div>
-                        <span className="text-xs text-[var(--vb-accent)]">Open →</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {tab === 'chronicle' && (
-            <div className="space-y-6">
-              <form
-                onSubmit={handleAddSession}
-                className="grid grid-cols-1 gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4 sm:grid-cols-4"
-                style={{ borderRadius: '8px' }}
-              >
-                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                  <span>Date</span>
-                  <input
-                    type="date"
-                    value={sessionDate}
-                    onChange={(e) => setSessionDate(e.target.value)}
-                    required
-                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
-                    style={{ borderRadius: '6px' }}
-                  />
-                </label>
-                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                  <span>Minutes</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={1440}
-                    value={sessionMinutes}
-                    onChange={(e) => setSessionMinutes(e.target.value)}
-                    required
-                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 font-mono-num text-xs text-[var(--vb-text)]"
-                    style={{ borderRadius: '6px' }}
-                  />
-                </label>
-                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                  <span>Session note (optional)</span>
-                  <input
-                    type="text"
-                    value={sessionNote}
-                    onChange={(e) => setSessionNote(e.target.value)}
-                    placeholder="Chapter, episode, boss…"
-                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
-                    style={{ borderRadius: '6px' }}
-                  />
-                </label>
-                <div className="flex items-end">
-                  <button
-                    type="submit"
-                    className="w-full bg-[var(--vb-accent)] py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
-                    style={{ borderRadius: '6px' }}
-                  >
-                    Record session
-                  </button>
-                </div>
-              </form>
-
-              {worldSessions.length === 0 ? (
-                <p className="py-6 text-center text-sm text-[var(--vb-muted)]">
-                  No recorded sessions for this world yet. Logged time appears in Insights and Overview.
-                </p>
-              ) : (
-                <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)]" style={{ borderRadius: '8px' }}>
-                  {worldSessions.map((s) => (
-                    <div key={s.id} className="flex items-center justify-between gap-4 px-4 py-3 text-xs">
-                      <div className="min-w-0">
-                        <span className="font-mono-num font-semibold text-[var(--vb-text)]">
-                          {dateOnly(s.at)}
-                        </span>
-                        <span className="mx-2 text-[var(--vb-muted)]">·</span>
-                        <span className="font-mono-num text-[var(--vb-accent)]">
-                          {formatMinutes(s.minutes || 0)}
-                        </span>
-                        {s.note && <span className="ml-2 text-[var(--vb-muted)]">— {s.note}</span>}
-                      </div>
-                      <button
-                        onClick={() => onDeleteSession(s.id)}
-                        aria-label="Delete session"
-                        className="text-[var(--vb-muted)] hover:text-red-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {/* Rewatch / Replay / Reread Runs */}
-              <div className="space-y-4 border-t border-[var(--vb-border)] pt-6">
-                <div>
-                  <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--vb-text)]">
-                    <Repeat className="h-4 w-4 text-[var(--vb-accent)]" /> Rewatch, Replay & Reread Runs
-                  </h3>
-                  <p className="text-xs text-[var(--vb-muted)]">
-                    Keep every return journey across the years—who you experienced it with and how it felt this time.
-                  </p>
-                </div>
-
-                <form
-                  onSubmit={handleAddRevisit}
-                  className="grid grid-cols-1 gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4 sm:grid-cols-2"
-                  style={{ borderRadius: '8px' }}
-                >
-                  <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                    <span>Revisit date</span>
-                    <input
-                      type="date"
-                      value={revisitDate}
-                      onChange={(e) => setRevisitDate(e.target.value)}
-                      required
-                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
-                      style={{ borderRadius: '6px' }}
-                    />
-                  </label>
-                  <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                    <span>Rating this run (0–10)</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min={0}
-                      max={10}
-                      value={revisitRating}
-                      onChange={(e) => setRevisitRating(e.target.value)}
-                      placeholder="Optional"
-                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 font-mono-num text-xs text-[var(--vb-text)]"
-                      style={{ borderRadius: '6px' }}
-                    />
-                  </label>
-                  <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                    <span>With whom (optional)</span>
-                    <input
-                      type="text"
-                      value={revisitWithWho}
-                      onChange={(e) => setRevisitWithWho(e.target.value)}
-                      placeholder="Solo, Alex, family night…"
-                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
-                      style={{ borderRadius: '6px' }}
-                    />
-                  </label>
-                  <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                    <span>Memory from this run</span>
-                    <input
-                      type="text"
-                      value={revisitNote}
-                      onChange={(e) => setRevisitNote(e.target.value)}
-                      placeholder="Hit completely differently this year…"
-                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
-                      style={{ borderRadius: '6px' }}
-                    />
-                  </label>
-                  <div className="sm:col-span-2 flex justify-end">
+                  <div className="flex justify-end">
                     <button
                       type="submit"
                       className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
                       style={{ borderRadius: '6px' }}
                     >
-                      Log return run
+                      Pin to Scrapbook
                     </button>
                   </div>
                 </form>
 
-                {world.revisits && world.revisits.length > 0 && (
-                  <div
-                    className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)]"
-                    style={{ borderRadius: '8px' }}
-                  >
-                    {world.revisits.map((rev, idx) => (
-                      <div key={rev.id} className="flex items-start justify-between gap-3 px-4 py-3 text-xs">
-                        <div className="space-y-0.5 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono-num font-semibold text-[var(--vb-accent)]">
-                              Run #{(world.revisits?.length || 1) - idx + 1}
-                            </span>
-                            <span className="font-mono-num text-[var(--vb-text)]">{rev.date}</span>
-                            {rev.rating !== null && (
-                              <span className="font-mono-num text-[var(--vb-muted)]">
-                                · {formatRating(rev.rating, ratingScale)}
-                              </span>
-                            )}
-                            {rev.withWho && <span className="text-[var(--vb-muted)]">· with {rev.withWho}</span>}
-                          </div>
-                          {rev.note && <p className="text-[var(--vb-text)]/90">“{rev.note}”</p>}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteRevisit(rev.id)}
-                          aria-label="Delete revisit entry"
-                          className="text-[var(--vb-muted)] hover:text-red-400 shrink-0"
+                {/* Spacious Gallery Wall */}
+                {scrapbookMoments.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-[var(--vb-muted)]">
+                    Your Scrapbook for {world.title} is empty. Save a favorite frame, quote, or soundtrack link above—it lives permanently in your local vault.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {scrapbookMoments.map((m) => {
+                      const imgSrc = m.imageDataUrl || (m.kind === 'still' ? m.mediaUrl : undefined);
+                      const safeImg = imgSrc && isSafeMediaUrl(imgSrc) ? imgSrc : undefined;
+                      const safeLink = m.mediaUrl && isSafeMediaUrl(m.mediaUrl) ? m.mediaUrl : undefined;
+                      const isDirectAudio =
+                        m.kind === 'audio' && safeLink && /\.(mp3|ogg|wav|m4a|flac)(\?.*)?$/i.test(safeLink);
+
+                      return (
+                        <article
+                          key={m.id}
+                          className={`flex flex-col justify-between gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-4 ${
+                            m.kind === 'still' && safeImg ? 'sm:col-span-2' : ''
+                          }`}
+                          style={{ borderRadius: '10px' }}
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="space-y-2.5">
+                            <div className="flex items-start justify-between gap-2 text-[11px] text-[var(--vb-muted)]">
+                              <span className="font-mono-num">
+                                {m.kind === 'still'
+                                  ? 'Scene still'
+                                  : m.kind === 'quote'
+                                    ? 'Quote'
+                                    : m.kind === 'audio'
+                                      ? 'Soundtrack'
+                                      : 'Note'}
+                                {m.timestampLabel ? ` · ${m.timestampLabel}` : ''}
+                                {m.title ? ` · ${m.title}` : ''}
+                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {m.kind === 'quote' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(m.content);
+                                      setCopiedQuoteId(m.id);
+                                      setTimeout(() => setCopiedQuoteId(null), 1600);
+                                    }}
+                                    aria-label="Copy quote"
+                                    className="text-[var(--vb-muted)] hover:text-[var(--vb-accent)]"
+                                  >
+                                    {copiedQuoteId === m.id ? (
+                                      <Check className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
+                                    ) : (
+                                      <Copy className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteScrapbookMoment(m.id)}
+                                  aria-label="Remove scrapbook moment"
+                                  className="text-[var(--vb-muted)] hover:text-red-400"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {safeImg && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxImage({ src: safeImg, caption: m.content || m.title })}
+                                className="block w-full overflow-hidden border border-[var(--vb-border)] text-left"
+                                style={{ borderRadius: '8px' }}
+                              >
+                                <img
+                                  src={safeImg}
+                                  alt={m.title || m.content || 'Scene still'}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-80 w-full object-cover transition-transform duration-300 hover:scale-[1.01]"
+                                />
+                              </button>
+                            )}
+
+                            {m.kind === 'quote' ? (
+                              <blockquote className="font-display text-base italic leading-relaxed text-[var(--vb-text)]">
+                                “{m.content}”
+                              </blockquote>
+                            ) : (
+                              <p className="text-xs leading-relaxed text-[var(--vb-text)]/90">{m.content}</p>
+                            )}
+
+                            {isDirectAudio && safeLink && (
+                              <audio controls src={safeLink} className="h-9 w-full" />
+                            )}
+
+                            {m.kind === 'audio' && safeLink && !isDirectAudio && (
+                              <a
+                                href={safeLink}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--vb-accent)] hover:underline"
+                              >
+                                <Music2 className="h-3.5 w-3.5" /> Open soundtrack / clip <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </div>
-            </div>
-          )}
+            )}
 
-          {tab === 'edit' && (
-            <form onSubmit={handleSaveEdit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Title</span>
-                <input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  required
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
+            {tab === 'connections' && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-xl font-semibold text-[var(--vb-text)]">Connected Worlds</h3>
+                    <p className="text-xs text-[var(--vb-muted)]">
+                      Link sequels, prequels, adaptations, or franchise companions explicitly. Reverse links derive automatically.
+                    </p>
+                  </div>
+                  {universeCluster.length > 0 && (
+                    <button
+                      onClick={() => setShowEntireUniverse((v) => !v)}
+                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                      style={{ borderRadius: '6px' }}
+                    >
+                      <Network className="h-3.5 w-3.5" />
+                      {showEntireUniverse ? 'Direct links only' : `Entire universe (${universeCluster.length})`}
+                    </button>
+                  )}
+                </div>
 
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Media format</span>
-                <select
-                  value={type}
-                  onChange={(e) => setType(e.target.value as MediaType)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                >
-                  {MEDIA_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Status</span>
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as MediaStatus)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                {/* Link Picker Form */}
+                <form
+                  onSubmit={handleAddLink}
+                  className="grid grid-cols-1 gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-4 sm:grid-cols-3"
                   style={{ borderRadius: '8px' }}
                 >
-                  {MEDIA_STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Creator / Studio / Author</span>
-                <input
-                  value={creator}
-                  onChange={(e) => setCreator(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
-
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Genres (comma-separated)</span>
-                <input
-                  value={genre}
-                  onChange={(e) => setGenre(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
-
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Rating (0–10)</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  max={10}
-                  value={rating}
-                  onChange={(e) => setRating(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
-
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Progress % (0–100)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={progress}
-                  onChange={(e) => setProgress(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
-
-              <div className="sm:col-span-2 grid grid-cols-3 gap-3">
-                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                  <span>Current unit</span>
                   <input
-                    type="number"
-                    min={0}
-                    value={progressCurrent}
-                    onChange={(e) => setProgressCurrent(e.target.value)}
-                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
-                    style={{ borderRadius: '8px' }}
+                    type="search"
+                    value={linkQuery}
+                    onChange={(e) => setLinkQuery(e.target.value)}
+                    placeholder="Filter saved titles…"
+                    className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
+                    style={{ borderRadius: '6px' }}
                   />
-                </label>
-                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                  <span>Total units</span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={progressTotal}
-                    onChange={(e) => setProgressTotal(e.target.value)}
-                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
-                    style={{ borderRadius: '8px' }}
-                  />
-                </label>
-                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                  <span>Unit type</span>
                   <select
-                    value={progressUnit}
-                    onChange={(e) => setProgressUnit(e.target.value as ProgressUnit)}
+                    value={linkTargetId}
+                    onChange={(e) => setLinkTargetId(e.target.value)}
+                    className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs text-[var(--vb-text)]"
+                    style={{ borderRadius: '6px' }}
+                  >
+                    <option value="">Choose saved title…</option>
+                    {linkCandidates.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title} ({c.type})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex gap-2">
+                    <select
+                      value={linkKind}
+                      onChange={(e) => setLinkKind(e.target.value as ConnectionKind)}
+                      className="flex-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
+                      style={{ borderRadius: '6px' }}
+                    >
+                      {(Object.keys(CONNECTION_KINDS) as ConnectionKind[]).map((k) => (
+                        <option key={k} value={k}>
+                          {CONNECTION_KINDS[k].label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={!linkTargetId}
+                      className="bg-[var(--vb-accent)] px-3 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] disabled:opacity-40 whitespace-nowrap"
+                      style={{ borderRadius: '6px' }}
+                    >
+                      Link
+                    </button>
+                  </div>
+                </form>
+
+                {/* Direct Links */}
+                {!showEntireUniverse ? (
+                  directConnections.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-[var(--vb-muted)]">
+                      No explicit connections yet. Link another saved world above to weave your universe together.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {directConnections.map(({ target, label }) => (
+                        <div
+                          key={target.id}
+                          className="flex items-center justify-between gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-3.5"
+                          style={{ borderRadius: '8px' }}
+                        >
+                          <button onClick={() => onSelectWorld(target)} className="min-w-0 text-left">
+                            <p className="text-[11px] font-medium" style={{ color: chameleon.accent }}>
+                              {label}
+                            </p>
+                            <p className="truncate text-sm font-semibold text-[var(--vb-text)] hover:underline">
+                              {target.title}
+                            </p>
+                            <p className="text-xs text-[var(--vb-muted)]">
+                              {target.type} · {target.status}
+                            </p>
+                          </button>
+                          <button
+                            onClick={() => onUnlinkWorlds(world.id, target.id)}
+                            aria-label={`Unlink ${target.title}`}
+                            className="p-2 text-[var(--vb-muted)] hover:text-red-400"
+                          >
+                            <Unlink className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-3">
+                    <p className="text-xs text-[var(--vb-muted)]">
+                      All worlds reachable across explicit cross-media connections from {world.title}:
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {universeCluster.map((node) => (
+                        <button
+                          key={node.id}
+                          onClick={() => onSelectWorld(node)}
+                          className="flex items-center justify-between border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-3.5 text-left hover:border-[var(--vb-accent)]"
+                          style={{ borderRadius: '8px' }}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-[var(--vb-text)]">{node.title}</p>
+                            <p className="text-xs text-[var(--vb-muted)]">
+                              {node.type} · {node.status}
+                            </p>
+                          </div>
+                          <span className="text-xs text-[var(--vb-accent)]">Open →</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {tab === 'chronicle' && (
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+                {/* Sessions Column */}
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="font-display text-lg font-semibold text-[var(--vb-text)]">Session Log</h3>
+                    <p className="text-xs text-[var(--vb-muted)]">
+                      Record explicit viewing, reading, or play sessions.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={handleAddSession}
+                    className="grid grid-cols-1 gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-4 sm:grid-cols-2"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                      <span>Date</span>
+                      <input
+                        type="date"
+                        value={sessionDate}
+                        onChange={(e) => setSessionDate(e.target.value)}
+                        required
+                        className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
+                        style={{ borderRadius: '6px' }}
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                      <span>Minutes</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1440}
+                        value={sessionMinutes}
+                        onChange={(e) => setSessionMinutes(e.target.value)}
+                        required
+                        className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 font-mono-num text-xs text-[var(--vb-text)]"
+                        style={{ borderRadius: '6px' }}
+                      />
+                    </label>
+                    <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
+                      <span>Session note (optional)</span>
+                      <input
+                        type="text"
+                        value={sessionNote}
+                        onChange={(e) => setSessionNote(e.target.value)}
+                        placeholder="Chapter, episode, boss…"
+                        className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
+                        style={{ borderRadius: '6px' }}
+                      />
+                    </label>
+                    <div className="sm:col-span-2 flex justify-end">
+                      <button
+                        type="submit"
+                        className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        Record session
+                      </button>
+                    </div>
+                  </form>
+
+                  {worldSessions.length === 0 ? (
+                    <p className="py-6 text-center text-sm text-[var(--vb-muted)]">
+                      No recorded sessions for this world yet. Logged time appears in Insights and Overview.
+                    </p>
+                  ) : (
+                    <div
+                      className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      {worldSessions.map((s) => (
+                        <div key={s.id} className="flex items-center justify-between gap-4 px-4 py-3 text-xs">
+                          <div className="min-w-0">
+                            <span className="font-mono-num font-semibold text-[var(--vb-text)]">
+                              {dateOnly(s.at)}
+                            </span>
+                            <span className="mx-2 text-[var(--vb-muted)]">·</span>
+                            <span className="font-mono-num" style={{ color: chameleon.accent }}>
+                              {formatMinutes(s.minutes || 0)}
+                            </span>
+                            {s.note && <span className="ml-2 text-[var(--vb-muted)]">— {s.note}</span>}
+                          </div>
+                          <button
+                            onClick={() => onDeleteSession(s.id)}
+                            aria-label="Delete session"
+                            className="text-[var(--vb-muted)] hover:text-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Rewatch / Replay / Reread Runs Column */}
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="font-display flex items-center gap-2 text-lg font-semibold text-[var(--vb-text)]">
+                      <Repeat className="h-4 w-4" style={{ color: chameleon.accent }} /> Rewatch, Replay & Reread Runs
+                    </h3>
+                    <p className="text-xs text-[var(--vb-muted)]">
+                      Keep every return journey across the years—who you experienced it with and how it felt this time.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={handleAddRevisit}
+                    className="grid grid-cols-1 gap-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-4 sm:grid-cols-2"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                      <span>Revisit date</span>
+                      <input
+                        type="date"
+                        value={revisitDate}
+                        onChange={(e) => setRevisitDate(e.target.value)}
+                        required
+                        className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
+                        style={{ borderRadius: '6px' }}
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                      <span>Rating this run (0–10)</span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        max={10}
+                        value={revisitRating}
+                        onChange={(e) => setRevisitRating(e.target.value)}
+                        placeholder="Optional"
+                        className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 font-mono-num text-xs text-[var(--vb-text)]"
+                        style={{ borderRadius: '6px' }}
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                      <span>With whom (optional)</span>
+                      <input
+                        type="text"
+                        value={revisitWithWho}
+                        onChange={(e) => setRevisitWithWho(e.target.value)}
+                        placeholder="Solo, Alex, family night…"
+                        className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
+                        style={{ borderRadius: '6px' }}
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                      <span>Memory from this run</span>
+                      <input
+                        type="text"
+                        value={revisitNote}
+                        onChange={(e) => setRevisitNote(e.target.value)}
+                        placeholder="Hit completely differently this year…"
+                        className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-2 text-xs text-[var(--vb-text)]"
+                        style={{ borderRadius: '6px' }}
+                      />
+                    </label>
+                    <div className="sm:col-span-2 flex justify-end">
+                      <button
+                        type="submit"
+                        className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        Log return run
+                      </button>
+                    </div>
+                  </form>
+
+                  {world.revisits && world.revisits.length > 0 && (
+                    <div
+                      className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      {world.revisits.map((rev, idx) => (
+                        <div key={rev.id} className="flex items-start justify-between gap-3 px-4 py-3 text-xs">
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-num font-semibold" style={{ color: chameleon.accent }}>
+                                Run #{(world.revisits?.length || 1) - idx + 1}
+                              </span>
+                              <span className="font-mono-num text-[var(--vb-text)]">{rev.date}</span>
+                              {rev.rating !== null && (
+                                <span className="font-mono-num text-[var(--vb-muted)]">
+                                  · {formatRating(rev.rating, ratingScale)}
+                                </span>
+                              )}
+                              {rev.withWho && <span className="text-[var(--vb-muted)]">· with {rev.withWho}</span>}
+                            </div>
+                            {rev.note && <p className="text-[var(--vb-text)]/90">“{rev.note}”</p>}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteRevisit(rev.id)}
+                            aria-label="Delete revisit entry"
+                            className="text-[var(--vb-muted)] hover:text-red-400 shrink-0"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {tab === 'edit' && (
+              <form onSubmit={handleSaveEdit} className="mx-auto grid max-w-3xl grid-cols-1 gap-4 sm:grid-cols-2">
+                <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Title</span>
+                  <input
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    required
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Media format</span>
+                  <select
+                    value={type}
+                    onChange={(e) => setType(e.target.value as MediaType)}
                     className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
                     style={{ borderRadius: '8px' }}
                   >
-                    {PROGRESS_UNITS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
+                    {MEDIA_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
                       </option>
                     ))}
                   </select>
                 </label>
-              </div>
 
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Shelves (comma-separated)</span>
-                <input
-                  value={shelves}
-                  onChange={(e) => setShelves(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Status</span>
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as MediaStatus)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    {MEDIA_STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Release date</span>
-                <input
-                  type="date"
-                  value={releaseDate}
-                  onChange={(e) => setReleaseDate(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Creator / Studio / Author</span>
+                  <input
+                    value={creator}
+                    onChange={(e) => setCreator(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
 
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Experienced with / Recommended by (optional)</span>
-                <input
-                  value={withWho}
-                  onChange={(e) => setWithWho(e.target.value)}
-                  placeholder="e.g. Watched with Alex, Recommended by Sam…"
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Genres (comma-separated)</span>
+                  <input
+                    value={genre}
+                    onChange={(e) => setGenre(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
 
-              <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Life Era / Chapter</span>
-                <select
-                  value={eraId}
-                  onChange={(e) => setEraId(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                >
-                  <option value="">Auto-match by date</option>
-                  {(state.lifeEras || []).map((era) => (
-                    <option key={era.id} value={era.id}>
-                      {era.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Rating (0–10)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={0}
+                    max={10}
+                    value={rating}
+                    onChange={(e) => setRating(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
 
-              <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Personal tags (comma-separated)</span>
-                <input
-                  value={tags}
-                  onChange={(e) => setTags(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Progress % (0–100)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={progress}
+                    onChange={(e) => setProgress(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
 
-              <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
-                <span>Personal note</span>
-                <textarea
-                  rows={2}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                  style={{ borderRadius: '8px' }}
-                />
-              </label>
+                <div className="sm:col-span-2 grid grid-cols-3 gap-3">
+                  <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                    <span>Current unit</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={progressCurrent}
+                      onChange={(e) => setProgressCurrent(e.target.value)}
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
+                      style={{ borderRadius: '8px' }}
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                    <span>Total units</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={progressTotal}
+                      onChange={(e) => setProgressTotal(e.target.value)}
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
+                      style={{ borderRadius: '8px' }}
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                    <span>Unit type</span>
+                    <select
+                      value={progressUnit}
+                      onChange={(e) => setProgressUnit(e.target.value as ProgressUnit)}
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      {PROGRESS_UNITS.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
 
-              <label className="sm:col-span-2 flex items-center gap-2 text-xs text-[var(--vb-text)]">
-                <input
-                  type="checkbox"
-                  checked={favorite}
-                  onChange={(e) => setFavorite(e.target.checked)}
-                />
-                <span>Keep close to heart (favorite)</span>
-              </label>
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Shelves (comma-separated)</span>
+                  <input
+                    value={shelves}
+                    onChange={(e) => setShelves(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
 
-              <div className="sm:col-span-2 flex items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-4">
-                <button
-                  type="button"
-                  onClick={() => onDeleteWorld(world.id)}
-                  className="inline-flex items-center gap-1.5 border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-400 hover:bg-red-500/20"
-                  style={{ borderRadius: '8px' }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete world
-                </button>
-                <div className="flex gap-2">
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Release date</span>
+                  <input
+                    type="date"
+                    value={releaseDate}
+                    onChange={(e) => setReleaseDate(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Experienced with / Recommended by (optional)</span>
+                  <input
+                    value={withWho}
+                    onChange={(e) => setWithWho(e.target.value)}
+                    placeholder="e.g. Watched with Alex, Recommended by Sam…"
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Life Era / Chapter</span>
+                  <select
+                    value={eraId}
+                    onChange={(e) => setEraId(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <option value="">Auto-match by date</option>
+                    {(state.lifeEras || []).map((era) => (
+                      <option key={era.id} value={era.id}>
+                        {era.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Personal tags (comma-separated)</span>
+                  <input
+                    value={tags}
+                    onChange={(e) => setTags(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
+
+                <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Personal note</span>
+                  <textarea
+                    rows={3}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
+
+                <label className="sm:col-span-2 flex items-center gap-2 text-xs text-[var(--vb-text)]">
+                  <input
+                    type="checkbox"
+                    checked={favorite}
+                    onChange={(e) => setFavorite(e.target.checked)}
+                  />
+                  <span>Keep close to heart (favorite)</span>
+                </label>
+
+                <div className="sm:col-span-2 flex items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-4">
                   <button
                     type="button"
-                    onClick={() => setTab('overview')}
-                    className="border border-[var(--vb-border-strong)] px-4 py-2 text-xs font-medium text-[var(--vb-text)]"
+                    onClick={() => onDeleteWorld(world.id)}
+                    className="inline-flex items-center gap-1.5 border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-400 hover:bg-red-500/20"
                     style={{ borderRadius: '8px' }}
                   >
-                    Cancel
+                    <Trash2 className="h-3.5 w-3.5" /> Delete world
                   </button>
-                  <button
-                    type="submit"
-                    className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
-                    style={{ borderRadius: '8px' }}
-                  >
-                    Save changes
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTab('overview')}
+                      className="border border-[var(--vb-border-strong)] px-4 py-2 text-xs font-medium text-[var(--vb-text)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      Save changes
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </form>
-          )}
+              </form>
+            )}
+          </div>
         </div>
+
+        {/* Lightbox Preview (accessible from both Monograph preview and Scrapbook tab) */}
+        {lightboxImage && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-6 backdrop-blur-sm"
+            onClick={() => setLightboxImage(null)}
+          >
+            <div className="relative max-h-[90vh] max-w-4xl space-y-3" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                aria-label="Close image preview"
+                className="absolute -top-10 right-0 p-1 text-white/80 hover:text-white"
+              >
+                <X className="h-6 w-6" />
+              </button>
+              <img
+                src={lightboxImage.src}
+                alt={lightboxImage.caption || 'Scene still'}
+                referrerPolicy="no-referrer"
+                className="max-h-[80vh] w-auto object-contain shadow-2xl"
+                style={{ borderRadius: '8px' }}
+              />
+              {lightboxImage.caption && (
+                <p className="text-center text-xs text-white/80">{lightboxImage.caption}</p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -85,18 +85,41 @@ import { SessionTimerDock } from './components/SessionTimerDock';
 import { CompletionStampModal } from './components/CompletionStampModal';
 import { VaultSwitcherModal } from './components/VaultSwitcherModal';
 
-const NAV_ITEMS: Array<{ id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'home', label: 'Overview', icon: Home },
-  { id: 'library', label: 'My Library', icon: Library },
-  { id: 'eras', label: 'Life Eras', icon: BookMarked },
-  { id: 'constellation', label: 'Constellation', icon: Network },
-  { id: 'radar', label: 'Release Radar', icon: Calendar },
-  { id: 'explore', label: 'Explore Atlas', icon: Compass },
-  { id: 'catalog', label: 'Find Media', icon: Search },
-  { id: 'shelves', label: 'My Shelves', icon: Layers },
-  { id: 'insights', label: 'Insights', icon: BarChart3 },
-  { id: 'vault', label: 'Trophy Vault', icon: Award },
-  { id: 'studio', label: 'Appearance Studio', icon: Sliders },
+interface PrimaryZone {
+  id: PageId;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  pages: PageId[];
+  subTabs?: Array<{ id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }>;
+}
+
+const PRIMARY_ZONES: PrimaryZone[] = [
+  { id: 'home', label: 'Overview', icon: Home, pages: ['home'] },
+  {
+    id: 'library',
+    label: 'Library',
+    icon: Library,
+    pages: ['library', 'shelves', 'explore', 'catalog'],
+    subTabs: [
+      { id: 'library', label: 'All Worlds', icon: Library },
+      { id: 'shelves', label: 'My Shelves', icon: Layers },
+      { id: 'explore', label: 'Explore Atlas', icon: Compass },
+      { id: 'catalog', label: 'Find Media', icon: Search },
+    ],
+  },
+  {
+    id: 'eras',
+    label: 'Chronicle',
+    icon: BookMarked,
+    pages: ['eras', 'constellation', 'radar'],
+    subTabs: [
+      { id: 'eras', label: 'Life Eras', icon: BookMarked },
+      { id: 'constellation', label: 'Constellation', icon: Network },
+      { id: 'radar', label: 'Release Radar', icon: Calendar },
+    ],
+  },
+  { id: 'insights', label: 'Insights', icon: BarChart3, pages: ['insights'] },
+  { id: 'vault', label: 'Trophy Vault', icon: Award, pages: ['vault'] },
 ];
 
 export default function App() {
@@ -617,15 +640,16 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-2.5 py-4" aria-label="Primary navigation">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-            const active = page === id;
+        <nav className="flex-1 space-y-1.5 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
+          {PRIMARY_ZONES.map(({ id, label, icon: Icon, pages }) => {
+            const active = pages.includes(page);
             return (
               <button
                 key={id}
                 onClick={() => navigate(id)}
                 title={collapsed ? label : undefined}
                 aria-label={label}
+                aria-current={active ? 'page' : undefined}
                 className={`flex w-full items-center transition-colors ${
                   collapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-3 px-3.5 py-2.5'
                 } text-sm font-medium ${
@@ -648,7 +672,20 @@ export default function App() {
         </nav>
 
         {!collapsed ? (
-          <div className="border-t border-[var(--vb-border)] p-4 text-xs text-[var(--vb-muted)] space-y-2.5">
+          <div className="border-t border-[var(--vb-border)] p-3.5 text-xs text-[var(--vb-muted)] space-y-2">
+            <button
+              type="button"
+              onClick={() => navigate('studio')}
+              className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium transition-colors ${
+                page === 'studio'
+                  ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                  : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
+              }`}
+              style={{ borderRadius: '8px' }}
+            >
+              <Sliders className="h-3.5 w-3.5 shrink-0" />
+              <span>Appearance Studio</span>
+            </button>
             <button
               type="button"
               onClick={() => setVaultSwitcherOpen(true)}
@@ -668,10 +705,23 @@ export default function App() {
               <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--vb-muted)]" />
             </button>
             <PWAInstallButton compact />
-            <p className="text-[11px]">Zero paywalls, zero API keys, full data ownership.</p>
           </div>
         ) : (
-          <div className="flex justify-center border-t border-[var(--vb-border)] p-3">
+          <div className="flex flex-col items-center gap-2 border-t border-[var(--vb-border)] p-3">
+            <button
+              type="button"
+              onClick={() => navigate('studio')}
+              title="Appearance Studio"
+              aria-label="Appearance Studio"
+              className={`flex h-9 w-9 items-center justify-center transition-colors ${
+                page === 'studio'
+                  ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                  : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
+              }`}
+              style={{ borderRadius: '8px' }}
+            >
+              <Sliders className="h-4 w-4" />
+            </button>
             <button
               type="button"
               onClick={() => setVaultSwitcherOpen(true)}
@@ -707,26 +757,41 @@ export default function App() {
               </button>
             </div>
             <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-              {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  onClick={() => navigate(id)}
-                  className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium ${
-                    page === id
-                      ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                      : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                  }`}
-                  style={{ borderRadius: '8px' }}
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon className="h-4 w-4" />
-                    {label}
-                  </span>
-                  {id === 'library' && <span className="font-mono-num text-xs">{state.items.length}</span>}
-                </button>
-              ))}
+              {PRIMARY_ZONES.map(({ id, label, icon: Icon, pages }) => {
+                const active = pages.includes(page);
+                return (
+                  <button
+                    key={id}
+                    onClick={() => navigate(id)}
+                    className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium ${
+                      active
+                        ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                        : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon className="h-4 w-4" />
+                      {label}
+                    </span>
+                    {id === 'library' && <span className="font-mono-num text-xs">{state.items.length}</span>}
+                  </button>
+                );
+              })}
             </nav>
             <div className="space-y-2 border-t border-[var(--vb-border)] p-3">
+              <button
+                type="button"
+                onClick={() => navigate('studio')}
+                className={`flex w-full items-center gap-2.5 px-3 py-2 text-xs font-medium ${
+                  page === 'studio'
+                    ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                    : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                }`}
+                style={{ borderRadius: '8px' }}
+              >
+                <Sliders className="h-3.5 w-3.5" /> Appearance Studio
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -848,6 +913,40 @@ export default function App() {
 
         {/* Page Viewport */}
         <main className={`mx-auto w-full max-w-[1380px] flex-1 ${densityPad}`}>
+          {/* Quiet Architectural Zone Sub-Navigation (when inside Library or Chronicle zone) */}
+          {(() => {
+            const activeZone = PRIMARY_ZONES.find((z) => z.pages.includes(page));
+            if (!activeZone?.subTabs) return null;
+            return (
+              <nav
+                aria-label={`${activeZone.label} sections`}
+                className="no-scrollbar mb-6 flex items-center gap-6 overflow-x-auto border-b border-[var(--vb-border)]"
+              >
+                {activeZone.subTabs.map(({ id, label, icon: SubIcon }) => {
+                  const subActive = page === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => navigate(id)}
+                      className={`relative inline-flex items-center gap-1.5 pb-3 pt-0.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        subActive
+                          ? 'text-[var(--vb-text)]'
+                          : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                      }`}
+                    >
+                      <SubIcon className={`h-3.5 w-3.5 ${subActive ? 'text-[var(--vb-accent)]' : 'opacity-70'}`} />
+                      <span>{label}</span>
+                      {subActive && (
+                        <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--vb-accent)]" />
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            );
+          })()}
+
           {page === 'home' && (
             <OverviewPage
               state={state}

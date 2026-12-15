@@ -44,8 +44,10 @@ import {
   type WorldItem,
 } from '../types/vastbound';
 import { PosterArt } from './PosterArt';
+import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
 import { TrophyCardArt } from './TrophyCardArt';
 import { TonightPickPanel } from './TonightPickPanel';
+import { useChameleonPalette } from '../lib/colorAtmosphere';
 
 interface OverviewPageProps {
   state: VastboundState;
@@ -191,6 +193,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       null
     );
   }, [focusedItems]);
+
+  const chameleonEnabled = settings.chameleonAtmosphere !== false;
+  const heroChameleon = useChameleonPalette(
+    settings.customHeroImage || spotlightWorld?.banner || spotlightWorld?.poster,
+    spotlightWorld ? `${spotlightWorld.title}-${spotlightWorld.type}` : 'vastbound-hero',
+    chameleonEnabled,
+    settings.theme
+  );
 
   const continueItems = useMemo(
     () =>
@@ -349,7 +359,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           {world.progressCurrent !== null && world.progressTotal
             ? ` · ${world.progressCurrent}/${world.progressTotal}`
             : world.rating !== null
-              ? ` · ${world.rating.toFixed(1)}`
+              ? ` · ${formatRatingCompact(world.rating, ratingScale)}`
               : ` · ${world.status}`}
         </p>
       </div>
@@ -845,8 +855,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           <div
             className="pointer-events-none absolute inset-0"
             style={{
-              background:
-                'linear-gradient(105deg, var(--vb-hero-b) 18%, rgba(12,15,21,0.72) 55%, var(--vb-hero-a) 100%)',
+              background: chameleonEnabled
+                ? `radial-gradient(ellipse at 82% 24%, ${heroChameleon.glow} 0%, transparent 56%), linear-gradient(105deg, var(--vb-hero-b) 18%, rgba(12,15,21,0.72) 55%, var(--vb-hero-a) 100%)`
+                : 'linear-gradient(105deg, var(--vb-hero-b) 18%, rgba(12,15,21,0.72) 55%, var(--vb-hero-a) 100%)',
             }}
           />
 
@@ -910,15 +921,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             {spotlightWorld && (
               <button
                 onClick={() => onOpenWorld(spotlightWorld)}
-                className="group hidden md:block overflow-hidden shadow-2xl transition-transform hover:scale-[1.02]"
-                style={{ borderRadius: 'var(--vb-radius)' }}
+                className="group hidden md:block text-left transition-transform hover:scale-[1.02] focus-visible:outline-none"
               >
-                <PosterArt
-                  src={spotlightWorld.poster}
+                <PhysicalMediaObject
                   title={spotlightWorld.title}
                   type={spotlightWorld.type}
+                  poster={spotlightWorld.poster}
                   year={spotlightWorld.year}
-                  className="aspect-[2/3] w-full"
+                  status={spotlightWorld.status}
+                  progress={spotlightWorld.progress}
+                  size="lg"
                 />
               </button>
             )}
@@ -1236,7 +1248,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-5 md:grid-cols-4">
+          <div className="grid grid-cols-2 items-end gap-x-6 gap-y-8 pt-1 md:grid-cols-4">
             {hallOfFameWorlds.map((world, idx) => (
               <button
                 key={world.id}
@@ -1244,29 +1256,28 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 onClick={() => onOpenWorld(world)}
                 className="group flex flex-col text-left"
               >
-                <div
-                  className="relative aspect-[2/3] w-full overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] transition-transform duration-200 group-hover:-translate-y-1 group-hover:border-[var(--vb-accent)]"
-                  style={{
-                    borderRadius: 'var(--vb-radius)',
-                    boxShadow: '0 14px 32px rgba(0,0,0,0.34)',
-                  }}
-                >
-                  <PosterArt
-                    src={world.poster}
-                    title={world.title}
-                    type={world.type}
-                    year={world.year}
-                    className="h-full w-full"
+                <div className="relative flex flex-col justify-end pb-4">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-[-6px] bottom-0 h-[10px] border-t border-[var(--vb-border-strong)] bg-gradient-to-b from-[var(--vb-surface-2)] to-transparent opacity-90"
                   />
-                  <span className="pointer-events-none absolute left-2.5 top-2.5 bg-black/70 px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)] backdrop-blur-sm" style={{ borderRadius: '5px' }}>
-                    0{idx + 1}
-                  </span>
+                  <div className="relative z-10">
+                    <PhysicalMediaObject
+                      title={world.title}
+                      type={world.type}
+                      poster={world.poster}
+                      year={world.year}
+                      status={world.status}
+                      progress={world.progress}
+                      indexLabel={`0${idx + 1}`}
+                    />
+                  </div>
                 </div>
                 <p className="mt-2.5 truncate text-sm font-semibold text-[var(--vb-text)] group-hover:text-[var(--vb-accent)] transition-colors">
                   {world.title}
                 </p>
                 <p className="truncate text-xs text-[var(--vb-muted)] font-mono-num">
-                  {world.type}
+                  {getPhysicalEditionLabel(world.type)}
                   {world.rating !== null ? ` · ${formatRatingCompact(world.rating, ratingScale)}` : ''}
                   {world.withWho ? ` · ${world.withWho}` : ''}
                 </p>

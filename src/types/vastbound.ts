@@ -216,7 +216,7 @@ export type DensityMode = 'compact' | 'cozy' | 'spacious';
 export type CardShape = 'sharp' | 'soft' | 'rounded';
 export type FontStyle = 'editorial' | 'modern' | 'archival';
 export type PosterSize = 'small' | 'medium' | 'large';
-export type LibraryViewMode = 'grid' | 'list' | 'table' | 'shelf';
+export type LibraryViewMode = 'grid' | 'physical' | 'list' | 'table' | 'shelf';
 export type HomeWidgetId =
   | 'continue'
   | 'for-you'
@@ -263,6 +263,7 @@ export interface AppearanceSettings {
   layoutMode: LayoutMode;
   sidebarCollapsed: boolean;
   accent: string; // 'auto' or hex
+  chameleonAtmosphere?: boolean; // Sample cover art hues for ambient atmosphere
   tone: NarrativeTone;
   density: DensityMode;
   cardShape: CardShape;

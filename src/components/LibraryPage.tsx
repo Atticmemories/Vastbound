@@ -4,6 +4,7 @@ import {
   CheckSquare,
   Clock,
   Columns3,
+  Disc3,
   Heart,
   LayoutGrid,
   List,
@@ -27,6 +28,7 @@ import {
 } from '../types/vastbound';
 import { formatRatingCompact, splitList, uid } from '../lib/core';
 import { PosterArt } from './PosterArt';
+import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
 
 interface LibraryPageProps {
   state: VastboundState;
@@ -265,6 +267,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             {(
               [
                 ['grid', LayoutGrid, 'Theatrical posters'],
+                ['physical', Disc3, 'Physical collector shelf'],
                 ['list', List, 'Editorial list'],
                 ['table', Table2, 'Data table'],
                 ['shelf', Columns3, 'Status board'],
@@ -569,6 +572,93 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               </article>
             );
           })}
+        </div>
+      ) : viewMode === 'physical' ? (
+        /* PHYSICAL COLLECTOR SHELF — Criterion slipcases, Vinyl sleeves, Clothbound books & Steelbooks */
+        <div className="space-y-2">
+          <div className={`grid items-end gap-x-7 gap-y-10 pt-2 ${gridColsClass}`}>
+            {filtered.map((world) => {
+              const checked = selectedIds.has(world.id);
+              return (
+                <article key={world.id} className="group flex flex-col min-w-0">
+                  <div className="relative flex flex-col justify-end pb-4">
+                    {/* Architectural Gallery Shelf Plinth */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-[-8px] bottom-0 h-[10px] border-t border-[var(--vb-border-strong)] bg-gradient-to-b from-[var(--vb-surface-2)] to-transparent opacity-85"
+                    />
+
+                    <div className="relative z-10">
+                      <button
+                        onClick={() => onOpenWorld(world)}
+                        className={`block w-full text-left focus-visible:outline-none ${
+                          checked ? 'ring-2 ring-[var(--vb-accent)] ring-offset-2 ring-offset-[var(--vb-bg)]' : ''
+                        }`}
+                      >
+                        <PhysicalMediaObject
+                          title={world.title}
+                          type={world.type}
+                          poster={world.poster}
+                          year={world.year}
+                          status={world.status}
+                          progress={world.progress}
+                        />
+                      </button>
+
+                      {/* Selection & Quick Actions */}
+                      <button
+                        onClick={() => toggleSelect(world.id)}
+                        aria-label={`Select ${world.title}`}
+                        className={`absolute left-2 top-2 z-20 p-1 text-white/90 bg-black/55 backdrop-blur-sm transition-opacity ${
+                          checked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                        }`}
+                        style={{ borderRadius: '5px' }}
+                      >
+                        {checked ? (
+                          <CheckSquare className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
+                        ) : (
+                          <Square className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+
+                      {world.favorite && (
+                        <span
+                          className="pointer-events-none absolute right-2 top-2 z-20 flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-[var(--vb-accent)] backdrop-blur-sm"
+                          aria-hidden="true"
+                        >
+                          <Heart className="h-2.5 w-2.5" fill="currentColor" />
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Unboxed archival plate beneath physical object */}
+                  <div className="mt-2.5 space-y-0.5 px-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        onClick={() => onOpenWorld(world)}
+                        className="min-w-0 truncate text-left text-sm font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] transition-colors"
+                      >
+                        {world.title}
+                      </button>
+                      <button
+                        onClick={() => onLogSession(world)}
+                        title="Log session"
+                        aria-label={`Log session for ${world.title}`}
+                        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 text-[var(--vb-muted)] hover:text-[var(--vb-accent)]"
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <p className="truncate text-[11px] text-[var(--vb-muted)] font-mono-num">
+                      {getPhysicalEditionLabel(world.type)}
+                      {world.rating !== null ? ` · ${formatRatingCompact(world.rating, ratingScale)}` : ''}
+                    </p>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         </div>
       ) : viewMode === 'list' ? (
         <div className="divide-y divide-[var(--vb-border)]">

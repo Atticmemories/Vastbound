@@ -64,6 +64,7 @@ export function defaultSettings(): AppearanceSettings {
     layoutMode: 'cinematic',
     sidebarCollapsed: false,
     accent: 'auto',
+    chameleonAtmosphere: true,
     tone: 'reflective',
     density: 'cozy',
     cardShape: 'soft',
