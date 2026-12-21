@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Award,
   BarChart3,
@@ -50,7 +51,7 @@ import { applyAppearanceToDocument } from './lib/themes';
 import { getEnabledModules } from './lib/modules';
 import { useCouchNavigation } from './lib/useCouchNavigation';
 import {
-  STATUS_LABELS,
+  getStatusLabel,
   type AchievementResult,
   type AnnualGoal,
   type AppearanceSettings,
@@ -128,6 +129,7 @@ export default function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const unlockedIdsRef = useRef<Set<string>>(new Set());
   const toastTimerRef = useRef<number | null>(null);
+  const enrichedGameIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((text: string, isError = false) => {
     setToast({ text, isError });
@@ -157,6 +159,60 @@ export default function App() {
   useEffect(() => {
     if (state) applyAppearanceToDocument(state.settings);
   }, [state?.settings]);
+
+  // Automatically fetch real HowLongToBeat average playtimes for saved games missing runtimeMinutes
+  useEffect(() => {
+    if (!state) return;
+    const missing = state.items.filter(
+      (i) => i.type === 'Game' && !(typeof i.runtimeMinutes === 'number' && i.runtimeMinutes > 0) && !enrichedGameIdsRef.current.has(i.id)
+    );
+    if (missing.length === 0) return;
+
+    missing.forEach((g) => enrichedGameIdsRef.current.add(g.id));
+    let active = true;
+
+    fetch('/api/catalog/playtimes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: missing.map((g) => ({
+          id: g.id,
+          title: g.title,
+          provider: g.provider || '',
+          providerId: g.providerId || '',
+        })),
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data?.playtimes) return;
+        const map = data.playtimes as Record<string, { runtimeMinutes: number }>;
+        const matchedIds = Object.keys(map);
+        if (matchedIds.length === 0) return;
+
+        setState((prev) => {
+          if (!prev) return prev;
+          let changed = false;
+          const nextItems = prev.items.map((item) => {
+            const hit = map[item.id];
+            if (hit && !(typeof item.runtimeMinutes === 'number' && item.runtimeMinutes > 0)) {
+              changed = true;
+              return { ...item, runtimeMinutes: hit.runtimeMinutes };
+            }
+            return item;
+          });
+          if (!changed) return prev;
+          const updated = { ...prev, items: nextItems, updatedAt: new Date().toISOString() };
+          void persistState(updated, false, activeVaultId);
+          return updated;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [state?.items.length, activeVaultId]);
 
   // Global shortcuts: Cmd/Ctrl+K opens Command Palette, `/` focuses search, Esc closes drawers
   useEffect(() => {
@@ -435,7 +491,7 @@ export default function App() {
   };
 
   const handleQuickSaveCatalog = (result: CatalogResult, status: MediaStatus = 'Planning') => {
-    const label = STATUS_LABELS[status] || status;
+    const label = getStatusLabel(status, result.type);
     const { state: next } = upsertWorld(state, {
       title: result.title,
       type: result.type,
@@ -702,11 +758,12 @@ export default function App() {
     item.matchPages ? item.matchPages.includes(page) : page === item.id;
 
   return (
+    <MotionConfig reducedMotion={state.settings.reducedMotion ? 'always' : 'user'}>
     <div className="flex min-h-screen bg-[var(--vb-bg)] text-[var(--vb-text)]">
       {/* Desktop Categorized Sidebar (hidden completely in Top Navigation architecture) */}
       {!isTopNav && (
         <aside
-          className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r border-[var(--vb-border)] bg-[var(--vb-surface)] transition-[width] duration-200 ${sidebarWidthClass}`}
+          className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r border-[var(--vb-border)] bg-[var(--vb-surface)] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${sidebarWidthClass}`}
         >
           <div
             className={`flex h-16 items-center border-b border-[var(--vb-border)] ${
@@ -755,21 +812,29 @@ export default function App() {
                       title={effectiveCollapsed ? `${group.label} · ${item.label}` : undefined}
                       aria-label={item.label}
                       aria-current={active ? 'page' : undefined}
-                      className={`flex w-full items-center transition-colors ${
+                      className={`relative flex w-full items-center transition-colors ${
                         effectiveCollapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-2.5 px-3 py-2'
                       } text-[13px] font-medium ${
                         active
-                          ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                          : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
+                          ? 'text-[var(--vb-accent)]'
+                          : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)]/70 hover:text-[var(--vb-text)]'
                       }`}
                       style={{ borderRadius: '8px' }}
                     >
-                      <span className="flex items-center gap-2.5 whitespace-nowrap">
+                      {active && (
+                        <motion.span
+                          layoutId="vb-sidebar-active-pill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                          className="absolute inset-0 bg-[var(--vb-accent-soft)] border border-[var(--vb-accent)]/20"
+                          style={{ borderRadius: '8px' }}
+                        />
+                      )}
+                      <span className="relative z-10 flex items-center gap-2.5 whitespace-nowrap">
                         <Icon className="h-4 w-4 shrink-0" />
                         {!effectiveCollapsed && item.label}
                       </span>
                       {!effectiveCollapsed && typeof item.badge === 'number' && (
-                        <span className="font-mono-num text-[11px] opacity-75">{item.badge}</span>
+                        <span className="relative z-10 font-mono-num text-[11px] opacity-75">{item.badge}</span>
                       )}
                     </button>
                   );
@@ -847,10 +912,24 @@ export default function App() {
       )}
 
       {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-xs" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="relative z-10 flex w-72 flex-col border-r border-[var(--vb-border)] bg-[var(--vb-surface)]">
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 flex lg:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <motion.aside
+              initial={{ x: -290 }}
+              animate={{ x: 0 }}
+              exit={{ x: -290 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 36 }}
+              className="relative z-10 flex w-72 flex-col border-r border-[var(--vb-border)] bg-[var(--vb-surface)] shadow-2xl"
+            >
             <div className="flex h-16 items-center justify-between border-b border-[var(--vb-border)] px-5">
               <span className="font-display text-xl font-semibold text-[var(--vb-text)]">
                 Vast<span className="text-[var(--vb-accent)]">bound</span>
@@ -928,9 +1007,10 @@ export default function App() {
                 <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--vb-muted)]" />
               </button>
             </div>
-          </aside>
-        </div>
-      )}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Main Column */}
       <div className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-200 ${mainOffsetClass}`}>
@@ -967,17 +1047,25 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => navigate(item.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       active
-                        ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                        : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
+                        ? 'text-[var(--vb-accent)]'
+                        : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)]/70 hover:text-[var(--vb-text)]'
                     }`}
                     style={{ borderRadius: '7px' }}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span>{item.label}</span>
+                    {active && (
+                      <motion.span
+                        layoutId="vb-topnav-active-pill"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        className="absolute inset-0 bg-[var(--vb-accent-soft)] border border-[var(--vb-accent)]/25"
+                        style={{ borderRadius: '7px' }}
+                      />
+                    )}
+                    <Icon className="relative z-10 h-3.5 w-3.5" />
+                    <span className="relative z-10">{item.label}</span>
                     {typeof item.badge === 'number' && (
-                      <span className="font-mono-num text-[10px] opacity-70">{item.badge}</span>
+                      <span className="relative z-10 font-mono-num text-[10px] opacity-70">{item.badge}</span>
                     )}
                   </button>
                 );
@@ -1094,7 +1182,14 @@ export default function App() {
 
         {/* Page Viewport */}
         <main className={`mx-auto w-full ${mainMaxWidth} flex-1 ${densityPad}`}>
-          <div key={page} className="vb-page-enter">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={page}
+              initial={{ opacity: 0, y: 18, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.995 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            >
 
           {page === 'home' && (
             <OverviewPage
@@ -1224,7 +1319,8 @@ export default function App() {
               onRefreshFromServerVault={handleRefreshFromServerVault}
             />
           )}
-          </div>
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
 
@@ -1354,20 +1450,28 @@ export default function App() {
         </div>
       )}
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 max-w-sm border px-4 py-3 text-xs font-medium shadow-lg ${
-            toast.isError
-              ? 'border-red-500/50 bg-red-950/95 text-red-100'
-              : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)] text-[var(--vb-text)]'
-          }`}
-          style={{ borderRadius: 'var(--vb-radius)' }}
-        >
-          {toast.text}
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            key={toast.text}
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 24, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+            className={`fixed bottom-5 right-5 z-50 max-w-sm border px-4 py-3 text-xs font-medium shadow-xl backdrop-blur-md ${
+              toast.isError
+                ? 'border-red-500/50 bg-red-950/95 text-red-100'
+                : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/95 text-[var(--vb-text)]'
+            }`}
+            style={{ borderRadius: 'var(--vb-radius)' }}
+          >
+            {toast.text}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
+    </MotionConfig>
   );
 }

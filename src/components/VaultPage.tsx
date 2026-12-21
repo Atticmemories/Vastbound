@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { Lock, Plus, Search, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { TROPHY_PHASES, evaluateAchievements, uid } from '../lib/core';
 import {
@@ -537,15 +538,23 @@ export const VaultPage: React.FC<VaultPageProps> = ({
       <div className="no-scrollbar flex items-stretch gap-2 overflow-x-auto pb-1">
         <button
           onClick={() => setPhaseFilter('All')}
-          className={`flex shrink-0 flex-col justify-center border px-4 py-2.5 text-left transition-colors ${
+          className={`relative flex shrink-0 flex-col justify-center overflow-hidden border px-4 py-2.5 text-left transition-colors ${
             phaseFilter === 'All'
-              ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+              ? 'border-[var(--vb-accent)] text-[var(--vb-accent)]'
               : 'border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
           }`}
           style={{ borderRadius: '8px' }}
         >
-          <span className="font-mono-num text-[10px] uppercase tracking-[0.14em]">All Phases</span>
-          <span className="mt-0.5 text-xs font-semibold text-[var(--vb-text)]">
+          {phaseFilter === 'All' && (
+            <motion.span
+              layoutId="vb-vault-phase-pill"
+              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              className="absolute inset-0 bg-[var(--vb-accent-soft)]"
+              style={{ borderRadius: '7px' }}
+            />
+          )}
+          <span className="relative z-10 font-mono-num text-[10px] uppercase tracking-[0.14em]">All Phases</span>
+          <span className="relative z-10 mt-0.5 text-xs font-semibold text-[var(--vb-text)]">
             {unlockedCount}/{allAchievements.length} earned
           </span>
         </button>
@@ -557,14 +566,22 @@ export const VaultPage: React.FC<VaultPageProps> = ({
             <button
               key={ps.phase}
               onClick={() => setPhaseFilter(active ? 'All' : ps.phase)}
-              className={`flex min-w-[160px] shrink-0 flex-col gap-1.5 border px-3.5 py-2.5 text-left transition-colors ${
+              className={`relative flex min-w-[160px] shrink-0 flex-col gap-1.5 overflow-hidden border px-3.5 py-2.5 text-left transition-colors ${
                 active
-                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)]'
+                  ? 'border-[var(--vb-accent)]'
                   : 'border-[var(--vb-border)] bg-[var(--vb-surface)] hover:border-[var(--vb-border-strong)]'
               }`}
               style={{ borderRadius: '8px' }}
             >
-              <div className="flex items-center justify-between gap-3">
+              {active && (
+                <motion.span
+                  layoutId="vb-vault-phase-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 bg-[var(--vb-accent-soft)]"
+                  style={{ borderRadius: '7px' }}
+                />
+              )}
+              <div className="relative z-10 flex items-center justify-between gap-3">
                 <span className="font-display text-xs font-semibold text-[var(--vb-text)]">
                   Phase {ps.roman}
                 </span>
@@ -572,10 +589,10 @@ export const VaultPage: React.FC<VaultPageProps> = ({
                   {ps.earned}/{ps.total}
                 </span>
               </div>
-              <span className="truncate text-[11px] text-[var(--vb-muted)]">{ps.shortLabel}</span>
-              <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--vb-surface-2)]">
+              <span className="relative z-10 truncate text-[11px] text-[var(--vb-muted)]">{ps.shortLabel}</span>
+              <div className="relative z-10 h-1 w-full overflow-hidden rounded-full bg-[var(--vb-surface-2)]">
                 <div
-                  className="h-full rounded-full bg-[var(--vb-accent)]"
+                  className="vb-bar-fill h-full rounded-full bg-[var(--vb-accent)]"
                   style={{ width: `${pct}%` }}
                 />
               </div>

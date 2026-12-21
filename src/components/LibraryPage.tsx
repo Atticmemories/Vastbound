@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Bookmark,
   CheckSquare,
@@ -18,7 +19,7 @@ import {
 import {
   MEDIA_STATUSES,
   MEDIA_TYPES,
-  STATUS_LABELS,
+  getStatusLabel,
   WATCH_CONTEXTS,
   type AppearanceSettings,
   type LibraryViewMode,
@@ -229,16 +230,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const isNaturalFit = (state.settings.posterFit ?? 'natural') === 'natural';
   const gridColsClass =
     state.settings.posterSize === 'small'
-      ? isNaturalFit
-        ? 'columns-2 gap-5 sm:columns-3 md:columns-5 xl:columns-6'
-        : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-6'
+      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-6'
       : state.settings.posterSize === 'large'
-        ? isNaturalFit
-          ? 'columns-2 gap-5 sm:columns-2 lg:columns-4'
-          : 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-4'
-        : isNaturalFit
-          ? 'columns-2 gap-5 sm:columns-3 lg:columns-4 xl:columns-5'
-          : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+        ? 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-4'
+        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
 
   return (
     <div className="space-y-6">
@@ -357,7 +352,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             <option value="All">All statuses</option>
             {MEDIA_STATUSES.map((s) => (
               <option key={s} value={s}>
-                {STATUS_LABELS[s]}
+                {getStatusLabel(s, typeFilter)}
               </option>
             ))}
           </select>
@@ -441,22 +436,33 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 ['table', Table2, 'Data table'],
                 ['shelf', Columns3, 'Status board'],
               ] as const
-            ).map(([mode, Icon, label]) => (
-              <button
-                key={mode}
-                onClick={() => onViewModeChange(mode)}
-                title={label}
-                aria-label={label}
-                className={`p-1.5 transition-colors ${
-                  viewMode === mode
-                    ? 'bg-[var(--vb-surface-2)] text-[var(--vb-accent)]'
-                    : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                }`}
-                style={{ borderRadius: '6px' }}
-              >
-                <Icon className="h-4 w-4" />
-              </button>
-            ))}
+            ).map(([mode, Icon, label]) => {
+              const isActive = viewMode === mode;
+              return (
+                <button
+                  key={mode}
+                  onClick={() => onViewModeChange(mode)}
+                  title={label}
+                  aria-label={label}
+                  className={`relative p-1.5 transition-colors ${
+                    isActive
+                      ? 'text-[var(--vb-accent)]'
+                      : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="vb-library-view-pill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                      className="absolute inset-0 bg-[var(--vb-surface-2)] shadow-sm"
+                      style={{ borderRadius: '6px' }}
+                    />
+                  )}
+                  <Icon className="relative z-10 h-4 w-4" />
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -593,7 +599,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1 text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
                 style={{ borderRadius: '6px' }}
               >
-                Mark {STATUS_LABELS[st]}
+                Mark {getStatusLabel(st, typeFilter)}
               </button>
             ))}
             <button
@@ -648,15 +654,15 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           </div>
         </div>
       ) : viewMode === 'grid' ? (
-        /* ADAPTIVE NATURAL-RATIO MASONRY (default) OR UNIFORM POSTER GRID (optional) */
-        <div className={isNaturalFit ? gridColsClass : `grid gap-x-5 gap-y-7 ${gridColsClass}`}>
+        /* HORIZONTAL ROW-BY-ROW GRID (natural aspect ratio by default, uniform optional) */
+        <div className={`grid gap-x-5 gap-y-7 ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`}>
           {filtered.map((world, idx) => {
             const checked = selectedIds.has(world.id);
             const staggerMs = Math.min(idx, 12) * 28;
             return (
               <article
                 key={world.id}
-                className={`vb-card-enter group flex flex-col min-w-0 ${isNaturalFit ? 'mb-6 break-inside-avoid' : ''}`}
+                className="vb-card-enter group flex flex-col min-w-0"
                 style={{ ['--vb-delay' as string]: `${staggerMs}ms` }}
               >
                 <div
@@ -935,7 +941,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       {world.creator && <span className="ml-2 text-xs text-[var(--vb-muted)]">{world.creator}</span>}
                     </td>
                     <td className="py-2.5 px-3 text-xs text-[var(--vb-muted)]">{world.type}</td>
-                    <td className="py-2.5 px-3 text-xs text-[var(--vb-text)]">{STATUS_LABELS[world.status]}</td>
+                    <td className="py-2.5 px-3 text-xs text-[var(--vb-text)]">{getStatusLabel(world.status, world.type)}</td>
                     <td className="py-2.5 px-3 text-right font-mono-num text-xs text-[var(--vb-muted)]">
                       {world.progressCurrent !== null && world.progressTotal
                         ? `${world.progressCurrent}/${world.progressTotal}`
@@ -969,7 +975,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 style={{ borderRadius: 'var(--vb-radius)' }}
               >
                 <div className="flex items-center justify-between border-b border-[var(--vb-border)] pb-2">
-                  <span className="text-xs font-semibold text-[var(--vb-text)]">{STATUS_LABELS[status]}</span>
+                  <span className="text-xs font-semibold text-[var(--vb-text)]">{getStatusLabel(status, typeFilter)}</span>
                   <span className="font-mono-num text-xs text-[var(--vb-muted)]">{colItems.length}</span>
                 </div>
                 {colItems.length === 0 ? (

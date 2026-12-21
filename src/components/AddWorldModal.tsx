@@ -4,7 +4,7 @@ import {
   MEDIA_STATUSES,
   MEDIA_TYPES,
   PROGRESS_UNITS,
-  STATUS_LABELS,
+  getStatusLabel,
   WATCH_FORMATS,
   type MediaStatus,
   type MediaType,
@@ -140,7 +140,7 @@ export const AddWorldModal: React.FC<AddWorldModalProps> = ({
             >
               {MEDIA_STATUSES.map((s) => (
                 <option key={s} value={s}>
-                  {STATUS_LABELS[s]}
+                  {getStatusLabel(s, type)}
                 </option>
               ))}
             </select>

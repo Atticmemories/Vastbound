@@ -31,7 +31,7 @@ import {
   MEDIA_TYPES,
   PROGRESS_UNITS,
   REGIONAL_PROVIDERS,
-  STATUS_LABELS,
+  getStatusLabel,
   VERSION_TAGS,
   WATCH_CONTEXTS,
   WATCH_FORMATS,
@@ -702,7 +702,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                     >
                       {MEDIA_STATUSES.map((s) => (
                         <option key={s} value={s} className="bg-[#11151d] text-white">
-                          {STATUS_LABELS[s]}
+                          {getStatusLabel(s, world.type)}
                         </option>
                       ))}
                     </select>
@@ -2075,7 +2075,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   >
                     {MEDIA_STATUSES.map((s) => (
                       <option key={s} value={s}>
-                        {STATUS_LABELS[s]}
+                        {getStatusLabel(s, type)}
                       </option>
                     ))}
                   </select>

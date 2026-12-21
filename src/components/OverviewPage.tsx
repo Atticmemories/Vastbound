@@ -688,7 +688,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         </span>
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--vb-surface-2)]">
-                        <div className="h-full rounded-full bg-[var(--vb-accent)]" style={{ width: `${widthPct}%` }} />
+                        <div className="vb-bar-fill h-full rounded-full bg-[var(--vb-accent)]" style={{ width: `${widthPct}%` }} />
                       </div>
                     </button>
                   );

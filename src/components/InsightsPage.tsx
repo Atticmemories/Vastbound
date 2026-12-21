@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowDown,
   ArrowUp,
@@ -689,20 +690,31 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
           className="flex items-center gap-1 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-1"
           style={{ borderRadius: '8px' }}
         >
-          {INSIGHT_WINDOWS.map((w) => (
-            <button
-              key={w.days}
-              onClick={() => setWindowDays(w.days)}
-              className={`px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                windowDays === w.days
-                  ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
-                  : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '6px' }}
-            >
-              {w.label}
-            </button>
-          ))}
+          {INSIGHT_WINDOWS.map((w) => {
+            const isActive = windowDays === w.days;
+            return (
+              <button
+                key={w.days}
+                onClick={() => setWindowDays(w.days)}
+                className={`relative px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  isActive
+                    ? 'text-[var(--vb-accent-fg)]'
+                    : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                }`}
+                style={{ borderRadius: '6px' }}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="vb-insights-window-pill"
+                    transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                    className="absolute inset-0 bg-[var(--vb-accent)]"
+                    style={{ borderRadius: '6px' }}
+                  />
+                )}
+                <span className="relative z-10">{w.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <select

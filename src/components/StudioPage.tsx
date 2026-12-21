@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   BookOpen,
   CheckCircle2,
@@ -575,7 +576,11 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             >
               <span>{label}</span>
               {isTabActive && (
-                <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--vb-accent)]" />
+                <motion.span
+                  layoutId="vb-studio-tab-underline"
+                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                  className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--vb-accent)]"
+                />
               )}
             </button>
           );

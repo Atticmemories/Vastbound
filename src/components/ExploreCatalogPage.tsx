@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowUpDown,
   Check,
@@ -46,8 +47,8 @@ const PROVIDER_HINTS: Record<MediaType, string> = {
   Anime: 'AniList · Kitsu',
   Manga: 'AniList · Kitsu',
   Game: 'CheapShark · Steam · FreeToGame',
-  Book: 'Apple Top Books · Open Library · Gutendex',
-  Comic: 'Open Library Comics & Graphic Novels',
+  Book: 'Apple Top Books · Project Gutenberg · Open Library',
+  Comic: 'Apple Books Comics · Graphic Novels',
   Music: 'Apple Most-Played · iTunes Top · Deezer',
   Podcast: 'Apple Top Podcasts · iTunes Charts',
   Audiobook: 'Apple Top Audiobooks · iTunes Charts',
@@ -173,7 +174,8 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   const [results, setResults] = useState<CatalogResult[]>([]);
   const [providerLabel, setProviderLabel] = useState('');
   const [sources, setSources] = useState<string[]>([]);
-  const [totalAvailable, setTotalAvailable] = useState(0);
+  const [totalAvailable, setTotalAvailable] = useState<number | null>(null);
+  const [loadedTotal, setLoadedTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -187,7 +189,9 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const requestSeqRef = useRef(0);
-  const batchLimit = batchRows * GRID_COLUMNS_BASELINE;
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const colsBaseline = activeType === 'Game' ? 3 : GRID_COLUMNS_BASELINE;
+  const batchLimit = batchRows * colsBaseline;
   const isSquare = SQUARE_TYPES.has(activeType);
 
   const ownedKeys = useMemo(() => {
@@ -250,8 +254,9 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
 
         setProviderLabel(json.provider || PROVIDER_HINTS[opts.type]);
         setSources(Array.isArray(json.sources) ? json.sources : []);
-        setTotalAvailable(typeof json.total === 'number' ? json.total : incoming.length);
-        setOffset(opts.targetOffset + incoming.length);
+        setTotalAvailable(typeof json.total === 'number' ? json.total : null);
+        setLoadedTotal(typeof json.loadedTotal === 'number' ? json.loadedTotal : incoming.length);
+        setOffset(typeof json.nextOffset === 'number' ? json.nextOffset : opts.targetOffset + incoming.length);
         setHasMore(Boolean(json.hasMore));
       } catch {
         if (seq !== requestSeqRef.current) return;
@@ -305,8 +310,8 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     setSubmittedQuery('');
   };
 
-  const handleLoadMore = () => {
-    if (loadingMore || loading) return;
+  const handleLoadMore = useCallback(() => {
+    if (loadingMore || loading || !hasMore) return;
     fetchCatalog({
       type: activeType,
       q: submittedQuery,
@@ -316,7 +321,24 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       onlyCovers: coversOnly,
       append: true,
     });
-  };
+  }, [loadingMore, loading, hasMore, fetchCatalog, activeType, submittedQuery, browseMode, offset, batchLimit, coversOnly]);
+
+  // Smooth automatic infinite scroll as user approaches the bottom of the feed
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMore || loading || loadingMore || results.length === 0) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          handleLoadMore();
+        }
+      },
+      { rootMargin: '600px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, results.length, handleLoadMore]);
 
   const handleToggleSort = (key: TableSortKey) => {
     if (sortKey === key) {
@@ -382,25 +404,36 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         style={{ borderRadius: 'var(--vb-radius)' }}
       >
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
-          {MEDIA_TYPES.map((type) => (
-            <button
-              key={type}
-              type="button"
-              onClick={() => {
-                setActiveType(type);
-                setSortKey('rank');
-                setSortDir('asc');
-              }}
-              className={`px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                activeType === type
-                  ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
-                  : 'bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '6px' }}
-            >
-              {type}
-            </button>
-          ))}
+          {MEDIA_TYPES.map((type) => {
+            const isActive = activeType === type;
+            return (
+              <button
+                key={type}
+                type="button"
+                onClick={() => {
+                  setActiveType(type);
+                  setSortKey('rank');
+                  setSortDir('asc');
+                }}
+                className={`relative px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'text-[var(--vb-accent-fg)]'
+                    : 'bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                }`}
+                style={{ borderRadius: '6px' }}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="vb-discover-type-pill"
+                    transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                    className="absolute inset-0 bg-[var(--vb-accent)]"
+                    style={{ borderRadius: '6px' }}
+                  />
+                )}
+                <span className="relative z-10">{type}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -444,21 +477,30 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                   ['trending', 'Trending'],
                   ['new', 'Recent'],
                 ] as const
-              ).map(([m, label]) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setBrowseMode(m)}
-                  className={`px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                    browseMode === m
-                      ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
-                      : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                  }`}
-                  style={{ borderRadius: '6px' }}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([m, label]) => {
+                const isActive = browseMode === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setBrowseMode(m)}
+                    className={`relative px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                      isActive ? 'text-[var(--vb-accent)]' : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                    }`}
+                    style={{ borderRadius: '6px' }}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="vb-discover-sort-pill"
+                        transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                        className="absolute inset-0 bg-[var(--vb-surface)] shadow-sm"
+                        style={{ borderRadius: '6px' }}
+                      />
+                    )}
+                    <span className="relative z-10">{label}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -470,23 +512,32 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 ['list', List, 'Details list'],
                 ['table', Table2, 'Table view'],
               ] as const
-            ).map(([m, Icon, label]) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setLayout(m)}
-                aria-label={label}
-                title={label}
-                className={`p-1.5 transition-colors ${
-                  layout === m
-                    ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
-                    : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                }`}
-                style={{ borderRadius: '6px' }}
-              >
-                <Icon className="h-4 w-4" />
-              </button>
-            ))}
+            ).map(([m, Icon, label]) => {
+              const isActive = layout === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setLayout(m)}
+                  aria-label={label}
+                  title={label}
+                  className={`relative p-1.5 transition-colors ${
+                    isActive ? 'text-[var(--vb-accent)]' : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="vb-discover-layout-pill"
+                      transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                      className="absolute inset-0 bg-[var(--vb-surface)] shadow-sm"
+                      style={{ borderRadius: '6px' }}
+                    />
+                  )}
+                  <Icon className="relative z-10 h-4 w-4" />
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -529,10 +580,10 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-1 font-mono-num text-xs text-[var(--vb-text)] focus:border-[var(--vb-accent)] focus:outline-none"
                 style={{ borderRadius: '6px' }}
               >
-                <option value={2}>2 rows (10)</option>
-                <option value={3}>3 rows (15)</option>
-                <option value={4}>4 rows (20)</option>
-                <option value={6}>6 rows (30)</option>
+                <option value={2}>2 rows ({2 * colsBaseline})</option>
+                <option value={3}>3 rows ({3 * colsBaseline})</option>
+                <option value={4}>4 rows ({4 * colsBaseline})</option>
+                <option value={6}>6 rows ({6 * colsBaseline})</option>
               </select>
             </label>
           </div>
@@ -543,9 +594,12 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 <span className="font-mono-num text-[var(--vb-text)]">{sources.length}</span>{' '}
                 {sources.length === 1 ? 'source' : 'sources'}:{' '}
                 <span className="text-[var(--vb-text)]">{sources.join(' · ')}</span>
-                {totalAvailable > 0 && (
+                {displayedResults.length > 0 && (
                   <span className="font-mono-num">
-                    {' '}· {displayedResults.length}/{totalAvailable} shown
+                    {' '}·{' '}
+                    {totalAvailable !== null
+                      ? `${displayedResults.length}/${totalAvailable} shown`
+                      : `${displayedResults.length} shown${hasMore ? '+' : ''} · ${loadedTotal} buffered`}
                   </span>
                 )}
               </>
@@ -570,7 +624,13 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       {/* Results Area */}
       {loading && results.length === 0 ? (
         layout === 'grid' ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div
+            className={
+              activeType === 'Game'
+                ? 'grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3'
+                : 'grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'
+            }
+          >
             {Array.from({ length: skeletonCount }).map((_, idx) => (
               <GridSkeletonCard key={`gs-${idx}`} square={isSquare} wide={activeType === 'Game'} />
             ))}
@@ -649,26 +709,26 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         (() => {
           const isNatural = (state.settings.posterFit ?? 'natural') === 'natural';
           const gameWide = activeType === 'Game';
-          const containerCls = isNatural
-            ? 'columns-2 gap-4 sm:columns-3 lg:columns-4 xl:columns-5'
-            : 'grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+          // True horizontal row-by-row grid (never vertical CSS columns) so cards fill left-to-right and never reshuffle on load.
+          // Wide landscape game banners get generous 1 / 2 / 3 columns instead of tiny 1/5th tiles.
+          const containerCls = gameWide
+            ? `grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 ${isNatural ? 'items-start' : ''}`
+            : `grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${isNatural ? 'items-start' : ''}`;
           const uniformAspect = isSquare
             ? 'aspect-square'
             : gameWide
-              ? 'aspect-[16/9]'
+              ? 'aspect-[460/215]'
               : 'aspect-[2/3]';
           return (
             <div className={containerCls}>
               {displayedResults.map((item, idx) => {
                 const saved = isOwned(item);
                 const scoreText = formatScore(item.score);
-                const staggerMs = Math.min(idx % 12, 10) * 32;
+                const staggerMs = Math.min(idx % (gameWide ? 6 : 12), 10) * 30;
                 return (
                   <article
                     key={`${item.provider}-${item.id}`}
-                    className={`vb-card-enter group flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] transition-[transform,border-color,box-shadow] duration-250 hover:-translate-y-1 hover:border-[var(--vb-border-strong)] hover:shadow-xl ${
-                      isNatural ? 'mb-4 break-inside-avoid' : ''
-                    }`}
+                    className="vb-card-enter group flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] transition-[transform,border-color,box-shadow] duration-250 hover:-translate-y-1 hover:border-[var(--vb-border-strong)] hover:shadow-xl"
                     style={{
                       borderRadius: 'var(--vb-radius)',
                       ['--vb-delay' as string]: `${staggerMs}ms`,
@@ -739,7 +799,6 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                     key={`gm-${idx}`}
                     square={isSquare}
                     wide={gameWide}
-                    masonry={isNatural}
                   />
                 ))}
             </div>
@@ -997,27 +1056,35 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         </div>
       )}
 
-      {/* Load More Footer with Exact Row Batch Control */}
-      {(hasMore || loadingMore) && results.length > 0 && (
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={handleLoadMore}
-            disabled={loadingMore}
-            className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-6 py-2.5 text-xs font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)] disabled:opacity-60 transition-colors"
-            style={{ borderRadius: '8px' }}
-          >
-            {loadingMore ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--vb-accent)]" />
-                Loading {batchRows} more rows…
-              </>
-            ) : (
-              <>
-                Load {batchRows} more rows ({batchLimit} items)
-              </>
-            )}
-          </button>
+      {/* Infinite Scroll Sentinel + Manual Load More Fallback */}
+      {results.length > 0 && (
+        <div ref={sentinelRef} className="flex flex-col items-center justify-center gap-3 pt-4 pb-2">
+          {hasMore || loadingMore ? (
+            <button
+              type="button"
+              onClick={handleLoadMore}
+              disabled={loadingMore}
+              className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-6 py-2.5 text-xs font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)] disabled:opacity-60 transition-colors"
+              style={{ borderRadius: '8px' }}
+            >
+              {loadingMore ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--vb-accent)]" />
+                  Loading {batchRows} more rows…
+                </>
+              ) : (
+                <>
+                  Load {batchRows} more rows ({batchLimit} items)
+                </>
+              )}
+            </button>
+          ) : (
+            <p className="text-xs text-[var(--vb-muted)]">
+              {submittedQuery.trim()
+                ? `Showing all ${displayedResults.length} matches for “${submittedQuery.trim()}”. Try a broader phrase to explore more.`
+                : `Loaded ${displayedResults.length} entries across ${sources.length || 1} sources.`}
+            </p>
+          )}
         </div>
       )}
     </div>

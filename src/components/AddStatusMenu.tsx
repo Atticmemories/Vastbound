@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Archive,
   Bookmark,
@@ -10,7 +11,7 @@ import {
   Plus,
   XCircle,
 } from 'lucide-react';
-import { STATUS_LABELS, type MediaStatus, type MediaType } from '../types/vastbound';
+import { getStatusHint, getStatusLabel, type MediaStatus, type MediaType } from '../types/vastbound';
 
 interface AddStatusMenuProps {
   onSelect: (status: MediaStatus) => void;
@@ -22,78 +23,30 @@ interface AddStatusMenuProps {
 
 interface StatusOption {
   status: MediaStatus;
-  hint: (type?: MediaType) => string;
   Icon: React.ComponentType<{ className?: string }>;
   accentClass: string;
-}
-
-function activeVerb(type?: MediaType): string {
-  switch (type) {
-    case 'Book':
-    case 'Manga':
-    case 'Comic':
-      return 'Currently reading';
-    case 'Game':
-      return 'Currently playing';
-    case 'Music':
-    case 'Podcast':
-    case 'Audiobook':
-      return 'Currently listening';
-    default:
-      return 'Currently watching';
-  }
 }
 
 const STATUS_GROUPS: Array<{ category: string; items: StatusOption[] }> = [
   {
     category: 'Queue',
     items: [
-      {
-        status: 'Planning',
-        hint: () => 'Want to watch, read, or play later',
-        Icon: Bookmark,
-        accentClass: 'text-sky-400',
-      },
-      {
-        status: 'Backlog',
-        hint: () => 'Owned or saved to start soon',
-        Icon: Archive,
-        accentClass: 'text-indigo-400',
-      },
+      { status: 'Planning', Icon: Bookmark, accentClass: 'text-sky-400' },
+      { status: 'Backlog', Icon: Archive, accentClass: 'text-indigo-400' },
     ],
   },
   {
     category: 'Active',
     items: [
-      {
-        status: 'In progress',
-        hint: (type) => activeVerb(type),
-        Icon: PlayCircle,
-        accentClass: 'text-emerald-400',
-      },
-      {
-        status: 'Paused',
-        hint: () => 'Taking a temporary break',
-        Icon: PauseCircle,
-        accentClass: 'text-amber-400',
-      },
+      { status: 'In progress', Icon: PlayCircle, accentClass: 'text-emerald-400' },
+      { status: 'Paused', Icon: PauseCircle, accentClass: 'text-amber-400' },
     ],
   },
   {
     category: 'Finished',
     items: [
-      {
-        status: 'Completed',
-        hint: () => 'Finished and ready to rate',
-        Icon: CheckCircle2,
-        accentClass: 'text-[var(--vb-accent)]',
-      },
-      {
-        status: 'Dropped',
-        hint: () => 'Quit or abandoned',
-        Icon: XCircle,
-        accentClass: 'text-rose-400',
-      },
+      { status: 'Completed', Icon: CheckCircle2, accentClass: 'text-[var(--vb-accent)]' },
+      { status: 'Dropped', Icon: XCircle, accentClass: 'text-rose-400' },
     ],
   },
 ];
@@ -184,57 +137,65 @@ export const AddStatusMenu: React.FC<AddStatusMenuProps> = ({
         />
       </button>
 
-      {open &&
-        typeof document !== 'undefined' &&
+      {typeof document !== 'undefined' &&
         createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            aria-label="Choose library status"
-            className={`fixed z-[120] w-[236px] overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] p-1.5 shadow-2xl backdrop-blur-md ${
-              coords.openUp ? 'vb-menu-enter-up' : 'vb-menu-enter'
-            }`}
-            style={{
-              left: coords.left,
-              top: coords.top,
-              borderRadius: '10px',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {STATUS_GROUPS.map((group, gIdx) => (
-              <div
-                key={group.category}
-                className={gIdx > 0 ? 'mt-1 border-t border-[var(--vb-border)]/70 pt-1' : ''}
+          <AnimatePresence>
+            {open && (
+              <motion.div
+                ref={menuRef}
+                role="menu"
+                aria-label="Choose library status"
+                initial={{ opacity: 0, scale: 0.94, y: coords.openUp ? 8 : -8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: coords.openUp ? 6 : -6 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 34, mass: 0.7 }}
+                className="fixed z-[120] w-[236px] overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] p-1.5 shadow-2xl backdrop-blur-md"
+                style={{
+                  left: coords.left,
+                  ...(coords.openUp
+                    ? { bottom: Math.max(8, window.innerHeight - coords.top) }
+                    : { top: coords.top }),
+                  transformOrigin: coords.openUp ? 'bottom right' : 'top right',
+                  borderRadius: '10px',
+                }}
+                onClick={(e) => e.stopPropagation()}
               >
-                <p className="px-2 pb-1 pt-1 font-mono-num text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-muted)]">
-                  {group.category}
-                </p>
-                {group.items.map(({ status, hint, Icon, accentClass }) => (
-                  <button
-                    key={status}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpen(false);
-                      onSelect(status);
-                    }}
-                    className="flex w-full items-start gap-2.5 px-2 py-1.5 text-left transition-colors hover:bg-[var(--vb-surface-2)]"
-                    style={{ borderRadius: '6px' }}
+                {STATUS_GROUPS.map((group, gIdx) => (
+                  <div
+                    key={group.category}
+                    className={gIdx > 0 ? 'mt-1 border-t border-[var(--vb-border)]/70 pt-1' : ''}
                   >
-                    <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${accentClass}`} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-xs font-medium text-[var(--vb-text)] leading-tight">
-                        {STATUS_LABELS[status]}
-                      </span>
-                      <span className="block text-[10px] text-[var(--vb-muted)] leading-snug">
-                        {hint(mediaType)}
-                      </span>
-                    </span>
-                  </button>
+                    <p className="px-2 pb-1 pt-1 font-mono-num text-[9px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-muted)]">
+                      {group.category}
+                    </p>
+                    {group.items.map(({ status, Icon, accentClass }) => (
+                      <button
+                        key={status}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpen(false);
+                          onSelect(status);
+                        }}
+                        className="flex w-full items-start gap-2.5 px-2 py-1.5 text-left transition-colors hover:bg-[var(--vb-surface-2)]"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${accentClass}`} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-medium text-[var(--vb-text)] leading-tight">
+                            {getStatusLabel(status, mediaType)}
+                          </span>
+                          <span className="block text-[10px] text-[var(--vb-muted)] leading-snug">
+                            {getStatusHint(status, mediaType)}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 ))}
-              </div>
-            ))}
-          </div>,
+              </motion.div>
+            )}
+          </AnimatePresence>,
           document.body
         )}
     </>

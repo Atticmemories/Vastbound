@@ -1172,6 +1172,9 @@ export function estimateItemMinutes(
   const revisits = Array.isArray(item.revisits) ? item.revisits.length : 0;
   const runMultiplier = isCompleted ? 1 + revisits : 1;
 
+  const explicitRecordedUnits =
+    curUnits > 0 ? curUnits : baseTotal > 0 ? baseTotal : 0;
+
   const isHourUnit = unit.startsWith('hr') || unit.startsWith('hour');
   const isMinUnit = unit.startsWith('min');
   const isPageUnit = unit.includes('page') || unit === 'pg' || unit === 'pgs';
@@ -1184,14 +1187,18 @@ export function estimateItemMinutes(
   let source: ItemTimeSource = 'estimated';
   let basis = '';
 
-  if (isHourUnit && rawUnits > 0) {
-    minutes = rawUnits * 60;
+  if (isHourUnit && explicitRecordedUnits > 0) {
+    const hrs =
+      isCompleted && baseTotal > 0 ? baseTotal : explicitRecordedUnits;
+    minutes = hrs * 60;
     source = 'runtime';
-    basis = `${rawUnits}h recorded`;
-  } else if (isMinUnit && rawUnits > 0) {
-    minutes = rawUnits;
+    basis = `${hrs}h recorded`;
+  } else if (isMinUnit && explicitRecordedUnits > 0) {
+    const mins =
+      isCompleted && baseTotal > 0 ? baseTotal : explicitRecordedUnits;
+    minutes = mins;
     source = 'runtime';
-    basis = `${rawUnits}m recorded`;
+    basis = `${mins}m recorded`;
   } else {
     switch (item.type) {
       case 'Movie': {

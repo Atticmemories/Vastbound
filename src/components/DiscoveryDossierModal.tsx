@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Heart, Loader2, Plus, X } from 'lucide-react';
 import {
   MEDIA_STATUSES,
-  STATUS_LABELS,
+  getStatusLabel,
   type CatalogResult,
   type MediaStatus,
   type WorldItem,
@@ -35,16 +35,30 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
   const [extendedGenres, setExtendedGenres] = useState(result.genre);
   const [extendedCreator, setExtendedCreator] = useState(result.creator);
   const [extendedUnits, setExtendedUnits] = useState<number | null>(result.totalUnits);
+  const [extendedRuntimeMinutes, setExtendedRuntimeMinutes] = useState<number | null>(null);
+  const [extendedRuntimeLabel, setExtendedRuntimeLabel] = useState('');
 
   // Opt-in extended detail fetch when supported by provider
   useEffect(() => {
     let active = true;
-    if (!['tvmaze', 'steam', 'openlibrary'].includes(result.provider)) return;
+    const supported = [
+      'tvmaze',
+      'steam',
+      'cheapshark',
+      'openlibrary',
+      'apple-books',
+      'apple-movies',
+      'apple-music',
+      'apple-podcasts',
+      'apple-audiobooks',
+      'itunes',
+    ];
+    if (!supported.includes(result.provider)) return;
     setDetailsLoading(true);
     fetch(
       `/api/catalog/details?provider=${encodeURIComponent(result.provider)}&id=${encodeURIComponent(
         result.id
-      )}&type=${encodeURIComponent(result.type)}`
+      )}&type=${encodeURIComponent(result.type)}&title=${encodeURIComponent(result.title)}`
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -53,6 +67,12 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
         if (d.genres) setExtendedGenres(d.genres);
         if (d.creator || d.network) setExtendedCreator(d.creator || d.network);
         if (d.totalUnits) setExtendedUnits(d.totalUnits);
+        if (typeof d.runtimeMinutes === 'number' && d.runtimeMinutes > 0) {
+          setExtendedRuntimeMinutes(d.runtimeMinutes);
+        }
+        if (typeof d.runtime === 'string' && d.runtime) {
+          setExtendedRuntimeLabel(d.runtime);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -77,6 +97,7 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
       progressCurrent: status === 'Completed' && extendedUnits ? extendedUnits : 0,
       progressTotal: extendedUnits,
       progressUnit: result.progressUnit,
+      runtimeMinutes: extendedRuntimeMinutes,
       shelves,
       tags,
       favorite,
@@ -126,10 +147,13 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
             <div className="space-y-3">
               <PosterArt
                 src={result.poster}
+                fallbackSrc={result.banner}
                 title={result.title}
                 type={result.type}
                 year={result.year}
-                className="aspect-[2/3] w-full overflow-hidden border border-[var(--vb-border)]"
+                naturalAspect
+                priority
+                className="w-full overflow-hidden border border-[var(--vb-border)]"
               />
               {result.externalUrl && isSafeExternalUrl(result.externalUrl) && (
                 <a
@@ -151,6 +175,7 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
                   {extendedCreator ? ` · ${extendedCreator}` : ''}
                   {extendedUnits ? ` · ${extendedUnits} ${result.progressUnit}` : ''}
                   {result.score ? ` · Public score ${result.score}/10` : ''}
+                  {extendedRuntimeLabel ? ` · ${extendedRuntimeLabel}` : ''}
                 </p>
                 {extendedGenres && <p className="text-xs text-[var(--vb-accent)]">{extendedGenres}</p>}
                 {detailsLoading ? (
@@ -192,7 +217,7 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
                       >
                         {MEDIA_STATUSES.map((s) => (
                           <option key={s} value={s}>
-                            {STATUS_LABELS[s]}
+                            {getStatusLabel(s, result.type)}
                           </option>
                         ))}
                       </select>
@@ -258,7 +283,7 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
                       className="inline-flex items-center gap-1.5 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-90"
                       style={{ borderRadius: '8px' }}
                     >
-                      <Plus className="h-3.5 w-3.5" /> Add to {STATUS_LABELS[status]}
+                      <Plus className="h-3.5 w-3.5" /> Add to {getStatusLabel(status, result.type)}
                     </button>
                   </div>
                 </form>

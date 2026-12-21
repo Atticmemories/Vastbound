@@ -244,9 +244,9 @@ async function fetchItunesMovieRss(
   }
 }
 
-async function fetchItunesMovieSearch(query: string): Promise<ProviderBatch> {
+async function fetchItunesMovieSearch(query: string, limit = 50): Promise<ProviderBatch> {
   try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&entity=movie&country=US&limit=40`;
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=movie&entity=movie&country=US&limit=${limit}`;
     const json = await fetchJson(url);
     const items = asArray<any>(json?.results);
     const results: CatalogResult[] = items
@@ -321,34 +321,113 @@ async function fetchImdbMovies(query: string): Promise<ProviderBatch> {
   }
 }
 
-async function fetchMoviesPool(query: string, mode: string): Promise<{ results: CatalogResult[]; sources: string[] }> {
+const MOVIE_RSS_WAVES: Array<{ country: string; genreId?: string; label: string }> = [
+  { country: 'us', genreId: '4413', label: 'Apple Sci-Fi & Fantasy' },
+  { country: 'us', genreId: '4401', label: 'Apple Action & Adventure' },
+  { country: 'us', genreId: '4406', label: 'Apple Drama Charts' },
+  { country: 'us', genreId: '4416', label: 'Apple Thriller Charts' },
+  { country: 'us', genreId: '4404', label: 'Apple Comedy Charts' },
+  { country: 'us', genreId: '4408', label: 'Apple Horror Charts' },
+  { country: 'us', genreId: '4409', label: 'Apple Independent Films' },
+  { country: 'us', genreId: '4405', label: 'Apple Documentary Charts' },
+  { country: 'us', genreId: '4412', label: 'Apple Romance Charts' },
+  { country: 'us', genreId: '4402', label: 'Apple Classic Cinema' },
+  { country: 'us', genreId: '4407', label: 'Apple World Cinema' },
+  { country: 'us', genreId: '4410', label: 'Apple Family & Animation' },
+  { country: 'gb', label: 'Apple UK Top Movies' },
+  { country: 'au', label: 'Apple AU Top Movies' },
+  { country: 'fr', label: 'Apple FR Top Movies' },
+  { country: 'de', label: 'Apple DE Top Movies' },
+  { country: 'jp', label: 'Apple JP Top Movies' },
+  { country: 'in', label: 'Apple IN Top Movies' },
+  { country: 'es', label: 'Apple ES Top Movies' },
+  { country: 'it', label: 'Apple IT Top Movies' },
+  { country: 'us', genreId: '4417', label: 'Apple Western Charts' },
+  { country: 'us', genreId: '4414', label: 'Apple Sports Films' },
+  { country: 'us', genreId: '4411', label: 'Apple Music Films' },
+  { country: 'kr', label: 'Apple KR Top Movies' },
+  { country: 'br', label: 'Apple BR Top Movies' },
+  { country: 'mx', label: 'Apple MX Top Movies' },
+];
+
+const MOVIE_SEARCH_WAVES = [
+  'christopher nolan', 'studio ghibli', 'a24', 'quentin tarantino', 'martin scorsese',
+  'steven spielberg', 'david fincher', 'denis villenueve', 'pixar', 'coen brothers',
+  'alfred hitchcock', 'stanley kubrick', 'ridley scott', 'james cameron', 'akira kurosawa',
+  'hayao miyazaki', 'mystery thriller', 'space sci fi', 'detective noir', 'war drama',
+  'heist crime', 'biopic history', 'cyberpunk future', 'martial arts', 'vampire horror',
+  'time travel', 'survival drama', 'sports underdog', 'coming of age', 'musical drama',
+  'anime movie', 'award winner', 'cult classic', 'psychological thriller', 'epic fantasy',
+  '2024 film', '2023 film', '2022 film', '2021 film', '2020 film',
+  '1999 classic', '1994 classic', '1980s classic', '1970s cinema', 'documentary nature',
+];
+
+async function fetchMoviesWave(
+  query: string,
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
   if (q) {
-    const batches = await Promise.all([fetchImdbMovies(q), fetchItunesMovieSearch(q)]);
-    return interleaveAndDedupe(batches, 'search');
+    if (wave === 0) {
+      const batches = await Promise.all([fetchImdbMovies(q), fetchItunesMovieSearch(q, 50)]);
+      const merged = interleaveAndDedupe(batches, 'search');
+      return { ...merged, exhausted: false, hasEndlessPages: false };
+    }
+    // Expand narrow queries with genre/related suffixes once on wave 1
+    if (wave === 1) {
+      const batches = await Promise.all([
+        fetchItunesMovieSearch(`${q} movie`, 50),
+        fetchItunesMovieSearch(`${q} film`, 50),
+      ]);
+      const merged = interleaveAndDedupe(batches, 'search');
+      return { ...merged, exhausted: true, hasEndlessPages: false };
+    }
+    return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
   }
-  if (mode === 'trending') {
-    const [scifi, action, drama] = await Promise.all([
-      fetchItunesMovieRss('topmovies', 'Apple Sci-Fi & Fantasy', 'us', '4413'),
-      fetchItunesMovieRss('topmovies', 'Apple Action Charts', 'us', '4401'),
-      fetchItunesMovieRss('topmovies', 'Apple UK Top Movies', 'gb'),
+
+  if (wave === 0) {
+    if (mode === 'trending') {
+      const [scifi, action, drama] = await Promise.all([
+        fetchItunesMovieRss('topmovies', 'Apple Sci-Fi & Fantasy', 'us', '4413'),
+        fetchItunesMovieRss('topmovies', 'Apple Action Charts', 'us', '4401'),
+        fetchItunesMovieRss('topmovies', 'Apple UK Top Movies', 'gb'),
+      ]);
+      return { ...interleaveAndDedupe([scifi, action, drama], 'trending'), exhausted: false, hasEndlessPages: true };
+    }
+    if (mode === 'new') {
+      const [usTop, ukTop, rentals] = await Promise.all([
+        fetchItunesMovieRss('topmovies', 'Apple Top Movies', 'us'),
+        fetchItunesMovieRss('topmovies', 'Apple UK Top Movies', 'gb'),
+        fetchItunesMovieRss('topvideorentals', 'Apple Top Rentals', 'us'),
+      ]);
+      return { ...interleaveAndDedupe([usTop, ukTop, rentals], 'new'), exhausted: false, hasEndlessPages: true };
+    }
+    const [usTop, caTop] = await Promise.all([
+      fetchItunesMovieRss('topmovies', 'Apple US Top Movies', 'us'),
+      fetchItunesMovieRss('topmovies', 'Apple CA Top Movies', 'ca'),
     ]);
-    return interleaveAndDedupe([scifi, action, drama], 'trending');
+    return { ...interleaveAndDedupe([usTop, caTop], 'popular'), exhausted: false, hasEndlessPages: true };
   }
-  if (mode === 'new') {
-    const [usTop, ukTop, comedy, drama] = await Promise.all([
-      fetchItunesMovieRss('topmovies', 'Apple Top Movies', 'us'),
-      fetchItunesMovieRss('topmovies', 'Apple UK Top Movies', 'gb'),
-      fetchItunesMovieRss('topmovies', 'Apple Comedy Charts', 'us', '4404'),
-      fetchItunesMovieRss('topmovies', 'Apple Drama Charts', 'us', '4406'),
-    ]);
-    return interleaveAndDedupe([usTop, ukTop, comedy, drama], 'new');
+
+  // Subsequent waves pull pairs of RSS genre/region feeds, then curated film search waves
+  const rssStart = (wave - 1) * 2;
+  if (rssStart < MOVIE_RSS_WAVES.length) {
+    const slice = MOVIE_RSS_WAVES.slice(rssStart, rssStart + 2);
+    const batches = await Promise.all(
+      slice.map((cfg) => fetchItunesMovieRss('topmovies', cfg.label, cfg.country, cfg.genreId))
+    );
+    return { ...interleaveAndDedupe(batches, mode), exhausted: false, hasEndlessPages: true };
   }
-  const [usTop, caTop] = await Promise.all([
-    fetchItunesMovieRss('topmovies', 'Apple US Top Movies', 'us'),
-    fetchItunesMovieRss('topmovies', 'Apple CA Top Movies', 'ca'),
-  ]);
-  return interleaveAndDedupe([usTop, caTop], 'popular');
+
+  const searchIdx = (wave - 1) * 2 - MOVIE_RSS_WAVES.length;
+  if (searchIdx < MOVIE_SEARCH_WAVES.length) {
+    const terms = MOVIE_SEARCH_WAVES.slice(searchIdx, searchIdx + 2);
+    const batches = await Promise.all(terms.map((t) => fetchItunesMovieSearch(t, 50)));
+    return { ...interleaveAndDedupe(batches, mode), exhausted: searchIdx + 2 >= MOVIE_SEARCH_WAVES.length, hasEndlessPages: true };
+  }
+
+  return { results: [], sources: [], exhausted: true, hasEndlessPages: true };
 }
 
 // 2) TV — TVmaze Shows + Web Schedule (trending/recent) + US Schedule + Search
@@ -373,55 +452,131 @@ function mapTvMazeShow(show: any, sourceLabel = 'TVmaze'): CatalogResult {
   };
 }
 
-async function fetchTVPool(query: string, mode: string): Promise<{ results: CatalogResult[]; sources: string[] }> {
+async function fetchTVWave(
+  query: string,
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
   if (q) {
-    const json = await fetchJson(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`);
-    const rows = asArray<any>(json);
-    const results = rows.filter((r) => r?.show?.id && r?.show?.name).map((r) => mapTvMazeShow(r.show, 'TVmaze'));
-    return interleaveAndDedupe([{ source: 'TVmaze', results }], 'search');
+    if (wave === 0) {
+      const [tvMazeRes, appleTvRes] = await Promise.allSettled([
+        fetchJson(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`),
+        fetchJson(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=tvShow&entity=tvSeason&country=US&limit=40`),
+      ]);
+      const tvmRows = tvMazeRes.status === 'fulfilled' ? asArray<any>(tvMazeRes.value) : [];
+      const tvmResults = tvmRows.filter((r) => r?.show?.id && r?.show?.name).map((r) => mapTvMazeShow(r.show, 'TVmaze'));
+      const appleRows = appleTvRes.status === 'fulfilled' ? asArray<any>(appleTvRes.value?.results) : [];
+      const appleResults: CatalogResult[] = appleRows
+        .filter((e) => e?.collectionId && e?.collectionName)
+        .map((e) => {
+          const rel = String(e.releaseDate || '');
+          return {
+            id: String(e.collectionId),
+            provider: 'itunes',
+            providerLabel: 'Apple TV',
+            type: 'TV',
+            title: String(e.collectionName).replace(/,?\s*Season\s*\d+$/i, '').trim(),
+            creator: String(e.artistName || ''),
+            year: rel ? Number(rel.slice(0, 4)) || null : null,
+            genre: String(e.primaryGenreName || 'TV'),
+            description: stripHtml(e.longDescription || e.shortDescription || '').slice(0, 360),
+            poster: upgradeAppleArt(e.artworkUrl100, '600x900'),
+            banner: upgradeAppleArt(e.artworkUrl100, '600x900'),
+            totalUnits: typeof e.trackCount === 'number' ? e.trackCount : null,
+            progressUnit: 'episodes',
+            releaseDate: rel ? rel.slice(0, 10) : '',
+            externalUrl: safeHttps(e.collectionViewUrl || ''),
+            score: null,
+          };
+        });
+      const merged = interleaveAndDedupe(
+        [
+          { source: 'TVmaze', results: tvmResults },
+          { source: 'Apple TV', results: appleResults },
+        ],
+        'search'
+      );
+      return { ...merged, exhausted: true, hasEndlessPages: false };
+    }
+    return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
   }
 
-  const [shows0, shows1, webSched, usSched] = await Promise.allSettled([
-    fetchJson('https://api.tvmaze.com/shows?page=0'),
-    fetchJson('https://api.tvmaze.com/shows?page=1'),
-    fetchJson('https://api.tvmaze.com/schedule/web'),
-    fetchJson('https://api.tvmaze.com/schedule?country=US'),
-  ]);
-
-  const toList = (res: PromiseSettledResult<any>) => (res.status === 'fulfilled' ? asArray<any>(res.value) : []);
-  const allShows = [...toList(shows0), ...toList(shows1)].filter((s) => s?.id && s?.name && s?.image?.medium);
-  const airingWeb = toList(webSched).map((ep) => ep?._embedded?.show).filter((s) => s?.id && s?.name && s?.image?.medium);
-  const airingUs = toList(usSched).map((ep) => ep?.show).filter((s) => s?.id && s?.name && s?.image?.medium);
-
-  if (mode === 'trending') {
-    const byWeight = [...allShows].sort((a, b) => (b.weight || 0) - (a.weight || 0)).slice(0, 60);
-    return interleaveAndDedupe(
-      [
-        { source: 'TVmaze Airing Today', results: [...airingWeb, ...airingUs].map((s) => mapTvMazeShow(s, 'TVmaze Airing')) },
-        { source: 'TVmaze Trending', results: byWeight.map((s) => mapTvMazeShow(s, 'TVmaze')) },
-      ],
-      'trending'
-    );
+  // TVmaze has 300+ pages × 250 shows = 75,000+ shows!
+  const pA = wave * 2;
+  const pB = wave * 2 + 1;
+  const requests: Promise<any>[] = [
+    fetchJson(`https://api.tvmaze.com/shows?page=${pA}`),
+    fetchJson(`https://api.tvmaze.com/shows?page=${pB}`),
+  ];
+  if (wave === 0) {
+    requests.push(fetchJson('https://api.tvmaze.com/schedule/web'));
+    requests.push(fetchJson('https://api.tvmaze.com/schedule?country=US'));
   }
-  if (mode === 'new') {
-    const recent = [...allShows, ...airingWeb, ...airingUs]
-      .filter((s) => s.premiered)
-      .sort((a, b) => String(b.premiered).localeCompare(String(a.premiered)))
-      .slice(0, 90);
-    return interleaveAndDedupe([{ source: 'TVmaze Premieres', results: recent.map((s) => mapTvMazeShow(s, 'TVmaze')) }], 'new');
+
+  const settled = await Promise.allSettled(requests);
+  const toList = (res: PromiseSettledResult<any> | undefined) =>
+    res && res.status === 'fulfilled' ? asArray<any>(res.value) : [];
+
+  const allShows = [...toList(settled[0]), ...toList(settled[1])].filter((s) => s?.id && s?.name && s?.image?.medium);
+  if (allShows.length === 0 && wave > 0) {
+    return { results: [], sources: [], exhausted: true, hasEndlessPages: true };
   }
-  const popular = [...allShows]
-    .sort((a, b) => (b.weight || 0) * 0.6 + (b.rating?.average || 0) * 10 - ((a.weight || 0) * 0.6 + (a.rating?.average || 0) * 10))
-    .slice(0, 100);
-  return interleaveAndDedupe([{ source: 'TVmaze Popular', results: popular.map((s) => mapTvMazeShow(s, 'TVmaze')) }], 'popular');
+
+  if (wave === 0) {
+    const airingWeb = toList(settled[2]).map((ep) => ep?._embedded?.show).filter((s) => s?.id && s?.name && s?.image?.medium);
+    const airingUs = toList(settled[3]).map((ep) => ep?.show).filter((s) => s?.id && s?.name && s?.image?.medium);
+
+    if (mode === 'trending') {
+      const byWeight = [...allShows].sort((a, b) => (b.weight || 0) - (a.weight || 0));
+      return {
+        ...interleaveAndDedupe(
+          [
+            { source: 'TVmaze Airing Today', results: [...airingWeb, ...airingUs].map((s) => mapTvMazeShow(s, 'TVmaze Airing')) },
+            { source: 'TVmaze Trending', results: byWeight.map((s) => mapTvMazeShow(s, 'TVmaze')) },
+          ],
+          'trending'
+        ),
+        exhausted: false,
+        hasEndlessPages: true,
+      };
+    }
+    if (mode === 'new') {
+      const recent = [...allShows, ...airingWeb, ...airingUs]
+        .filter((s) => s.premiered)
+        .sort((a, b) => String(b.premiered).localeCompare(String(a.premiered)));
+      return {
+        ...interleaveAndDedupe([{ source: 'TVmaze Premieres', results: recent.map((s) => mapTvMazeShow(s, 'TVmaze')) }], 'new'),
+        exhausted: false,
+        hasEndlessPages: true,
+      };
+    }
+  }
+
+  const ordered =
+    mode === 'new'
+      ? [...allShows].sort((a, b) => String(b.premiered || '').localeCompare(String(a.premiered || '')))
+      : mode === 'trending'
+        ? [...allShows].sort((a, b) => (b.weight || 0) - (a.weight || 0))
+        : [...allShows].sort(
+            (a, b) =>
+              (b.weight || 0) * 0.6 + (b.rating?.average || 0) * 10 -
+              ((a.weight || 0) * 0.6 + (a.rating?.average || 0) * 10)
+          );
+
+  return {
+    ...interleaveAndDedupe([{ source: 'TVmaze Catalog', results: ordered.map((s) => mapTvMazeShow(s, 'TVmaze')) }], mode),
+    exhausted: pB >= 300,
+    hasEndlessPages: true,
+  };
 }
 
 // 3) ANIME & MANGA — AniList GraphQL + Kitsu Public API merged
 async function fetchAniListBatch(
   mediaType: 'ANIME' | 'MANGA',
   query: string,
-  mode: string
+  mode: string,
+  page = 1
 ): Promise<ProviderBatch> {
   try {
     const isSearch = Boolean(query.trim());
@@ -436,6 +591,7 @@ async function fetchAniListBatch(
     const gql = `
       query ($page: Int, $perPage: Int, $search: String, $type: MediaType, $sort: [MediaSort]) {
         Page(page: $page, perPage: $perPage) {
+          pageInfo { hasNextPage }
           media(search: $search, type: $type, sort: $sort, isAdult: false) {
             id
             title { english romaji }
@@ -455,7 +611,7 @@ async function fetchAniListBatch(
       }
     `;
     const currentYear = new Date().getFullYear();
-    const variables: Record<string, unknown> = { page: 1, perPage: 50, type: mediaType, sort: [sort] };
+    const variables: Record<string, unknown> = { page, perPage: 50, type: mediaType, sort: [sort] };
     if (isSearch) variables.search = query.trim();
 
     const json = await fetchJson('https://graphql.anilist.co', {
@@ -463,6 +619,7 @@ async function fetchAniListBatch(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: gql, variables }),
     });
+    const hasMore = Boolean(json?.data?.Page?.pageInfo?.hasNextPage);
     const media = asArray<any>(json?.data?.Page?.media).filter(
       (m) => !(mode === 'new' && m.startDate?.year && m.startDate.year > currentYear + 1)
     );
@@ -490,30 +647,34 @@ async function fetchAniListBatch(
         score: typeof m.averageScore === 'number' ? Number((m.averageScore / 10).toFixed(1)) : null,
       };
     });
-    return { source: 'AniList', results };
+    return { source: 'AniList', results, hasMore };
   } catch {
-    return { source: 'AniList', results: [] };
+    return { source: 'AniList', results: [], hasMore: false };
   }
 }
 
 async function fetchKitsuBatch(
   mediaType: 'anime' | 'manga',
   query: string,
-  mode: string
+  mode: string,
+  offset = 0
 ): Promise<ProviderBatch> {
   try {
     let url: string;
     if (query.trim()) {
-      url = `https://kitsu.io/api/edge/${mediaType}?filter[text]=${encodeURIComponent(query.trim())}&page[limit]=20`;
-    } else if (mode === 'trending') {
+      url = `https://kitsu.io/api/edge/${mediaType}?filter[text]=${encodeURIComponent(query.trim())}&page[limit]=20&page[offset]=${offset}`;
+    } else if (mode === 'trending' && offset === 0) {
       url = `https://kitsu.io/api/edge/trending/${mediaType}`;
+    } else if (mode === 'trending') {
+      url = `https://kitsu.io/api/edge/${mediaType}?sort=-userCount&page[limit]=20&page[offset]=${offset}`;
     } else if (mode === 'new') {
-      url = `https://kitsu.io/api/edge/${mediaType}?sort=-startDate&filter[status]=current&page[limit]=20`;
+      url = `https://kitsu.io/api/edge/${mediaType}?sort=-startDate&filter[status]=current&page[limit]=20&page[offset]=${offset}`;
     } else {
-      url = `https://kitsu.io/api/edge/${mediaType}?sort=popularityRank&page[limit]=20`;
+      url = `https://kitsu.io/api/edge/${mediaType}?sort=popularityRank&page[limit]=20&page[offset]=${offset}`;
     }
     const json = await fetchJson(url, undefined, 10000);
     const rows = asArray<any>(json?.data);
+    const hasMore = rows.length >= 20 || Boolean(json?.links?.next);
     const typeLabel = mediaType === 'anime' ? 'Anime' : 'Manga';
     const results: CatalogResult[] = rows
       .filter((r) => r?.id && r?.attributes)
@@ -542,22 +703,28 @@ async function fetchKitsuBatch(
         };
       })
       .filter((x) => Boolean(x.title));
-    return { source: 'Kitsu', results };
+    return { source: 'Kitsu', results, hasMore };
   } catch {
-    return { source: 'Kitsu', results: [] };
+    return { source: 'Kitsu', results: [], hasMore: false };
   }
 }
 
-async function fetchAniMangaPool(
+async function fetchAniMangaWave(
   kind: 'ANIME' | 'MANGA',
   query: string,
-  mode: string
-): Promise<{ results: CatalogResult[]; sources: string[] }> {
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const batches = await Promise.all([
-    fetchAniListBatch(kind, query, mode),
-    fetchKitsuBatch(kind === 'ANIME' ? 'anime' : 'manga', query, mode),
+    fetchAniListBatch(kind, query, mode, wave + 1),
+    fetchKitsuBatch(kind === 'ANIME' ? 'anime' : 'manga', query, mode, wave * 20),
   ]);
-  return interleaveAndDedupe(batches, mode);
+  const anyMore = batches.some((b) => Boolean(b.hasMore));
+  return {
+    ...interleaveAndDedupe(batches, mode),
+    exhausted: !anyMore && batches.every((b) => b.results.length === 0),
+    hasEndlessPages: !query.trim() || anyMore,
+  };
 }
 
 // 4) GAMES — Steam Store + CheapShark (Metacritic / Steam Ratings) + FreeToGame
@@ -628,12 +795,21 @@ async function fetchSteamGames(query: string, mode: string): Promise<ProviderBat
   }
 }
 
-async function fetchCheapSharkGames(query: string, mode: string): Promise<ProviderBatch> {
+const STEAM_GENRE_WAVES = [
+  'rpg', 'action', 'indie', 'strategy', 'adventure', 'roguelike', 'horror', 'puzzle',
+  'shooter', 'simulation', 'platformer', 'cyberpunk', 'fantasy', 'survival', 'racing',
+  'mystery', 'co-op', 'tactical', 'open world', 'metroidvania', 'souls', 'stealth',
+  'building', 'space', 'sports', 'anime', 'retro', 'vr', 'card', 'rhythm',
+  'farming', 'detective', 'zombies', 'sandbox', 'turn based', 'deckbuilder', 'visual novel',
+  'tower defense', 'fighting', 'exploration',
+];
+
+async function fetchCheapSharkGames(query: string, mode: string, pageNumber = 0): Promise<ProviderBatch> {
   try {
     const sortBy = mode === 'new' ? 'Release' : mode === 'trending' ? 'Recent' : 'Metacritic';
     const url = query.trim()
-      ? `https://www.cheapshark.com/api/1.0/deals?title=${encodeURIComponent(query.trim())}&sortBy=Metacritic&pageSize=30`
-      : `https://www.cheapshark.com/api/1.0/deals?sortBy=${sortBy}&pageSize=60`;
+      ? `https://www.cheapshark.com/api/1.0/deals?title=${encodeURIComponent(query.trim())}&sortBy=Metacritic&pageSize=40&pageNumber=${pageNumber}`
+      : `https://www.cheapshark.com/api/1.0/deals?sortBy=${sortBy}&pageSize=60&pageNumber=${pageNumber}`;
     const rows = asArray<any>(await fetchJson(url));
     const results: CatalogResult[] = rows
       .filter((r) => r?.title && r?.steamAppID)
@@ -668,21 +844,27 @@ async function fetchCheapSharkGames(query: string, mode: string): Promise<Provid
           score,
         };
       });
-    return { source: 'Metacritic / Steam', results };
+    return { source: 'Metacritic / Steam', results, hasMore: rows.length >= 30 };
   } catch {
-    return { source: 'Metacritic / Steam', results: [] };
+    return { source: 'Metacritic / Steam', results: [], hasMore: false };
   }
 }
 
-async function fetchFreeToGameBatch(query: string, mode: string): Promise<ProviderBatch> {
+async function fetchFreeToGameBatch(query: string, mode: string, wave = 0): Promise<ProviderBatch> {
   try {
     const sortBy = mode === 'new' ? 'release-date' : mode === 'trending' ? 'relevance' : 'popularity';
-    const rows = asArray<any>(await fetchJson(`https://www.freetogame.com/api/games?sort-by=${sortBy}`));
+    const rawKey = `ftg-raw|${sortBy}`;
+    let rows = getCached<any[]>(rawKey);
+    if (!rows) {
+      rows = asArray<any>(await fetchJson(`https://www.freetogame.com/api/games?sort-by=${sortBy}`));
+      setCached(rawKey, rows);
+    }
     const q = query.trim().toLowerCase();
     const filtered = q
       ? rows.filter((g) => String(g.title || '').toLowerCase().includes(q) || String(g.genre || '').toLowerCase().includes(q))
-      : rows.slice(0, 30);
-    const results: CatalogResult[] = filtered.slice(0, 30).map((g) => ({
+      : rows;
+    const slice = filtered.slice(wave * 30, wave * 30 + 30);
+    const results: CatalogResult[] = slice.map((g) => ({
       id: String(g.id),
       provider: 'freetogame',
       providerLabel: 'FreeToGame',
@@ -700,19 +882,40 @@ async function fetchFreeToGameBatch(query: string, mode: string): Promise<Provid
       externalUrl: safeHttps(g.freetogame_profile_url || g.game_url),
       score: null,
     }));
-    return { source: 'FreeToGame', results };
+    return { source: 'FreeToGame', results, hasMore: (wave + 1) * 30 < filtered.length };
   } catch {
-    return { source: 'FreeToGame', results: [] };
+    return { source: 'FreeToGame', results: [], hasMore: false };
   }
 }
 
-async function fetchGamesPool(query: string, mode: string): Promise<{ results: CatalogResult[]; sources: string[] }> {
+async function fetchGamesWave(
+  query: string,
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
+  const q = query.trim();
+  if (q) {
+    const batches = await Promise.all([
+      fetchCheapSharkGames(q, mode, wave),
+      wave === 0 ? fetchSteamGames(q, mode) : Promise.resolve<ProviderBatch>({ source: 'Steam Store', results: [], hasMore: false }),
+      fetchFreeToGameBatch(q, mode, wave),
+    ]);
+    const anyMore = batches.some((b) => Boolean(b.hasMore));
+    return { ...interleaveAndDedupe(batches, mode), exhausted: !anyMore && wave > 0, hasEndlessPages: false };
+  }
+
+  const steamTerm = wave > 0 && wave - 1 < STEAM_GENRE_WAVES.length ? STEAM_GENRE_WAVES[wave - 1] : '';
   const batches = await Promise.all([
-    fetchCheapSharkGames(query, mode),
-    fetchSteamGames(query, mode),
-    fetchFreeToGameBatch(query, mode),
+    fetchCheapSharkGames('', mode, wave),
+    wave === 0
+      ? fetchSteamGames('', mode)
+      : steamTerm
+        ? fetchSteamGames(steamTerm, mode)
+        : Promise.resolve<ProviderBatch>({ source: 'Steam Store', results: [], hasMore: false }),
+    fetchFreeToGameBatch('', mode, wave),
   ]);
-  return interleaveAndDedupe(batches, mode);
+  const anyMore = batches.some((b) => Boolean(b.hasMore)) || wave < STEAM_GENRE_WAVES.length;
+  return { ...interleaveAndDedupe(batches, mode), exhausted: !anyMore, hasEndlessPages: true };
 }
 
 // 5) BOOKS — Apple Books Top Paid/Free Charts + Open Library Trending/Search + Gutendex Classics
@@ -818,11 +1021,11 @@ async function fetchOpenLibSearch(type: 'Book' | 'Comic', query: string, sort?: 
   }
 }
 
-async function fetchGutendexBooks(query: string): Promise<ProviderBatch> {
+async function fetchGutendexBooks(query: string, page = 1): Promise<ProviderBatch> {
   try {
     const url = query.trim()
-      ? `https://gutendex.com/books/?search=${encodeURIComponent(query.trim())}`
-      : 'https://gutendex.com/books/?sort=popular';
+      ? `https://gutendex.com/books/?search=${encodeURIComponent(query.trim())}&page=${page}`
+      : `https://gutendex.com/books/?sort=popular&page=${page}`;
     const json = await fetchJson(url);
     const rows = asArray<any>(json?.results);
     const results: CatalogResult[] = rows
@@ -845,9 +1048,9 @@ async function fetchGutendexBooks(query: string): Promise<ProviderBatch> {
         externalUrl: `https://www.gutenberg.org/ebooks/${b.id}`,
         score: null,
       }));
-    return { source: 'Project Gutenberg', results };
+    return { source: 'Project Gutenberg', results, hasMore: Boolean(json?.next) };
   } catch {
-    return { source: 'Project Gutenberg', results: [] };
+    return { source: 'Project Gutenberg', results: [], hasMore: false };
   }
 }
 
@@ -896,49 +1099,123 @@ async function fetchAppleEbooksSearch(
   }
 }
 
-async function fetchBooksPool(query: string, mode: string): Promise<{ results: CatalogResult[]; sources: string[] }> {
+const BOOK_TOPIC_WAVES = [
+  'science fiction', 'fantasy novel', 'mystery', 'thriller', 'history', 'biography',
+  'philosophy', 'psychology', 'memoir', 'romance', 'horror', 'classics',
+  'business', 'economics', 'astronomy', 'poetry', 'essays', 'literary fiction',
+  'dystopian', 'adventure', 'mythology', 'design', 'architecture', 'nature',
+  'politics', 'sociology', 'neuroscience', 'humor', 'travel', 'cooking',
+];
+
+async function fetchBooksWave(
+  query: string,
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
   if (q) {
     const batches = await Promise.all([
-      fetchAppleEbooksSearch('Book', q, 'Apple Books'),
-      fetchGutendexBooks(q),
-      fetchOpenLibSearch('Book', q),
+      wave === 0 ? fetchAppleEbooksSearch('Book', q, 'Apple Books') : Promise.resolve<ProviderBatch>({ source: 'Apple Books', results: [], hasMore: false }),
+      fetchGutendexBooks(q, wave + 1),
+      wave === 0 ? fetchOpenLibSearch('Book', q) : Promise.resolve<ProviderBatch>({ source: 'Open Library', results: [], hasMore: false }),
     ]);
-    return interleaveAndDedupe(batches, 'search');
+    const anyMore = batches.some((b) => Boolean(b.hasMore));
+    return { ...interleaveAndDedupe(batches, 'search'), exhausted: !anyMore && wave > 0, hasEndlessPages: anyMore };
   }
-  if (mode === 'trending') {
+
+  if (wave === 0) {
+    if (mode === 'trending') {
+      const batches = await Promise.all([
+        fetchAppleBooksRss('top-paid', 'Apple Top Books'),
+        fetchAppleBooksRss('top-free', 'Apple Free Charts'),
+        fetchGutendexBooks('', 1),
+      ]);
+      return { ...interleaveAndDedupe(batches, 'trending'), exhausted: false, hasEndlessPages: true };
+    }
+    if (mode === 'new') {
+      const batches = await Promise.all([
+        fetchAppleBooksRss('top-paid', 'Apple New & Top Books'),
+        fetchAppleEbooksSearch('Book', 'bestseller 2025 novel', 'Apple Books'),
+        fetchGutendexBooks('', 1),
+      ]);
+      return { ...interleaveAndDedupe(batches, 'new'), exhausted: false, hasEndlessPages: true };
+    }
     const batches = await Promise.all([
       fetchAppleBooksRss('top-paid', 'Apple Top Books'),
-      fetchAppleBooksRss('top-free', 'Apple Free Charts'),
-      fetchGutendexBooks(''),
+      fetchGutendexBooks('', 1),
+      fetchAppleEbooksSearch('Book', 'bestselling fiction novel', 'Apple Books'),
     ]);
-    return interleaveAndDedupe(batches, 'trending');
+    return { ...interleaveAndDedupe(batches, 'popular'), exhausted: false, hasEndlessPages: true };
   }
-  if (mode === 'new') {
-    const batches = await Promise.all([
-      fetchAppleBooksRss('top-paid', 'Apple New & Top Books'),
-      fetchAppleEbooksSearch('Book', 'bestseller 2025 2026 novel', 'Apple Books'),
-    ]);
-    return interleaveAndDedupe(batches, 'new');
-  }
+
+  // Subsequent waves paginate Gutendex (75,000+ books!) + rotate Apple Books topic queries
+  const topic = BOOK_TOPIC_WAVES[(wave - 1) % BOOK_TOPIC_WAVES.length];
   const batches = await Promise.all([
-    fetchAppleBooksRss('top-paid', 'Apple Top Books'),
-    fetchGutendexBooks(''),
-    fetchAppleEbooksSearch('Book', 'bestselling fiction novel', 'Apple Books'),
+    fetchGutendexBooks('', wave + 1),
+    wave - 1 < BOOK_TOPIC_WAVES.length
+      ? fetchAppleEbooksSearch('Book', topic, 'Apple Books')
+      : Promise.resolve({ source: 'Apple Books', results: [] }),
   ]);
-  return interleaveAndDedupe(batches, 'popular');
+  const hasMoreGutenberg = batches[0].hasMore;
+  return { ...interleaveAndDedupe(batches, mode), exhausted: !hasMoreGutenberg && batches.every((b) => b.results.length === 0), hasEndlessPages: true };
 }
 
-// 6) COMICS — Fast Apple Books Graphic Novels CDN first (avoids slow Open Library timeouts)
-async function fetchComicsPool(query: string, mode: string): Promise<{ results: CatalogResult[]; sources: string[] }> {
+// 6) COMICS — Deep curated single-franchise waves on fast Apple Books CDN
+const COMIC_WAVE_LIST: Array<{ term: string; label: string }> = [
+  { term: 'watchmen', label: 'Classic Graphic Novels' },
+  { term: 'sandman', label: 'Vertigo Classics' },
+  { term: 'hellboy', label: 'Dark Horse Comics' },
+  { term: 'batman', label: 'DC Comics' },
+  { term: 'spider-man', label: 'Marvel Comics' },
+  { term: 'invincible', label: 'Image Comics' },
+  { term: 'daredevil', label: 'Marvel Comics' },
+  { term: 'x-men', label: 'Marvel Comics' },
+  { term: 'superman', label: 'DC Comics' },
+  { term: 'avengers', label: 'Marvel Comics' },
+  { term: 'wonder woman', label: 'DC Comics' },
+  { term: 'swamp thing', label: 'Vertigo Classics' },
+  { term: 'preacher', label: 'Vertigo Classics' },
+  { term: 'fables', label: 'Vertigo Classics' },
+  { term: 'walking dead', label: 'Image Comics' },
+  { term: 'saga', label: 'Image Comics' },
+  { term: 'spawn', label: 'Image Comics' },
+  { term: 'akira', label: 'Classic Graphic Novels' },
+  { term: 'green lantern', label: 'DC Comics' },
+  { term: 'flash', label: 'DC Comics' },
+  { term: 'iron man', label: 'Marvel Comics' },
+  { term: 'thor', label: 'Marvel Comics' },
+  { term: 'deadpool', label: 'Marvel Comics' },
+  { term: 'wolverine', label: 'Marvel Comics' },
+  { term: 'fantastic four', label: 'Marvel Comics' },
+  { term: 'moon knight', label: 'Marvel Comics' },
+  { term: 'hawkeye', label: 'Marvel Comics' },
+  { term: 'punisher', label: 'Marvel Comics' },
+  { term: 'catwoman', label: 'DC Comics' },
+  { term: 'joker', label: 'DC Comics' },
+  { term: 'nightwing', label: 'DC Comics' },
+  { term: 'aquaman', label: 'DC Comics' },
+  { term: 'teen titans', label: 'DC Comics' },
+  { term: 'justice league', label: 'DC Comics' },
+  { term: 'black panther', label: 'Marvel Comics' },
+  { term: 'doctor strange', label: 'Marvel Comics' },
+  { term: 'venom', label: 'Marvel Comics' },
+  { term: 'silver surfer', label: 'Marvel Comics' },
+  { term: 'judge dredd', label: '2000 AD' },
+  { term: 'transformers', label: 'IDW Comics' },
+  { term: 'conan', label: 'Dark Horse Comics' },
+  { term: 'witcher', label: 'Dark Horse Comics' },
+  { term: 'bone', label: 'Graphic Novels' },
+  { term: 'persepolis', label: 'Graphic Novels' },
+  { term: 'maus', label: 'Classic Graphic Novels' },
+  { term: 'transmetropolitan', label: 'Vertigo Classics' },
+];
+
+async function fetchComicsWave(
+  query: string,
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
-  if (q) {
-    const batches = await Promise.all([
-      fetchAppleEbooksSearch('Comic', `${q} comic graphic novel`, 'Apple Comics'),
-      fetchAppleEbooksSearch('Comic', q, 'Apple Books'),
-    ]);
-    return interleaveAndDedupe(batches, 'search');
-  }
   const filterClassics = (batch: ProviderBatch): ProviderBatch => ({
     ...batch,
     results: batch.results.filter(
@@ -948,31 +1225,40 @@ async function fetchComicsPool(query: string, mode: string): Promise<{ results: 
         )
     ),
   });
-  if (mode === 'trending') {
-    const batches = await Promise.all([
-      fetchAppleEbooksSearch('Comic', 'batman', 'DC Comics'),
-      fetchAppleEbooksSearch('Comic', 'spider-man', 'Marvel Comics'),
-      fetchAppleEbooksSearch('Comic', 'invincible', 'Image Comics'),
-      fetchAppleEbooksSearch('Comic', 'daredevil', 'Marvel Comics'),
-    ]);
-    return interleaveAndDedupe(batches.map(filterClassics), 'trending');
+
+  if (q) {
+    if (wave === 0) {
+      const batches = await Promise.all([
+        fetchAppleEbooksSearch('Comic', `${q} comic`, 'Apple Comics'),
+        fetchAppleEbooksSearch('Comic', q, 'Apple Books'),
+      ]);
+      return { ...interleaveAndDedupe(batches, 'search'), exhausted: false, hasEndlessPages: false };
+    }
+    if (wave === 1) {
+      const batch = await fetchAppleEbooksSearch('Comic', `${q} graphic novel`, 'Apple Comics');
+      return { ...interleaveAndDedupe([batch], 'search'), exhausted: true, hasEndlessPages: false };
+    }
+    return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
   }
-  if (mode === 'new') {
-    const batches = await Promise.all([
-      fetchAppleEbooksSearch('Comic', 'absolute batman', 'DC New Releases'),
-      fetchAppleEbooksSearch('Comic', 'ultimate spider-man', 'Marvel New Releases'),
-      fetchAppleEbooksSearch('Comic', 'saga comic', 'Image Comics'),
-      fetchAppleEbooksSearch('Comic', 'x-men', 'Marvel Comics'),
-    ]);
-    return interleaveAndDedupe(batches.map(filterClassics), 'new');
+
+  const ordered =
+    mode === 'trending'
+      ? [...COMIC_WAVE_LIST.slice(4), ...COMIC_WAVE_LIST.slice(0, 4)]
+      : mode === 'new'
+        ? [...COMIC_WAVE_LIST.slice(8), ...COMIC_WAVE_LIST.slice(0, 8)]
+        : COMIC_WAVE_LIST;
+
+  const start = wave * 2;
+  if (start >= ordered.length) {
+    return { results: [], sources: [], exhausted: true, hasEndlessPages: true };
   }
-  const batches = await Promise.all([
-    fetchAppleEbooksSearch('Comic', 'watchmen', 'Classic Graphic Novels'),
-    fetchAppleEbooksSearch('Comic', 'sandman', 'Vertigo Classics'),
-    fetchAppleEbooksSearch('Comic', 'hellboy', 'Dark Horse Comics'),
-    fetchAppleEbooksSearch('Comic', 'batman', 'DC Comics'),
-  ]);
-  return interleaveAndDedupe(batches.map(filterClassics), 'popular');
+  const slice = ordered.slice(start, start + 2);
+  const batches = await Promise.all(slice.map((c) => fetchAppleEbooksSearch('Comic', c.term, c.label)));
+  return {
+    ...interleaveAndDedupe(batches.map(filterClassics), mode),
+    exhausted: start + 2 >= ordered.length,
+    hasEndlessPages: true,
+  };
 }
 
 // 7) MUSIC — Apple Most-Played Albums RSS + iTunes Top Albums RSS + Deezer Chart Albums + Search
@@ -1045,11 +1331,11 @@ async function fetchItunesTopAlbumsRss(): Promise<ProviderBatch> {
   }
 }
 
-async function fetchDeezerAlbums(query: string): Promise<ProviderBatch> {
+async function fetchDeezerAlbums(query: string, index = 0, limit = 40): Promise<ProviderBatch> {
   try {
     const url = query.trim()
-      ? `https://api.deezer.com/search/album?q=${encodeURIComponent(query.trim())}&limit=30`
-      : 'https://api.deezer.com/chart/0/albums?limit=50';
+      ? `https://api.deezer.com/search/album?q=${encodeURIComponent(query.trim())}&index=${index}&limit=${limit}`
+      : `https://api.deezer.com/chart/0/albums?index=${index}&limit=${limit}`;
     const json = await fetchJson(url);
     const rows = asArray<any>(json?.data);
     const results: CatalogResult[] = rows
@@ -1072,20 +1358,21 @@ async function fetchDeezerAlbums(query: string): Promise<ProviderBatch> {
         externalUrl: safeHttps(a.link || ''),
         score: null,
       }));
-    return { source: 'Deezer', results };
+    return { source: 'Deezer', results, hasMore: Boolean(json?.next) || rows.length >= limit };
   } catch {
-    return { source: 'Deezer', results: [] };
+    return { source: 'Deezer', results: [], hasMore: false };
   }
 }
 
 async function fetchItunesSearch(
   type: 'Music' | 'Podcast' | 'Audiobook',
-  query: string
+  query: string,
+  limit = 45
 ): Promise<ProviderBatch> {
   try {
     const mediaParam =
       type === 'Music' ? 'media=music&entity=album' : type === 'Podcast' ? 'media=podcast' : 'media=audiobook';
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&${mediaParam}&country=US&limit=40`;
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&${mediaParam}&country=US&limit=${limit}`;
     const json = await fetchJson(url);
     const items = asArray<any>(json?.results);
     const results: CatalogResult[] = items
@@ -1118,19 +1405,48 @@ async function fetchItunesSearch(
   }
 }
 
-async function fetchMusicPool(query: string, mode: string): Promise<{ results: CatalogResult[]; sources: string[] }> {
+const MUSIC_GENRE_WAVES = [
+  'rock', 'hip hop', 'jazz', 'electronic', 'indie', 'pop', 'r&b', 'classical',
+  'metal', 'folk', 'soul', 'blues', 'ambient', 'punk', 'funk', 'country',
+  'latin', 'soundtrack', 'alternative', 'reggae', 'house', 'techno', 'synthwave',
+  'disco', 'acoustic', 'lo-fi', 'post-rock', 'shoegaze', 'dream pop', 'prog rock',
+];
+
+async function fetchMusicWave(
+  query: string,
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
   if (q) {
-    const batches = await Promise.all([fetchDeezerAlbums(q), fetchItunesSearch('Music', q)]);
-    return interleaveAndDedupe(batches, 'search');
+    const batches = await Promise.all([
+      fetchDeezerAlbums(q, wave * 40, 40),
+      wave === 0 ? fetchItunesSearch('Music', q, 45) : Promise.resolve({ source: 'Apple Catalog', results: [] }),
+    ]);
+    return {
+      ...interleaveAndDedupe(batches, 'search'),
+      exhausted: !batches[0].hasMore && batches[0].results.length === 0,
+      hasEndlessPages: Boolean(batches[0].hasMore),
+    };
   }
-  const [appleChart, itunesTop, deezer] = await Promise.all([
-    fetchAppleMusicRss(),
-    fetchItunesTopAlbumsRss(),
-    fetchDeezerAlbums(''),
+  if (wave === 0) {
+    const [appleChart, itunesTop, deezer] = await Promise.all([
+      fetchAppleMusicRss(),
+      fetchItunesTopAlbumsRss(),
+      fetchDeezerAlbums('', 0, 50),
+    ]);
+    const batches = mode === 'trending' ? [deezer, appleChart, itunesTop] : [appleChart, itunesTop, deezer];
+    return { ...interleaveAndDedupe(batches, mode), exhausted: false, hasEndlessPages: true };
+  }
+
+  const genreIdx = (wave - 1) % MUSIC_GENRE_WAVES.length;
+  const pageInGenre = Math.floor((wave - 1) / MUSIC_GENRE_WAVES.length);
+  const genre = MUSIC_GENRE_WAVES[genreIdx];
+  const batches = await Promise.all([
+    fetchDeezerAlbums(genre, pageInGenre * 40, 40),
+    pageInGenre === 0 ? fetchItunesSearch('Music', genre, 40) : Promise.resolve({ source: 'Apple Catalog', results: [] }),
   ]);
-  const batches = mode === 'trending' ? [deezer, appleChart, itunesTop] : [appleChart, itunesTop, deezer];
-  return interleaveAndDedupe(batches, mode);
+  return { ...interleaveAndDedupe(batches, mode), exhausted: wave > 120, hasEndlessPages: true };
 }
 
 // 8) PODCASTS & AUDIOBOOKS — Apple Marketing Tools Top Charts + iTunes Top RSS + Search
@@ -1210,30 +1526,100 @@ async function fetchItunesAudioRss(feed: 'toppodcasts' | 'topaudiobooks', type: 
   }
 }
 
-async function fetchPodcastsPool(query: string, mode: string): Promise<{ results: CatalogResult[]; sources: string[] }> {
+const PODCAST_TOPICS = [
+  'history', 'science', 'technology', 'comedy', 'news', 'business', 'true crime', 'fiction',
+  'health', 'music', 'design', 'philosophy', 'sports', 'film', 'books', 'gaming',
+  'space', 'nature', 'economics', 'psychology', 'travel', 'culture', 'education', 'society', 'investing',
+];
+
+const AUDIOBOOK_TOPICS = [
+  'fiction', 'sci-fi', 'fantasy', 'mystery', 'thriller', 'biography', 'history', 'psychology',
+  'business', 'self help', 'philosophy', 'science', 'memoir', 'romance', 'horror', 'classics',
+  'adventure', 'humor', 'leadership', 'economics', 'mindfulness', 'politics', 'true crime', 'productivity', 'nature',
+];
+
+async function fetchPodcastsWave(
+  query: string,
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
   if (q) {
-    const b = await fetchItunesSearch('Podcast', q);
-    return interleaveAndDedupe([b], 'search');
+    if (wave > 0) return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
+    const b = await fetchItunesSearch('Podcast', q, 50);
+    return { ...interleaveAndDedupe([b], 'search'), exhausted: true, hasEndlessPages: false };
   }
-  const [a, b] = await Promise.all([
-    fetchAppleMarketingAudio('podcasts', 'Podcast', 'Apple Podcasts Chart'),
-    fetchItunesAudioRss('toppodcasts', 'Podcast', 'iTunes Top Podcasts'),
-  ]);
-  return interleaveAndDedupe(mode === 'trending' ? [b, a] : [a, b], mode);
+  if (wave === 0) {
+    const [a, b] = await Promise.all([
+      fetchAppleMarketingAudio('podcasts', 'Podcast', 'Apple Podcasts Chart'),
+      fetchItunesAudioRss('toppodcasts', 'Podcast', 'iTunes Top Podcasts'),
+    ]);
+    return { ...interleaveAndDedupe(mode === 'trending' ? [b, a] : [a, b], mode), exhausted: false, hasEndlessPages: true };
+  }
+  const idx = wave - 1;
+  if (idx >= PODCAST_TOPICS.length) return { results: [], sources: [], exhausted: true, hasEndlessPages: true };
+  const b = await fetchItunesSearch('Podcast', PODCAST_TOPICS[idx], 50);
+  return { ...interleaveAndDedupe([b], mode), exhausted: idx + 1 >= PODCAST_TOPICS.length, hasEndlessPages: true };
 }
 
-async function fetchAudiobooksPool(query: string, mode: string): Promise<{ results: CatalogResult[]; sources: string[] }> {
+async function fetchAudiobooksWave(
+  query: string,
+  mode: string,
+  wave: number
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
   if (q) {
-    const b = await fetchItunesSearch('Audiobook', q);
-    return interleaveAndDedupe([b], 'search');
+    if (wave > 0) return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
+    const b = await fetchItunesSearch('Audiobook', q, 50);
+    return { ...interleaveAndDedupe([b], 'search'), exhausted: true, hasEndlessPages: false };
   }
-  const [a, b] = await Promise.all([
-    fetchAppleMarketingAudio('audio-books', 'Audiobook', 'Apple Audiobooks Chart'),
-    fetchItunesAudioRss('topaudiobooks', 'Audiobook', 'iTunes Top Audiobooks'),
-  ]);
-  return interleaveAndDedupe(mode === 'trending' ? [b, a] : [a, b], mode);
+  if (wave === 0) {
+    const [a, b] = await Promise.all([
+      fetchAppleMarketingAudio('audio-books', 'Audiobook', 'Apple Audiobooks Chart'),
+      fetchItunesAudioRss('topaudiobooks', 'Audiobook', 'iTunes Top Audiobooks'),
+    ]);
+    return { ...interleaveAndDedupe(mode === 'trending' ? [b, a] : [a, b], mode), exhausted: false, hasEndlessPages: true };
+  }
+  const idx = wave - 1;
+  if (idx >= AUDIOBOOK_TOPICS.length) return { results: [], sources: [], exhausted: true, hasEndlessPages: true };
+  const b = await fetchItunesSearch('Audiobook', AUDIOBOOK_TOPICS[idx], 50);
+  return { ...interleaveAndDedupe([b], mode), exhausted: idx + 1 >= AUDIOBOOK_TOPICS.length, hasEndlessPages: true };
+}
+
+interface CatalogPoolState {
+  results: CatalogResult[];
+  seenKeys: string[];
+  sources: string[];
+  nextWave: number;
+  exhausted: boolean;
+  hasEndlessPages: boolean;
+}
+
+async function fetchCatalogWave(type: string, query: string, mode: string, wave: number) {
+  switch (type) {
+    case 'Movie':
+      return fetchMoviesWave(query, mode, wave);
+    case 'TV':
+      return fetchTVWave(query, mode, wave);
+    case 'Anime':
+      return fetchAniMangaWave('ANIME', query, mode, wave);
+    case 'Manga':
+      return fetchAniMangaWave('MANGA', query, mode, wave);
+    case 'Game':
+      return fetchGamesWave(query, mode, wave);
+    case 'Book':
+      return fetchBooksWave(query, mode, wave);
+    case 'Comic':
+      return fetchComicsWave(query, mode, wave);
+    case 'Music':
+      return fetchMusicWave(query, mode, wave);
+    case 'Podcast':
+      return fetchPodcastsWave(query, mode, wave);
+    case 'Audiobook':
+      return fetchAudiobooksWave(query, mode, wave);
+    default:
+      return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
+  }
 }
 
 async function runCatalogQuery(
@@ -1244,58 +1630,65 @@ async function runCatalogQuery(
   limit: number,
   coversOnly: boolean
 ) {
-  const poolKey = `pool|${type}|${mode}|${query.trim().toLowerCase()}`;
-  let pool = getCached<{ results: CatalogResult[]; sources: string[] }>(poolKey);
-
+  const poolKey = `pool-v2|${type}|${mode}|${query.trim().toLowerCase()}`;
+  let pool = getCached<CatalogPoolState>(poolKey);
   if (!pool) {
-    switch (type) {
-      case 'Movie':
-        pool = await fetchMoviesPool(query, mode);
-        break;
-      case 'TV':
-        pool = await fetchTVPool(query, mode);
-        break;
-      case 'Anime':
-        pool = await fetchAniMangaPool('ANIME', query, mode);
-        break;
-      case 'Manga':
-        pool = await fetchAniMangaPool('MANGA', query, mode);
-        break;
-      case 'Game':
-        pool = await fetchGamesPool(query, mode);
-        break;
-      case 'Book':
-        pool = await fetchBooksPool(query, mode);
-        break;
-      case 'Comic':
-        pool = await fetchComicsPool(query, mode);
-        break;
-      case 'Music':
-        pool = await fetchMusicPool(query, mode);
-        break;
-      case 'Podcast':
-        pool = await fetchPodcastsPool(query, mode);
-        break;
-      case 'Audiobook':
-        pool = await fetchAudiobooksPool(query, mode);
-        break;
-      default:
-        pool = { results: [], sources: [] };
-    }
-    setCached(poolKey, pool);
+    pool = {
+      results: [],
+      seenKeys: [],
+      sources: [],
+      nextWave: 0,
+      exhausted: false,
+      hasEndlessPages: !query.trim(),
+    };
   }
+
+  const seen = new Set(pool.seenKeys);
+  const sourceSet = new Set(pool.sources);
+  const countMatching = () =>
+    coversOnly ? pool!.results.filter((r) => Boolean(r.poster)).length : pool!.results.length;
+
+  // Automatically fetch upstream waves until the requested slice is filled or we hit a safety cap
+  let wavesFetched = 0;
+  const MAX_WAVES_PER_REQ = 3;
+  while (countMatching() < offset + limit && !pool.exhausted && wavesFetched < MAX_WAVES_PER_REQ && pool.results.length < 3500) {
+    const wave = await fetchCatalogWave(type, query, mode, pool.nextWave);
+    pool.nextWave += 1;
+    wavesFetched += 1;
+    if (wave.exhausted) pool.exhausted = true;
+    if (wave.hasEndlessPages) pool.hasEndlessPages = true;
+    for (const src of wave.sources) sourceSet.add(src);
+    for (const item of wave.results) {
+      const norm = normalizeTitleKey(item.title);
+      if (!norm) continue;
+      const key = `${item.type}|${norm}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pool.results.push(item);
+    }
+    // Bail if an upstream returned zero new items in a browse search loop? Only stop if exhausted.
+    if (wave.results.length === 0 && wave.exhausted) break;
+  }
+
+  pool.seenKeys = Array.from(seen);
+  pool.sources = Array.from(sourceSet);
+  setCached(poolKey, pool);
 
   const filtered = coversOnly ? pool.results.filter((r) => Boolean(r.poster)) : pool.results;
   const pageItems = filtered.slice(offset, offset + limit);
   const sources = pool.sources;
+  const nextOffset = offset + pageItems.length;
+  const hasMore = nextOffset < filtered.length || (!pool.exhausted && pool.results.length < 3500);
 
   return {
     results: pageItems,
     provider: sources.length > 0 ? sources.join(' · ') : type,
     sources,
-    total: filtered.length,
+    total: pool.hasEndlessPages && !pool.exhausted ? null : filtered.length,
+    loadedTotal: filtered.length,
     offset,
-    hasMore: offset + pageItems.length < filtered.length,
+    nextOffset,
+    hasMore,
   };
 }
 
@@ -1867,8 +2260,8 @@ async function startServer() {
     const mode = String(req.query.mode || 'popular');
     const limit = Math.max(4, Math.min(60, Number(req.query.limit) || 15));
     const hasOffset = req.query.offset !== undefined;
-    const page = Math.max(1, Math.min(20, Number(req.query.page) || 1));
-    const offset = hasOffset ? Math.max(0, Math.min(500, Number(req.query.offset) || 0)) : (page - 1) * limit;
+    const page = Math.max(1, Math.min(5000, Number(req.query.page) || 1));
+    const offset = hasOffset ? Math.max(0, Math.min(100000, Number(req.query.offset) || 0)) : (page - 1) * limit;
     const coversOnlyRaw = String(req.query.coversOnly || 'false').toLowerCase();
     const coversOnly = coversOnlyRaw === 'true' || coversOnlyRaw === '1';
 
@@ -1919,16 +2312,30 @@ async function startServer() {
       }
 
       if ((provider === 'steam' || provider === 'cheapshark') && /^\d+$/.test(id)) {
-        const raw = await fetchJson(`https://store.steampowered.com/api/appdetails?appids=${id}&l=english`);
-        const entry = raw?.[id]?.data;
-        if (entry) {
+        const [rawRes, playtimeRes] = await Promise.allSettled([
+          fetchJson(`https://store.steampowered.com/api/appdetails?appids=${id}&l=english`),
+          fetchGamePlaytime(id, String(req.query.title || '')),
+        ]);
+        const entry = rawRes.status === 'fulfilled' ? rawRes.value?.[id]?.data : null;
+        const playtime = playtimeRes.status === 'fulfilled' ? playtimeRes.value : null;
+        if (entry || playtime) {
           const payload = {
-            description: stripHtml(entry.short_description || entry.about_the_game).slice(0, 600),
-            creator: Array.isArray(entry.developers) ? entry.developers.join(', ') : '',
-            genres: Array.isArray(entry.genres) ? entry.genres.map((g: any) => g.description).slice(0, 4).join(', ') : '',
-            releaseDate: entry.release_date?.date || '',
-            banner: safeHttps(entry.background_raw || entry.header_image),
+            description: entry ? stripHtml(entry.short_description || entry.about_the_game).slice(0, 600) : '',
+            creator: entry && Array.isArray(entry.developers) ? entry.developers.join(', ') : '',
+            genres: entry && Array.isArray(entry.genres) ? entry.genres.map((g: any) => g.description).slice(0, 4).join(', ') : '',
+            releaseDate: entry?.release_date?.date || '',
+            banner: entry ? safeHttps(entry.background_raw || entry.header_image) : '',
             officialSite: `https://store.steampowered.com/app/${id}/`,
+            ...(playtime
+              ? {
+                  runtimeMinutes: playtime.runtimeMinutes,
+                  runtime: `${playtime.mainStoryHours} hr main${playtime.extrasHours ? ` (${playtime.extrasHours} hr + extras)` : ''} · HLTB`,
+                  playtimeMainHours: playtime.mainStoryHours,
+                  playtimeExtrasHours: playtime.extrasHours,
+                  playtimeCompletionistHours: playtime.completionistHours,
+                  playtimeSource: 'HowLongToBeat',
+                }
+              : {}),
           };
           setCached(cacheKey, payload);
           res.json(payload);
@@ -1948,16 +2355,18 @@ async function startServer() {
         const raw = await fetchJson(`https://itunes.apple.com/lookup?id=${id}&country=US`);
         const entry = asArray<any>(raw?.results)[0];
         if (entry) {
+          const runtimeMinutes =
+            typeof entry.trackTimeMillis === 'number' && entry.trackTimeMillis > 0
+              ? Math.round(entry.trackTimeMillis / 60000)
+              : null;
           const payload = {
             description: stripHtml(entry.longDescription || entry.description || entry.shortDescription || '').slice(0, 700),
             creator: String(entry.artistName || ''),
             genres: Array.isArray(entry.genres) ? entry.genres.slice(0, 4).join(', ') : String(entry.primaryGenreName || ''),
             totalUnits: typeof entry.trackCount === 'number' ? entry.trackCount : null,
             releaseDate: typeof entry.releaseDate === 'string' ? entry.releaseDate.slice(0, 10) : '',
-            runtime:
-              typeof entry.trackTimeMillis === 'number' && entry.trackTimeMillis > 0
-                ? `${Math.round(entry.trackTimeMillis / 60000)} min`
-                : '',
+            runtime: runtimeMinutes ? `${runtimeMinutes} min` : '',
+            ...(runtimeMinutes ? { runtimeMinutes } : {}),
             officialSite: safeHttps(entry.trackViewUrl || entry.collectionViewUrl || ''),
           };
           setCached(cacheKey, payload);
@@ -1987,6 +2396,161 @@ async function startServer() {
     } catch {
       res.json({ summaryOnly: true });
     }
+  });
+
+  // --- HowLongToBeat Average Game Playtime Lookup (via public Steam AppID proxy) ---
+  interface GamePlaytimeInfo {
+    mainStoryHours: number;
+    extrasHours: number | null;
+    completionistHours: number | null;
+    runtimeMinutes: number;
+    matchedTitle: string;
+    steamAppId: string;
+    source: 'HowLongToBeat';
+  }
+
+  const CLASSIC_STEAM_APP_IDS: Record<string, string> = {
+    'grand theft auto v': '271590',
+    'grand theft auto 5': '271590',
+    'gta v': '271590',
+    'gta 5': '271590',
+    'grand theft auto iv': '12210',
+    'grand theft auto 4': '12210',
+    'grand theft auto san andreas': '12120',
+    'grand theft auto vice city': '12110',
+    'grand theft auto iii': '12100',
+    'grand theft auto 3': '12100',
+    'red dead redemption 2': '1174180',
+    'red dead redemption': '2668510',
+    'the elder scrolls v skyrim': '72850',
+    'skyrim': '72850',
+  };
+
+  function cleanGameEditionTitle(rawTitle: string): string {
+    return String(rawTitle || '')
+      .replace(/[\u2013\u2014]/g, ' ')
+      .replace(/\(.*?\)/g, ' ')
+      .replace(/[:\-]?\s*(the\s+)?(enhanced|definitive edition|complete edition|remastered|special edition|anniversary edition|goty|game of the year( edition)?|director'?s cut|ultimate edition|deluxe edition|classic|expanded)\b/gi, ' ')
+      .replace(/[^a-zA-Z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  async function queryHltbBySteamId(appId: string): Promise<GamePlaytimeInfo | null> {
+    if (!appId || !/^\d+$/.test(appId)) return null;
+    const key = `hltb|steam|${appId}`;
+    const hit = getCached<GamePlaytimeInfo | { miss: true }>(key);
+    if (hit) return 'miss' in hit ? null : hit;
+
+    try {
+      const res = await fetch(`https://hltbapi.codepotatoes.de/steam/${appId}`, {
+        headers: { 'User-Agent': 'Vastbound/1.0 (Personal Media Archive)', Accept: 'application/json' },
+        signal: AbortSignal.timeout(5500),
+      });
+      if (!res.ok) {
+        setCached(key, { miss: true });
+        return null;
+      }
+      const data: any = await res.json();
+      const main = Number(data?.mainStory);
+      if (!Number.isFinite(main) || main <= 0) {
+        setCached(key, { miss: true });
+        return null;
+      }
+      const extras = Number(data?.mainStoryWithExtras);
+      const comp = Number(data?.completionist);
+      const info: GamePlaytimeInfo = {
+        mainStoryHours: Math.round(main * 10) / 10,
+        extrasHours: Number.isFinite(extras) && extras > 0 ? Math.round(extras * 10) / 10 : null,
+        completionistHours: Number.isFinite(comp) && comp > 0 ? Math.round(comp * 10) / 10 : null,
+        runtimeMinutes: Math.max(30, Math.round(main * 60)),
+        matchedTitle: String(data?.title || ''),
+        steamAppId: appId,
+        source: 'HowLongToBeat',
+      };
+      setCached(key, info);
+      return info;
+    } catch {
+      return null;
+    }
+  }
+
+  async function fetchGamePlaytime(steamAppId?: string, title?: string): Promise<GamePlaytimeInfo | null> {
+    const cleanTitle = cleanGameEditionTitle(title || '');
+    const titleKey = cleanTitle.toLowerCase();
+    const cacheKey = `hltb|resolve|${steamAppId || ''}|${titleKey}`;
+    const cached = getCached<GamePlaytimeInfo | { miss: true }>(cacheKey);
+    if (cached) return 'miss' in cached ? null : cached;
+
+    // 1. Direct Steam AppID match
+    if (steamAppId && /^\d+$/.test(steamAppId)) {
+      const direct = await queryHltbBySteamId(steamAppId);
+      if (direct) {
+        setCached(cacheKey, direct);
+        return direct;
+      }
+    }
+
+    // 2. Known classic base AppID fallback (covers Enhanced / Definitive Edition releases whose new AppID isn't indexed yet)
+    if (titleKey && CLASSIC_STEAM_APP_IDS[titleKey]) {
+      const classicHit = await queryHltbBySteamId(CLASSIC_STEAM_APP_IDS[titleKey]);
+      if (classicHit) {
+        setCached(cacheKey, classicHit);
+        return classicHit;
+      }
+    }
+
+    // 3. Clean title search on Steam store to resolve base AppID, then query HLTB
+    if (cleanTitle) {
+      try {
+        const sr = await fetchJson(
+          `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(cleanTitle)}&l=english&cc=US`,
+          undefined,
+          5000
+        );
+        const candidates = asArray<any>(sr?.items)
+          .map((item) => String(item?.id || ''))
+          .filter((cid) => /^\d+$/.test(cid) && cid !== steamAppId)
+          .slice(0, 5);
+        for (const cid of candidates) {
+          const hit = await queryHltbBySteamId(cid);
+          if (hit) {
+            setCached(cacheKey, hit);
+            return hit;
+          }
+        }
+      } catch {
+        // ignore fallback lookup error
+      }
+    }
+
+    setCached(cacheKey, { miss: true });
+    return null;
+  }
+
+  app.post('/api/catalog/playtimes', async (req, res) => {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 40) : [];
+    const results: Record<string, GamePlaytimeInfo> = {};
+
+    // Run in small parallel batches to stay fast and polite to the community endpoint
+    const BATCH_SIZE = 5;
+    for (let i = 0; i < rawItems.length; i += BATCH_SIZE) {
+      const chunk = rawItems.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        chunk.map(async (entry: any) => {
+          const itemId = String(entry?.id || '');
+          const title = String(entry?.title || '').trim();
+          const provider = String(entry?.provider || '');
+          const providerId = String(entry?.providerId || '');
+          if (!itemId || !title) return;
+          const steamId = provider === 'steam' || provider === 'cheapshark' ? providerId : undefined;
+          const hit = await fetchGamePlaytime(steamId, title);
+          if (hit) results[itemId] = hit;
+        })
+      );
+    }
+
+    res.json({ playtimes: results });
   });
 
   // --- Layer 3: Outbound Event Webhooks & Lifecycle Hooks ---

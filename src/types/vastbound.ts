@@ -25,13 +25,126 @@ export const MEDIA_STATUSES = [
 export type MediaStatus = (typeof MEDIA_STATUSES)[number];
 
 export const STATUS_LABELS: Record<MediaStatus, string> = {
-  Planning: 'Watchlist',
+  Planning: 'Planned',
   Backlog: 'Backlog',
   'In progress': 'In progress',
   Completed: 'Completed',
   Paused: 'On hold',
   Dropped: 'Dropped',
 };
+
+type MediaVerbGroup = 'watch' | 'read' | 'play' | 'listen' | 'generic';
+
+export function getMediaVerbGroup(type?: MediaType | 'All' | null): MediaVerbGroup {
+  if (!type || type === 'All') return 'generic';
+  switch (type) {
+    case 'Movie':
+    case 'TV':
+    case 'Anime':
+      return 'watch';
+    case 'Book':
+    case 'Manga':
+    case 'Comic':
+      return 'read';
+    case 'Game':
+      return 'play';
+    case 'Music':
+    case 'Podcast':
+    case 'Audiobook':
+      return 'listen';
+    default:
+      return 'generic';
+  }
+}
+
+const CONTEXT_STATUS_LABELS: Record<MediaVerbGroup, Record<MediaStatus, string>> = {
+  watch: {
+    Planning: 'Watchlist',
+    Backlog: 'Backlog',
+    'In progress': 'Watching',
+    Paused: 'On hold',
+    Completed: 'Watched',
+    Dropped: 'Dropped',
+  },
+  read: {
+    Planning: 'Reading list',
+    Backlog: 'To read',
+    'In progress': 'Reading',
+    Paused: 'On hold',
+    Completed: 'Read',
+    Dropped: 'Dropped',
+  },
+  play: {
+    Planning: 'Wishlist',
+    Backlog: 'Backlog',
+    'In progress': 'Playing',
+    Paused: 'On hold',
+    Completed: 'Played',
+    Dropped: 'Dropped',
+  },
+  listen: {
+    Planning: 'Listen list',
+    Backlog: 'Queue',
+    'In progress': 'Listening',
+    Paused: 'On hold',
+    Completed: 'Listened',
+    Dropped: 'Dropped',
+  },
+  generic: STATUS_LABELS,
+};
+
+const CONTEXT_STATUS_HINTS: Record<MediaVerbGroup, Record<MediaStatus, string>> = {
+  watch: {
+    Planning: 'Want to watch later',
+    Backlog: 'Saved to watch soon',
+    'In progress': 'Currently watching',
+    Paused: 'Taking a break from watching',
+    Completed: 'Finished watching',
+    Dropped: 'Stopped watching',
+  },
+  read: {
+    Planning: 'Want to read later',
+    Backlog: 'Owned or queued to read',
+    'In progress': 'Currently reading',
+    Paused: 'Taking a break from reading',
+    Completed: 'Finished reading',
+    Dropped: 'Stopped reading',
+  },
+  play: {
+    Planning: 'Want to play later',
+    Backlog: 'Owned or queued to play',
+    'In progress': 'Currently playing',
+    Paused: 'Taking a break from playing',
+    Completed: 'Finished playing',
+    Dropped: 'Stopped playing',
+  },
+  listen: {
+    Planning: 'Want to listen later',
+    Backlog: 'Queued to listen soon',
+    'In progress': 'Currently listening',
+    Paused: 'Taking a break from listening',
+    Completed: 'Finished listening',
+    Dropped: 'Stopped listening',
+  },
+  generic: {
+    Planning: 'Saved to start later',
+    Backlog: 'Owned or queued up soon',
+    'In progress': 'Currently active',
+    Paused: 'Taking a temporary break',
+    Completed: 'Finished and ready to rate',
+    Dropped: 'Quit or abandoned',
+  },
+};
+
+export function getStatusLabel(status: MediaStatus, type?: MediaType | 'All' | null): string {
+  const group = getMediaVerbGroup(type);
+  return CONTEXT_STATUS_LABELS[group][status] || STATUS_LABELS[status] || status;
+}
+
+export function getStatusHint(status: MediaStatus, type?: MediaType | 'All' | null): string {
+  const group = getMediaVerbGroup(type);
+  return CONTEXT_STATUS_HINTS[group][status] || CONTEXT_STATUS_HINTS.generic[status] || '';
+}
 
 export const WATCH_FORMATS = [
   'Streaming',
