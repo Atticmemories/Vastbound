@@ -47,21 +47,24 @@ import {
   updateVaultProfile,
 } from './lib/storage';
 import { applyAppearanceToDocument } from './lib/themes';
+import { getEnabledModules } from './lib/modules';
 import { useCouchNavigation } from './lib/useCouchNavigation';
-import type {
-  AchievementResult,
-  AnnualGoal,
-  AppearanceSettings,
-  CatalogResult,
-  ConnectionKind,
-  CustomAchievementRule,
-  LibraryViewMode,
-  LifeEra,
-  MediaType,
-  PageId,
-  VastboundState,
-  VaultProfile,
-  WorldItem,
+import {
+  STATUS_LABELS,
+  type AchievementResult,
+  type AnnualGoal,
+  type AppearanceSettings,
+  type CatalogResult,
+  type ConnectionKind,
+  type CustomAchievementRule,
+  type LibraryViewMode,
+  type LifeEra,
+  type MediaStatus,
+  type MediaType,
+  type PageId,
+  type VastboundState,
+  type VaultProfile,
+  type WorldItem,
 } from './types/vastbound';
 import { OverviewPage } from './components/OverviewPage';
 import { LibraryPage } from './components/LibraryPage';
@@ -73,7 +76,6 @@ import { VaultPage } from './components/VaultPage';
 import { StudioPage } from './components/StudioPage';
 import { ConstellationPage } from './components/ConstellationPage';
 import { ReleaseRadarPage } from './components/ReleaseRadarPage';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { LivingDossierModal } from './components/LivingDossierModal';
 import { DiscoveryDossierModal } from './components/DiscoveryDossierModal';
@@ -85,42 +87,19 @@ import { SessionTimerDock } from './components/SessionTimerDock';
 import { CompletionStampModal } from './components/CompletionStampModal';
 import { VaultSwitcherModal } from './components/VaultSwitcherModal';
 
-interface PrimaryZone {
+interface NavItem {
   id: PageId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  pages: PageId[];
-  subTabs?: Array<{ id: PageId; label: string; icon: React.ComponentType<{ className?: string }> }>;
+  matchPages?: PageId[];
+  badge?: number;
 }
 
-const PRIMARY_ZONES: PrimaryZone[] = [
-  { id: 'home', label: 'Overview', icon: Home, pages: ['home'] },
-  {
-    id: 'library',
-    label: 'Library',
-    icon: Library,
-    pages: ['library', 'shelves', 'explore', 'catalog'],
-    subTabs: [
-      { id: 'library', label: 'All Worlds', icon: Library },
-      { id: 'shelves', label: 'My Shelves', icon: Layers },
-      { id: 'explore', label: 'Explore Atlas', icon: Compass },
-      { id: 'catalog', label: 'Find Media', icon: Search },
-    ],
-  },
-  {
-    id: 'eras',
-    label: 'Chronicle',
-    icon: BookMarked,
-    pages: ['eras', 'constellation', 'radar'],
-    subTabs: [
-      { id: 'eras', label: 'Life Eras', icon: BookMarked },
-      { id: 'constellation', label: 'Constellation', icon: Network },
-      { id: 'radar', label: 'Release Radar', icon: Calendar },
-    ],
-  },
-  { id: 'insights', label: 'Insights', icon: BarChart3, pages: ['insights'] },
-  { id: 'vault', label: 'Trophy Vault', icon: Award, pages: ['vault'] },
-];
+interface NavGroup {
+  id: string;
+  label: string;
+  items: NavItem[];
+}
 
 export default function App() {
   const [state, setState] = useState<VastboundState | null>(null);
@@ -128,6 +107,7 @@ export default function App() {
   const [vaults, setVaults] = useState<VaultProfile[]>([]);
   const [vaultSwitcherOpen, setVaultSwitcherOpen] = useState(false);
   const [page, setPage] = useState<PageId>('home');
+  const [studioInitialTab, setStudioInitialTab] = useState<'setup' | 'appearance' | 'library' | 'data' | 'selfhost'>('setup');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [serverVaultSynced, setServerVaultSynced] = useState(false);
@@ -228,7 +208,7 @@ export default function App() {
         return;
       }
 
-      if (checkUnlocks) {
+      if (checkUnlocks && getEnabledModules(nextState.settings).vault) {
         const evaluated = evaluateAchievements(nextState);
         const newlyUnlocked = evaluated.find((a) => a.unlocked && !unlockedIdsRef.current.has(a.id));
         unlockedIdsRef.current = new Set(evaluated.filter((a) => a.unlocked).map((a) => a.id));
@@ -248,6 +228,61 @@ export default function App() {
     [showToast, activeVaultId]
   );
 
+  const modules = useMemo(() => getEnabledModules(state?.settings), [state?.settings]);
+
+  const navGroups = useMemo<NavGroup[]>(() => {
+    const groups: NavGroup[] = [
+      {
+        id: 'home',
+        label: 'Home',
+        items: [{ id: 'home', label: 'Overview', icon: Home }],
+      },
+      {
+        id: 'collection',
+        label: 'Collection',
+        items: [
+          { id: 'library', label: 'My Library', icon: Library, badge: state?.items.length ?? 0 },
+          ...(modules.shelves ? [{ id: 'shelves' as PageId, label: 'My Shelves', icon: Layers }] : []),
+          { id: 'explore', label: 'Discover', icon: Compass, matchPages: ['explore', 'catalog'] },
+        ],
+      },
+    ];
+
+    const exploreItems: NavItem[] = [];
+    if (modules.eras) exploreItems.push({ id: 'eras', label: 'Life Eras', icon: BookMarked });
+    if (modules.constellation) exploreItems.push({ id: 'constellation', label: 'Constellation', icon: Network });
+    if (modules.radar) exploreItems.push({ id: 'radar', label: 'Release Radar', icon: Calendar });
+    if (exploreItems.length > 0) {
+      groups.push({ id: 'explore-time', label: 'Explore & Time', items: exploreItems });
+    }
+
+    const activityItems: NavItem[] = [];
+    if (modules.insights) activityItems.push({ id: 'insights', label: 'Insights', icon: BarChart3 });
+    if (modules.vault) activityItems.push({ id: 'vault', label: 'Trophy Vault', icon: Award });
+    if (activityItems.length > 0) {
+      groups.push({ id: 'activity', label: 'Activity', items: activityItems });
+    }
+
+    return groups;
+  }, [modules, state?.items.length]);
+
+  const flatNavItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
+
+  // Gracefully fall back if a module backing the current page is turned off
+  useEffect(() => {
+    if (!state) return;
+    const isDisabled =
+      (page === 'shelves' && !modules.shelves) ||
+      (page === 'eras' && !modules.eras) ||
+      (page === 'constellation' && !modules.constellation) ||
+      (page === 'radar' && !modules.radar) ||
+      (page === 'insights' && !modules.insights) ||
+      (page === 'vault' && !modules.vault);
+    if (isDisabled) setPage('home');
+    if (!modules.timer && timerWorldId) setTimerWorldId(null);
+    if (!modules.vault && ceremonyAch) setCeremonyAch(null);
+  }, [state, page, modules, timerWorldId, ceremonyAch]);
+
   const activeWorld = useMemo(
     () => (state && activeWorldId ? state.items.find((i) => i.id === activeWorldId) || null : null),
     [state, activeWorldId]
@@ -258,7 +293,7 @@ export default function App() {
     [state, timerWorldId]
   );
 
-  useCouchNavigation(Boolean(state?.settings.couchMode));
+  useCouchNavigation(modules.couchMode && Boolean(state?.settings.couchMode));
 
   if (!state) {
     return (
@@ -399,11 +434,13 @@ export default function App() {
     commitState(next, { toastMessage: `Added “${idea.title}” to Planning.`, snapshot: true });
   };
 
-  const handleQuickSaveCatalog = (result: CatalogResult) => {
+  const handleQuickSaveCatalog = (result: CatalogResult, status: MediaStatus = 'Planning') => {
+    const label = STATUS_LABELS[status] || status;
     const { state: next } = upsertWorld(state, {
       title: result.title,
       type: result.type,
-      status: 'Planning',
+      status,
+      progress: status === 'Completed' ? 100 : 0,
       genre: result.genre,
       creator: result.creator,
       year: result.year,
@@ -417,7 +454,7 @@ export default function App() {
       providerId: result.id,
       externalUrl: result.externalUrl,
     });
-    commitState(next, { toastMessage: `Collected “${result.title}”.`, snapshot: true });
+    commitState(next, { toastMessage: `Added “${result.title}” to ${label}.`, snapshot: true });
   };
 
   const handleAssignShelf = (worldId: string, shelfName: string) => {
@@ -551,22 +588,51 @@ export default function App() {
     const demo = createDemoState();
     demo.settings = {
       ...demo.settings,
+      profilePreset: state.settings.profilePreset,
+      enabledModules: state.settings.enabledModules,
+      setupDismissed: state.settings.setupDismissed,
       theme: state.settings.theme,
       layoutMode: state.settings.layoutMode,
       accent: state.settings.accent,
+      fontStyle: state.settings.fontStyle,
+      density: state.settings.density,
+      cardShape: state.settings.cardShape,
+      customRadiusPx: state.settings.customRadiusPx,
+      backdropOpacity: state.settings.backdropOpacity,
+      chameleonAtmosphere: state.settings.chameleonAtmosphere,
+      curatorName: state.settings.curatorName,
+      curatorMotto: state.settings.curatorMotto,
+      ratingScale: state.settings.ratingScale,
     };
-    commitState(demo, { toastMessage: 'Loaded curated demo universe.', snapshot: true, checkUnlocks: false });
+    commitState(demo, { toastMessage: 'Loaded sample demo library (9 titles).', snapshot: true, checkUnlocks: false });
   };
 
   const handleStartClean = () => {
     const clean = createEmptyState();
     clean.settings = {
       ...clean.settings,
+      profilePreset: state.settings.profilePreset,
+      enabledModules: state.settings.enabledModules,
+      setupDismissed: state.settings.setupDismissed,
       theme: state.settings.theme,
       layoutMode: state.settings.layoutMode,
       accent: state.settings.accent,
+      fontStyle: state.settings.fontStyle,
+      density: state.settings.density,
+      cardShape: state.settings.cardShape,
+      customRadiusPx: state.settings.customRadiusPx,
+      backdropOpacity: state.settings.backdropOpacity,
+      chameleonAtmosphere: state.settings.chameleonAtmosphere,
+      curatorName: state.settings.curatorName,
+      curatorMotto: state.settings.curatorMotto,
+      ratingScale: state.settings.ratingScale,
     };
-    commitState(clean, { toastMessage: 'Started clean empty archive.', snapshot: true, checkUnlocks: false });
+    commitState(clean, { toastMessage: 'Cleared sample data — your vault is now empty and ready.', snapshot: true, checkUnlocks: false });
+  };
+
+  const openStudioTab = (tab: 'setup' | 'appearance' | 'library' | 'data' | 'selfhost') => {
+    setStudioInitialTab(tab);
+    navigate('studio');
   };
 
   const handleRefreshFromServerVault = async () => {
@@ -588,12 +654,35 @@ export default function App() {
     updatedAt: '',
   };
 
-  const densityPad =
-    state.settings.density === 'compact'
-      ? 'px-4 py-5 md:px-7 md:py-6'
-      : state.settings.density === 'spacious'
-        ? 'px-6 py-8 md:px-12 md:py-10'
-        : 'px-5 py-6 md:px-9 md:py-8';
+  const layoutMode = state.settings.layoutMode || 'cinematic';
+  const isTopNav = layoutMode === 'topnav';
+  const isCommand = layoutMode === 'command';
+  const isGallery = layoutMode === 'gallery';
+  const isHub = layoutMode === 'hub';
+
+  const densityPad = isCommand
+    ? 'px-4 py-4 md:px-6 md:py-5'
+    : isGallery
+      ? 'px-6 py-9 md:px-14 md:py-12'
+      : state.settings.density === 'compact'
+        ? 'px-4 py-5 md:px-7 md:py-6'
+        : state.settings.density === 'spacious'
+          ? 'px-6 py-8 md:px-12 md:py-10'
+          : 'px-5 py-6 md:px-9 md:py-8';
+
+  const mainMaxWidth = isTopNav
+    ? 'max-w-[1480px]'
+    : isHub
+      ? 'max-w-[1560px]'
+      : isGallery
+        ? 'max-w-[1300px]'
+        : isCommand
+          ? 'max-w-[1540px]'
+          : 'max-w-[1380px]';
+
+  const effectiveCollapsed = !isTopNav && (isHub ? true : collapsed);
+  const sidebarWidthClass = effectiveCollapsed ? 'lg:w-[74px]' : isCommand ? 'lg:w-56' : 'lg:w-64';
+  const mainOffsetClass = isTopNav ? 'lg:pl-0' : effectiveCollapsed ? 'lg:pl-[74px]' : isCommand ? 'lg:pl-56' : 'lg:pl-64';
 
   const isInspectSaved = inspectResult
     ? state.items.some(
@@ -609,135 +698,153 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: state.settings.reducedMotion ? 'auto' : 'smooth' });
   };
 
+  const isNavItemActive = (item: NavItem) =>
+    item.matchPages ? item.matchPages.includes(page) : page === item.id;
+
   return (
     <div className="flex min-h-screen bg-[var(--vb-bg)] text-[var(--vb-text)]">
-      {/* Desktop Collapsible Sidebar (supports both full rail and sleek icon-rail for Media Hub) */}
-      <aside
-        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r border-[var(--vb-border)] bg-[var(--vb-surface)] transition-[width] duration-200 ${
-          collapsed ? 'lg:w-[74px]' : 'lg:w-64'
-        }`}
-      >
-        <div
-          className={`flex h-16 items-center border-b border-[var(--vb-border)] ${
-            collapsed ? 'justify-center px-2' : 'justify-between px-5'
-          }`}
+      {/* Desktop Categorized Sidebar (hidden completely in Top Navigation architecture) */}
+      {!isTopNav && (
+        <aside
+          className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r border-[var(--vb-border)] bg-[var(--vb-surface)] transition-[width] duration-200 ${sidebarWidthClass}`}
         >
-          {!collapsed && (
-            <button
-              onClick={() => navigate('home')}
-              className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)] whitespace-nowrap"
-            >
-              Vast<span className="text-[var(--vb-accent)]">bound</span>
-            </button>
-          )}
-          <button
-            onClick={() => handleUpdateSettings({ sidebarCollapsed: !collapsed })}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+          <div
+            className={`flex h-16 items-center border-b border-[var(--vb-border)] ${
+              effectiveCollapsed ? 'justify-center px-2' : 'justify-between px-5'
+            }`}
           >
-            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-          </button>
-        </div>
-
-        <nav className="flex-1 space-y-1.5 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
-          {PRIMARY_ZONES.map(({ id, label, icon: Icon, pages }) => {
-            const active = pages.includes(page);
-            return (
+            {!effectiveCollapsed && (
               <button
-                key={id}
-                onClick={() => navigate(id)}
-                title={collapsed ? label : undefined}
-                aria-label={label}
-                aria-current={active ? 'page' : undefined}
-                className={`flex w-full items-center transition-colors ${
-                  collapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-3 px-3.5 py-2.5'
-                } text-sm font-medium ${
-                  active
+                onClick={() => navigate('home')}
+                className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)] whitespace-nowrap"
+              >
+                Vast<span className="text-[var(--vb-accent)]">bound</span>
+              </button>
+            )}
+            <button
+              onClick={() =>
+                isHub
+                  ? openStudioTab('appearance')
+                  : handleUpdateSettings({ sidebarCollapsed: !collapsed })
+              }
+              aria-label={isHub ? 'Change layout architecture' : effectiveCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={isHub ? 'Media Hub rail (change layout in Settings)' : effectiveCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="p-1.5 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+            >
+              {effectiveCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            </button>
+          </div>
+
+          <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
+            {navGroups.map((group) => (
+              <div key={group.id} className="space-y-1">
+                {!effectiveCollapsed ? (
+                  <p className="px-3 pb-1 font-mono-num text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--vb-muted)]/75">
+                    {group.label}
+                  </p>
+                ) : (
+                  <div className="mx-auto mb-1 h-px w-6 bg-[var(--vb-border)]" />
+                )}
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = isNavItemActive(item);
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => navigate(item.id)}
+                      title={effectiveCollapsed ? `${group.label} · ${item.label}` : undefined}
+                      aria-label={item.label}
+                      aria-current={active ? 'page' : undefined}
+                      className={`flex w-full items-center transition-colors ${
+                        effectiveCollapsed ? 'justify-center px-2 py-2.5' : 'justify-between gap-2.5 px-3 py-2'
+                      } text-[13px] font-medium ${
+                        active
+                          ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                          : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
+                      }`}
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <span className="flex items-center gap-2.5 whitespace-nowrap">
+                        <Icon className="h-4 w-4 shrink-0" />
+                        {!effectiveCollapsed && item.label}
+                      </span>
+                      {!effectiveCollapsed && typeof item.badge === 'number' && (
+                        <span className="font-mono-num text-[11px] opacity-75">{item.badge}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </nav>
+
+          {!effectiveCollapsed ? (
+            <div className="border-t border-[var(--vb-border)] p-3.5 text-xs text-[var(--vb-muted)] space-y-2">
+              <button
+                type="button"
+                onClick={() => navigate('studio')}
+                className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium transition-colors ${
+                  page === 'studio'
                     ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
                     : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
                 }`}
                 style={{ borderRadius: '8px' }}
               >
-                <span className="flex items-center gap-3 whitespace-nowrap">
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!collapsed && label}
-                </span>
-                {!collapsed && id === 'library' && (
-                  <span className="font-mono-num text-xs opacity-75">{state.items.length}</span>
-                )}
+                <Sliders className="h-3.5 w-3.5 shrink-0" />
+                <span>Settings & Setup</span>
               </button>
-            );
-          })}
-        </nav>
-
-        {!collapsed ? (
-          <div className="border-t border-[var(--vb-border)] p-3.5 text-xs text-[var(--vb-muted)] space-y-2">
-            <button
-              type="button"
-              onClick={() => navigate('studio')}
-              className={`flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs font-medium transition-colors ${
-                page === 'studio'
-                  ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                  : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '8px' }}
-            >
-              <Sliders className="h-3.5 w-3.5 shrink-0" />
-              <span>Appearance Studio</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setVaultSwitcherOpen(true)}
-              className="flex w-full items-center justify-between gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-left transition-colors hover:border-[var(--vb-accent)]"
-              style={{ borderRadius: '8px' }}
-              title="Switch or create local vault profile"
-            >
-              <span className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setVaultSwitcherOpen(true)}
+                className="flex w-full items-center justify-between gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-left transition-colors hover:border-[var(--vb-accent)]"
+                style={{ borderRadius: '8px' }}
+                title="Switch or create local vault profile"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0"
+                    style={{ backgroundColor: activeVaultProfile.accentColor || '#e2a355', borderRadius: '3px' }}
+                  />
+                  <span className="truncate font-semibold text-[var(--vb-text)]">
+                    {state.settings.curatorName ? `${state.settings.curatorName} · ${activeVaultProfile.name}` : activeVaultProfile.name}
+                  </span>
+                </span>
+                <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--vb-muted)]" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2 border-t border-[var(--vb-border)] p-3">
+              <button
+                type="button"
+                onClick={() => navigate('studio')}
+                title="Settings & Setup"
+                aria-label="Settings & Setup"
+                className={`flex h-9 w-9 items-center justify-center transition-colors ${
+                  page === 'studio'
+                    ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                    : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
+                }`}
+                style={{ borderRadius: '8px' }}
+              >
+                <Sliders className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setVaultSwitcherOpen(true)}
+                title={`Switch Vault (${activeVaultProfile.name})`}
+                aria-label="Switch vault profile"
+                className="flex h-9 w-9 items-center justify-center border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] hover:border-[var(--vb-accent)]"
+                style={{ borderRadius: '8px' }}
+              >
                 <span
-                  className="h-2.5 w-2.5 shrink-0"
+                  className="h-3 w-3"
                   style={{ backgroundColor: activeVaultProfile.accentColor || '#e2a355', borderRadius: '3px' }}
                 />
-                <span className="truncate font-semibold text-[var(--vb-text)]">
-                  {state.settings.curatorName ? `${state.settings.curatorName} · ${activeVaultProfile.name}` : activeVaultProfile.name}
-                </span>
-              </span>
-              <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-[var(--vb-muted)]" />
-            </button>
-            <PWAInstallButton compact />
-          </div>
-        ) : (
-          <div className="flex flex-col items-center gap-2 border-t border-[var(--vb-border)] p-3">
-            <button
-              type="button"
-              onClick={() => navigate('studio')}
-              title="Appearance Studio"
-              aria-label="Appearance Studio"
-              className={`flex h-9 w-9 items-center justify-center transition-colors ${
-                page === 'studio'
-                  ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                  : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '8px' }}
-            >
-              <Sliders className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setVaultSwitcherOpen(true)}
-              title={`Switch Vault (${activeVaultProfile.name})`}
-              aria-label="Switch vault profile"
-              className="flex h-9 w-9 items-center justify-center border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] hover:border-[var(--vb-accent)]"
-              style={{ borderRadius: '8px' }}
-            >
-              <span
-                className="h-3 w-3"
-                style={{ backgroundColor: activeVaultProfile.accentColor || '#e2a355', borderRadius: '3px' }}
-              />
-            </button>
-          </div>
-        )}
-      </aside>
+              </button>
+            </div>
+          )}
+        </aside>
+      )}
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
@@ -756,28 +863,38 @@ export default function App() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-              {PRIMARY_ZONES.map(({ id, label, icon: Icon, pages }) => {
-                const active = pages.includes(page);
-                return (
-                  <button
-                    key={id}
-                    onClick={() => navigate(id)}
-                    className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-sm font-medium ${
-                      active
-                        ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                        : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                    }`}
-                    style={{ borderRadius: '8px' }}
-                  >
-                    <span className="flex items-center gap-3">
-                      <Icon className="h-4 w-4" />
-                      {label}
-                    </span>
-                    {id === 'library' && <span className="font-mono-num text-xs">{state.items.length}</span>}
-                  </button>
-                );
-              })}
+            <nav className="flex-1 space-y-5 overflow-y-auto p-3.5">
+              {navGroups.map((group) => (
+                <div key={group.id} className="space-y-1">
+                  <p className="px-3 pb-1 font-mono-num text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--vb-muted)]/75">
+                    {group.label}
+                  </p>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = isNavItemActive(item);
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => navigate(item.id)}
+                        className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-sm font-medium ${
+                          active
+                            ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                            : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                        }`}
+                        style={{ borderRadius: '8px' }}
+                      >
+                        <span className="flex items-center gap-3">
+                          <Icon className="h-4 w-4" />
+                          {item.label}
+                        </span>
+                        {typeof item.badge === 'number' && (
+                          <span className="font-mono-num text-xs opacity-75">{item.badge}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </nav>
             <div className="space-y-2 border-t border-[var(--vb-border)] p-3">
               <button
@@ -790,7 +907,7 @@ export default function App() {
                 }`}
                 style={{ borderRadius: '8px' }}
               >
-                <Sliders className="h-3.5 w-3.5" /> Appearance Studio
+                <Sliders className="h-3.5 w-3.5" /> Settings & Setup
               </button>
               <button
                 type="button"
@@ -810,21 +927,16 @@ export default function App() {
                 </span>
                 <ChevronsUpDown className="h-3.5 w-3.5 text-[var(--vb-muted)]" />
               </button>
-              <PWAInstallButton compact />
             </div>
           </aside>
         </div>
       )}
 
       {/* Main Column */}
-      <div
-        className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-200 ${
-          collapsed ? 'lg:pl-[74px]' : 'lg:pl-64'
-        }`}
-      >
-        {/* Clean Single-Row Top Bar */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[var(--vb-border)] bg-[var(--vb-bg)]/90 px-4 backdrop-blur-md md:px-8">
-          <div className="flex items-center gap-3">
+      <div className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-200 ${mainOffsetClass}`}>
+        {/* Top Bar (becomes primary horizontal nav bar in Top Navigation layout mode) */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[var(--vb-border)] bg-[var(--vb-bg)]/92 px-4 backdrop-blur-md md:px-8">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
@@ -832,12 +944,48 @@ export default function App() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <span className="font-display text-lg font-semibold text-[var(--vb-text)] lg:hidden">
+            <button
+              onClick={() => navigate('home')}
+              className={`font-display text-lg font-semibold tracking-tight text-[var(--vb-text)] whitespace-nowrap ${
+                isTopNav ? 'inline-flex' : 'lg:hidden'
+              }`}
+            >
               Vast<span className="text-[var(--vb-accent)]">bound</span>
-            </span>
+            </button>
           </div>
 
-          <div className="flex flex-1 max-w-lg items-center gap-2">
+          {isTopNav ? (
+            <nav
+              aria-label="Top navigation"
+              className="no-scrollbar hidden lg:flex items-center gap-1 overflow-x-auto px-2"
+            >
+              {flatNavItems.map((item) => {
+                const Icon = item.icon;
+                const active = isNavItemActive(item);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(item.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                        : 'text-[var(--vb-muted)] hover:bg-[var(--vb-surface-2)] hover:text-[var(--vb-text)]'
+                    }`}
+                    style={{ borderRadius: '7px' }}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{item.label}</span>
+                    {typeof item.badge === 'number' && (
+                      <span className="font-mono-num text-[10px] opacity-70">{item.badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : null}
+
+          <div className={`flex flex-1 items-center gap-2 ${isTopNav ? 'max-w-xs' : 'max-w-lg'}`}>
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--vb-muted)]" />
               <input
@@ -848,7 +996,7 @@ export default function App() {
                   setGlobalSearch(e.target.value);
                   if (page !== 'library' && e.target.value.trim()) setPage('library');
                 }}
-                placeholder="Search your library… (press /)"
+                placeholder={isTopNav ? 'Search… (/)' : 'Search your library… (press /)'}
                 aria-label="Search your library"
                 className="w-full border border-[var(--vb-border)] bg-[var(--vb-surface)] py-2 pl-9 pr-3 text-sm text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
                 style={{ borderRadius: '8px' }}
@@ -866,29 +1014,62 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => {
-                const next = !state.settings.couchMode;
-                handleUpdateSettings({ couchMode: next });
-                showToast(
-                  next
-                    ? 'Couch & Gamepad Focus Mode enabled — use Arrow keys or D-pad.'
-                    : 'Couch Focus Mode turned off.'
-                );
-              }}
-              title="Toggle Couch & Gamepad spatial navigation"
-              aria-pressed={Boolean(state.settings.couchMode)}
-              className={`hidden md:inline-flex items-center gap-1.5 border px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
-                state.settings.couchMode
-                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                  : 'border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '8px' }}
-            >
-              <Gamepad2 className="h-3.5 w-3.5" />
-              <span>Couch</span>
-            </button>
-            {!timerWorld && state.items.length > 0 && (
+            {isTopNav && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setVaultSwitcherOpen(true)}
+                  title={`Switch Vault (${activeVaultProfile.name})`}
+                  aria-label="Switch vault profile"
+                  className="hidden lg:inline-flex items-center justify-center h-9 w-9 border border-[var(--vb-border)] bg-[var(--vb-surface)] hover:border-[var(--vb-accent)]"
+                  style={{ borderRadius: '8px' }}
+                >
+                  <span
+                    className="h-2.5 w-2.5"
+                    style={{ backgroundColor: activeVaultProfile.accentColor || '#e2a355', borderRadius: '3px' }}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('studio')}
+                  title="Settings & Setup"
+                  aria-label="Settings & Setup"
+                  className={`hidden lg:inline-flex items-center justify-center h-9 w-9 border transition-colors ${
+                    page === 'studio'
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                      : 'border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]'
+                  }`}
+                  style={{ borderRadius: '8px' }}
+                >
+                  <Sliders className="h-4 w-4" />
+                </button>
+              </>
+            )}
+            {modules.couchMode && !isTopNav && (
+              <button
+                onClick={() => {
+                  const next = !state.settings.couchMode;
+                  handleUpdateSettings({ couchMode: next });
+                  showToast(
+                    next
+                      ? 'Couch & Gamepad Focus Mode enabled — use Arrow keys or D-pad.'
+                      : 'Couch Focus Mode turned off.'
+                  );
+                }}
+                title="Toggle Couch & Gamepad spatial navigation"
+                aria-pressed={Boolean(state.settings.couchMode)}
+                className={`hidden md:inline-flex items-center gap-1.5 border px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                  state.settings.couchMode
+                    ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                    : 'border-[var(--vb-border)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]'
+                }`}
+                style={{ borderRadius: '8px' }}
+              >
+                <Gamepad2 className="h-3.5 w-3.5" />
+                <span>Couch</span>
+              </button>
+            )}
+            {modules.timer && !timerWorld && state.items.length > 0 && !isTopNav && (
               <button
                 onClick={() => {
                   const target = state.items.find((i) => i.status === 'In progress') || state.items[0];
@@ -912,40 +1093,8 @@ export default function App() {
         </header>
 
         {/* Page Viewport */}
-        <main className={`mx-auto w-full max-w-[1380px] flex-1 ${densityPad}`}>
-          {/* Quiet Architectural Zone Sub-Navigation (when inside Library or Chronicle zone) */}
-          {(() => {
-            const activeZone = PRIMARY_ZONES.find((z) => z.pages.includes(page));
-            if (!activeZone?.subTabs) return null;
-            return (
-              <nav
-                aria-label={`${activeZone.label} sections`}
-                className="no-scrollbar mb-6 flex items-center gap-6 overflow-x-auto border-b border-[var(--vb-border)]"
-              >
-                {activeZone.subTabs.map(({ id, label, icon: SubIcon }) => {
-                  const subActive = page === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => navigate(id)}
-                      className={`relative inline-flex items-center gap-1.5 pb-3 pt-0.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        subActive
-                          ? 'text-[var(--vb-text)]'
-                          : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                      }`}
-                    >
-                      <SubIcon className={`h-3.5 w-3.5 ${subActive ? 'text-[var(--vb-accent)]' : 'opacity-70'}`} />
-                      <span>{label}</span>
-                      {subActive && (
-                        <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--vb-accent)]" />
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-            );
-          })()}
+        <main className={`mx-auto w-full ${mainMaxWidth} flex-1 ${densityPad}`}>
+          <div key={page} className="vb-page-enter">
 
           {page === 'home' && (
             <OverviewPage
@@ -960,6 +1109,8 @@ export default function App() {
               onUpdateSettings={handleUpdateSettings}
               onOpenAddManual={() => setAddManualSeed({ open: true })}
               onInspectAchievement={setCeremonyAch}
+              onStartCleanLibrary={handleStartClean}
+              onOpenImport={() => openStudioTab('data')}
             />
           )}
 
@@ -975,6 +1126,9 @@ export default function App() {
               onBulkDelete={handleDeleteWorlds}
               onViewModeChange={(v: LibraryViewMode) => handleUpdateSettings({ libraryView: v })}
               onUpdateSettings={handleUpdateSettings}
+              onStartCleanLibrary={handleStartClean}
+              onOpenImport={() => openStudioTab('data')}
+              onDiscover={() => navigate('explore')}
             />
           )}
 
@@ -1061,6 +1215,7 @@ export default function App() {
               state={state}
               activeVaultId={activeVaultId}
               serverVaultSynced={serverVaultSynced}
+              initialTab={studioInitialTab}
               onNavigate={navigate}
               onUpdateSettings={handleUpdateSettings}
               onReplaceState={handleReplaceState}
@@ -1069,6 +1224,7 @@ export default function App() {
               onRefreshFromServerVault={handleRefreshFromServerVault}
             />
           )}
+          </div>
         </main>
       </div>
 
@@ -1139,7 +1295,7 @@ export default function App() {
         />
       )}
 
-      {ceremonyAch && (
+      {modules.vault && ceremonyAch && (
         <UnlockCeremonyModal
           achievement={ceremonyAch}
           customMediaUrl={state.settings.trophyMedia?.[ceremonyAch.id]}
@@ -1181,7 +1337,7 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {state.settings.couchMode && (
+      {modules.couchMode && state.settings.couchMode && (
         <div
           className="fixed bottom-4 left-1/2 z-40 hidden -translate-x-1/2 items-center gap-3 border border-[var(--vb-accent)] bg-[var(--vb-surface)]/95 px-4 py-2 text-xs text-[var(--vb-text)] shadow-xl backdrop-blur-md md:flex"
           style={{ borderRadius: '10px' }}

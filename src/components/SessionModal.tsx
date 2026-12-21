@@ -23,21 +23,21 @@ export const SessionModal: React.FC<SessionModalProps> = ({ world, onClose, onSu
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`Log session for ${world.title}`}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
+        className="vb-modal-enter w-full max-w-md overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
         style={{ borderRadius: 'var(--vb-radius)' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[var(--vb-border)] px-6 py-4">
           <div>
-            <p className="text-xs text-[var(--vb-muted)]">Personal Chronicle</p>
-            <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">Log a session</h2>
+            <p className="text-xs text-[var(--vb-muted)]">Optional manual override</p>
+            <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">Record time</h2>
           </div>
           <button onClick={onClose} aria-label="Close session modal" className="p-1.5 text-[var(--vb-muted)] hover:text-[var(--vb-text)]">
             <X className="h-5 w-5" />
@@ -102,7 +102,7 @@ export const SessionModal: React.FC<SessionModalProps> = ({ world, onClose, onSu
           </label>
 
           <p className="text-[11px] leading-relaxed text-[var(--vb-muted)]">
-            Hours displayed in Overview and Insights come exclusively from explicit sessions like this—never guessed from status.
+            Optional: Vastbound already calculates watch, read, play, and listen hours from runtimes and realistic averages. Add a session only if you want to override that estimate.
           </p>
 
           <div className="flex justify-end gap-2 pt-2">

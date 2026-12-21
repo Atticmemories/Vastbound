@@ -8,7 +8,7 @@ import {
   type VastboundState,
   type WorldItem,
 } from '../types/vastbound';
-import { dateOnly, formatMinutes, splitList } from './core';
+import { dateOnly, estimateItemMinutes, formatMinutes, splitList, type ItemTimeSource } from './core';
 
 export const INSIGHT_WINDOWS = [
   { days: 7, label: '7 days' },
@@ -22,6 +22,8 @@ export interface PersonalAtlasReport {
   windowDays: number;
   category: MediaType | 'All';
   totalMinutes: number;
+  loggedMinutes: number;
+  estimatedMinutes: number;
   previousMinutes: number | null;
   deltaPercent: number | null;
   sessionCount: number;
@@ -35,10 +37,10 @@ export interface PersonalAtlasReport {
   decadeBreakdown: Array<{ decade: string; count: number; avgRating: number | null }>;
   timeOfDay: Array<{ slot: string; range: string; minutes: number; percent: number }>;
   topCreators: Array<{ creator: string; count: number; completed: number; avgRating: number | null }>;
-  mediaCollectionMix: Array<{ type: MediaType; count: number; completed: number; minutes: number }>;
+  mediaCollectionMix: Array<{ type: MediaType; count: number; completed: number; minutes: number; hasLogged: boolean }>;
   weekdayMinutes: Array<{ day: string; minutes: number }>;
   timeByMedia: Array<{ type: MediaType; minutes: number; percent: number; worlds: number }>;
-  topWorlds: Array<{ item: WorldItem; minutes: number; sessions: number }>;
+  topWorlds: Array<{ item: WorldItem; minutes: number; sessions: number; source: ItemTimeSource; basis: string }>;
   ratingHistogram: Array<{ bucket: string; count: number }>;
   genreTaste: Array<{ genre: string; count: number; avgRating: number | null; ratedCount: number }>;
   heatmapCells: Array<{ date: string; minutes: number; level: 0 | 1 | 2 | 3 | 4 }>;
@@ -47,6 +49,15 @@ export interface PersonalAtlasReport {
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+interface TimeEntry {
+  item: WorldItem;
+  minutes: number;
+  at: string;
+  source: ItemTimeSource;
+  basis: string;
+  sessions: number;
+}
 
 export function computePersonalAtlas(
   state: VastboundState,
@@ -73,27 +84,79 @@ export function computePersonalAtlas(
     return diffDays >= startOffsetDays && diffDays < endOffsetDays;
   };
 
-  const windowSessions = days === 0 ? allSessions : allSessions.filter((e) => inWindow(e.at, 0, days));
-  const prevSessions = days === 0 ? null : allSessions.filter((e) => inWindow(e.at, days, days * 2));
+  // Manual sessions indexed by itemId
+  const sessionsByItem = new Map<string, SessionEvent[]>();
+  for (const e of allSessions) {
+    const list = sessionsByItem.get(e.itemId) || [];
+    list.push(e);
+    sessionsByItem.set(e.itemId, list);
+  }
 
-  const totalMinutes = windowSessions.reduce((s, e) => s + (e.minutes || 0), 0);
-  const previousMinutes = prevSessions ? prevSessions.reduce((s, e) => s + (e.minutes || 0), 0) : null;
+  // Build unified activity entries:
+  // - If an item has manual sessions, those exact sessions represent its time (override).
+  // - Otherwise, use its runtime or realistic average watch/read/play/listen time anchored to completedAt/updatedAt.
+  const allEntries: TimeEntry[] = [];
+  for (const item of filteredItems) {
+    const itemSessions = sessionsByItem.get(item.id) || [];
+    if (itemSessions.length > 0) {
+      for (const s of itemSessions) {
+        allEntries.push({
+          item,
+          minutes: s.minutes || 0,
+          at: s.at,
+          source: 'logged',
+          basis: 'Manual log override',
+          sessions: 1,
+        });
+      }
+    } else {
+      const est = estimateItemMinutes(item, 0);
+      if (est.minutes > 0) {
+        allEntries.push({
+          item,
+          minutes: est.minutes,
+          at: item.completedAt || item.updatedAt || item.createdAt,
+          source: est.source,
+          basis: est.basis,
+          sessions: 0,
+        });
+      }
+    }
+  }
+
+  const windowSessions = days === 0 ? allSessions : allSessions.filter((e) => inWindow(e.at, 0, days));
+  const windowEntries = days === 0 ? allEntries : allEntries.filter((e) => inWindow(e.at, 0, days));
+  const prevEntries = days === 0 ? null : allEntries.filter((e) => inWindow(e.at, days, days * 2));
+
+  const loggedMinutes = windowEntries
+    .filter((e) => e.source === 'logged')
+    .reduce((s, e) => s + e.minutes, 0);
+  const estimatedMinutes = windowEntries
+    .filter((e) => e.source !== 'logged')
+    .reduce((s, e) => s + e.minutes, 0);
+  const totalMinutes = loggedMinutes + estimatedMinutes;
+
+  const previousMinutes = prevEntries ? prevEntries.reduce((s, e) => s + e.minutes, 0) : null;
   const deltaPercent =
     previousMinutes !== null && previousMinutes > 0
       ? Math.round(((totalMinutes - previousMinutes) / previousMinutes) * 100)
       : null;
 
   const avgSessionMinutes =
-    windowSessions.length > 0 ? Math.round(totalMinutes / windowSessions.length) : 0;
+    windowSessions.length > 0
+      ? Math.round(windowSessions.reduce((s, e) => s + (e.minutes || 0), 0) / windowSessions.length)
+      : windowEntries.length > 0
+        ? Math.round(totalMinutes / windowEntries.length)
+        : 0;
 
-  const activeDaySet = new Set(windowSessions.map((e) => dateOnly(e.at)).filter(Boolean));
-  const worldsTouched = new Set(windowSessions.map((e) => e.itemId)).size;
+  const activeDaySet = new Set(windowEntries.map((e) => dateOnly(e.at)).filter(Boolean));
+  const worldsTouched = new Set(windowEntries.map((e) => e.item.id)).size;
 
   const completedCount = filteredItems.filter((i) => i.status === 'Completed').length;
   const completionRate =
     filteredItems.length > 0 ? Math.round((completedCount / filteredItems.length) * 100) : 0;
 
-  // Status breakdown (Backloggd / Yamtrack style funnel)
+  // Status breakdown
   const statusBreakdown = MEDIA_STATUSES.map((status) => {
     const count = filteredItems.filter((i) => i.status === status).length;
     return {
@@ -103,7 +166,7 @@ export function computePersonalAtlas(
     };
   });
 
-  // Release Decade Breakdown (Letterboxd / Yamtrack style)
+  // Release Decade Breakdown
   const decadeMap = new Map<number, { count: number; rSum: number; rCount: number }>();
   for (const item of filteredItems) {
     const yr = item.year || (item.releaseDate ? Number(item.releaseDate.slice(0, 4)) : null);
@@ -125,14 +188,14 @@ export function computePersonalAtlas(
       avgRating: v.rCount >= 1 ? Number((v.rSum / v.rCount).toFixed(1)) : null,
     }));
 
-  // Time-of-day rhythm from explicit session timestamps
+  // Time-of-day rhythm from activity timestamps
   const todBuckets = [
     { slot: 'Morning', range: '05:00–11:59', minutes: 0 },
     { slot: 'Afternoon', range: '12:00–16:59', minutes: 0 },
     { slot: 'Evening', range: '17:00–21:59', minutes: 0 },
     { slot: 'Late Night', range: '22:00–04:59', minutes: 0 },
   ];
-  for (const e of windowSessions) {
+  for (const e of windowEntries) {
     const dt = new Date(e.at);
     const hr = Number.isNaN(dt.getTime()) ? 20 : dt.getHours();
     const mins = e.minutes || 0;
@@ -170,11 +233,13 @@ export function computePersonalAtlas(
     .sort((a, b) => b.count - a.count || (b.avgRating || 0) - (a.avgRating || 0))
     .slice(0, 8);
 
-  // Media Collection Mix (Worlds collected + completed + logged time)
+  // Media Mix (titles + completed + total hours)
   const minsByType = new Map<MediaType, number>();
-  for (const e of windowSessions) {
-    const t = byId.get(e.itemId)?.type;
-    if (t) minsByType.set(t, (minsByType.get(t) || 0) + (e.minutes || 0));
+  const loggedTypes = new Set<MediaType>();
+  for (const e of windowEntries) {
+    const t = e.item.type;
+    minsByType.set(t, (minsByType.get(t) || 0) + e.minutes);
+    if (e.source === 'logged') loggedTypes.add(t);
   }
   const mediaCollectionMix = MEDIA_TYPES.map((type) => {
     const ofType = filteredItems.filter((i) => i.type === type);
@@ -183,13 +248,14 @@ export function computePersonalAtlas(
       count: ofType.length,
       completed: ofType.filter((i) => i.status === 'Completed').length,
       minutes: minsByType.get(type) || 0,
+      hasLogged: loggedTypes.has(type),
     };
   })
     .filter((m) => m.count > 0 || m.minutes > 0)
-    .sort((a, b) => b.count - a.count || b.minutes - a.minutes);
+    .sort((a, b) => b.minutes - a.minutes || b.count - a.count);
 
-  // Compute streaks over all sessions in category
-  const allDaySet = new Set(allSessions.map((e) => dateOnly(e.at)).filter(Boolean));
+  // Compute streaks over all activity days in category
+  const allDaySet = new Set(allEntries.map((e) => dateOnly(e.at)).filter(Boolean));
   let currentStreakDays = 0;
   for (let offset = 0; offset < 365; offset++) {
     const dt = new Date(todayMs - offset * dayMs).toISOString().slice(0, 10);
@@ -213,7 +279,7 @@ export function computePersonalAtlas(
 
   // Weekday cadence
   const weekdayTotals = [0, 0, 0, 0, 0, 0, 0];
-  for (const e of windowSessions) {
+  for (const e of windowEntries) {
     const dStr = dateOnly(e.at);
     if (!dStr) continue;
     const [y, m, d] = dStr.split('-').map(Number);
@@ -224,13 +290,11 @@ export function computePersonalAtlas(
 
   // Time by media
   const mediaMap = new Map<MediaType, { minutes: number; worlds: Set<string> }>();
-  for (const e of windowSessions) {
-    const item = byId.get(e.itemId);
-    if (!item) continue;
-    const entry = mediaMap.get(item.type) || { minutes: 0, worlds: new Set<string>() };
-    entry.minutes += e.minutes || 0;
-    entry.worlds.add(item.id);
-    mediaMap.set(item.type, entry);
+  for (const e of windowEntries) {
+    const entry = mediaMap.get(e.item.type) || { minutes: 0, worlds: new Set<string>() };
+    entry.minutes += e.minutes;
+    entry.worlds.add(e.item.id);
+    mediaMap.set(e.item.type, entry);
   }
   const timeByMedia = Array.from(mediaMap.entries())
     .map(([type, v]) => ({
@@ -241,17 +305,24 @@ export function computePersonalAtlas(
     }))
     .sort((a, b) => b.minutes - a.minutes);
 
-  // Top worlds by actual logged time
-  const worldTimeMap = new Map<string, { minutes: number; sessions: number }>();
-  for (const e of windowSessions) {
-    const cur = worldTimeMap.get(e.itemId) || { minutes: 0, sessions: 0 };
-    cur.minutes += e.minutes || 0;
-    cur.sessions += 1;
-    worldTimeMap.set(e.itemId, cur);
+  // Top worlds by total time (manual override OR runtime/avg estimate)
+  const worldTimeMap = new Map<
+    string,
+    { item: WorldItem; minutes: number; sessions: number; source: ItemTimeSource; basis: string }
+  >();
+  for (const e of windowEntries) {
+    const cur = worldTimeMap.get(e.item.id) || {
+      item: e.item,
+      minutes: 0,
+      sessions: 0,
+      source: e.source,
+      basis: e.basis,
+    };
+    cur.minutes += e.minutes;
+    cur.sessions += e.sessions;
+    worldTimeMap.set(e.item.id, cur);
   }
-  const topWorlds = Array.from(worldTimeMap.entries())
-    .map(([id, v]) => ({ item: byId.get(id)!, minutes: v.minutes, sessions: v.sessions }))
-    .filter((x) => Boolean(x.item))
+  const topWorlds = Array.from(worldTimeMap.values())
     .sort((a, b) => b.minutes - a.minutes)
     .slice(0, 8);
 
@@ -294,9 +365,9 @@ export function computePersonalAtlas(
 
   // 168-day (24-week) heatmap cells
   const dailyMinutes = new Map<string, number>();
-  for (const e of allSessions) {
+  for (const e of allEntries) {
     const dStr = dateOnly(e.at);
-    if (dStr) dailyMinutes.set(dStr, (dailyMinutes.get(dStr) || 0) + (e.minutes || 0));
+    if (dStr) dailyMinutes.set(dStr, (dailyMinutes.get(dStr) || 0) + e.minutes);
   }
   const heatmapCells: PersonalAtlasReport['heatmapCells'] = [];
   for (let i = 167; i >= 0; i--) {
@@ -307,20 +378,20 @@ export function computePersonalAtlas(
     heatmapCells.push({ date: dStr, minutes: mins, level });
   }
 
-  // Recent sessions list for Chronicle inspection/editing
+  // Recent optional manual session entries
   const recentSessions = [...allSessions]
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 20)
     .map((e) => ({ ...e, item: byId.get(e.itemId)! }))
     .filter((e) => Boolean(e.item));
 
-  // Annual recap across years present in library/sessions
+  // Annual recap across years present in library/activity
   const years = new Set<number>();
   for (const i of filteredItems) {
-    const y = Number(dateOnly(i.createdAt).slice(0, 4));
+    const y = Number(dateOnly(i.completedAt || i.updatedAt || i.createdAt).slice(0, 4));
     if (y >= 2000) years.add(y);
   }
-  for (const e of allSessions) {
+  for (const e of allEntries) {
     const y = Number(dateOnly(e.at).slice(0, 4));
     if (y >= 2000) years.add(y);
   }
@@ -334,12 +405,11 @@ export function computePersonalAtlas(
       const yCompleted = filteredItems.filter(
         (i) => i.status === 'Completed' && dateOnly(i.completedAt || i.updatedAt).startsWith(yStr)
       ).length;
-      const ySessions = allSessions.filter((e) => dateOnly(e.at).startsWith(yStr));
-      const yMinutes = ySessions.reduce((s, e) => s + (e.minutes || 0), 0);
+      const yEntries = allEntries.filter((e) => dateOnly(e.at).startsWith(yStr));
+      const yMinutes = yEntries.reduce((s, e) => s + e.minutes, 0);
       const typeCounts = new Map<string, number>();
-      for (const s of ySessions) {
-        const t = byId.get(s.itemId)?.type;
-        if (t) typeCounts.set(t, (typeCounts.get(t) || 0) + (s.minutes || 0));
+      for (const s of yEntries) {
+        typeCounts.set(s.item.type, (typeCounts.get(s.item.type) || 0) + s.minutes);
       }
       const topType =
         Array.from(typeCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
@@ -352,6 +422,8 @@ export function computePersonalAtlas(
     windowDays: days,
     category,
     totalMinutes,
+    loggedMinutes,
+    estimatedMinutes,
     previousMinutes,
     deltaPercent,
     sessionCount: windowSessions.length,
@@ -380,16 +452,17 @@ export function computePersonalAtlas(
 export function atlasHeadline(report: PersonalAtlasReport, tone: NarrativeTone): string {
   const windowLabel = report.windowDays === 0 ? 'across all time' : `over the last ${report.windowDays} days`;
   if (report.totalMinutes === 0) {
-    return `No sessions logged ${windowLabel} yet. Hours appear here only from sessions you explicitly record.`;
+    return `Start watching, reading, listening, or playing any title in your library to see your hours ${windowLabel}.`;
   }
   const timeText = formatMinutes(report.totalMinutes);
+  const titleLabel = `${report.worldsTouched} ${report.worldsTouched === 1 ? 'title' : 'titles'}`;
   if (tone === 'minimal' || tone === 'off') {
-    return `${timeText} logged across ${report.worldsTouched} worlds (${report.sessionCount} sessions) ${windowLabel}.`;
+    return `${timeText} across ${titleLabel} ${windowLabel}.`;
   }
   if (tone === 'playful') {
-    return `You’ve spent ${timeText} exploring ${report.worldsTouched} worlds ${windowLabel}—averaging ${report.avgSessionMinutes}m per session across ${report.activeDays} active days.`;
+    return `You’ve spent ~${timeText} exploring ${titleLabel} ${windowLabel}.`;
   }
-  return `You’ve spent ${timeText} with ${report.worldsTouched} ${report.worldsTouched === 1 ? 'world' : 'worlds'} ${windowLabel}, across ${report.sessionCount} recorded sessions.`;
+  return `You’ve spent ${timeText} with ${titleLabel} ${windowLabel}.`;
 }
 
 export function exportAtlasCsv(report: PersonalAtlasReport): string {
@@ -402,21 +475,22 @@ export function exportAtlasCsv(report: PersonalAtlasReport): string {
     ['Metric', 'Value'].map(safe).join(','),
     ['Window Days', report.windowDays === 0 ? 'All time' : report.windowDays].map(safe).join(','),
     ['Category', report.category].map(safe).join(','),
-    ['Logged Minutes', report.totalMinutes].map(safe).join(','),
-    ['Sessions', report.sessionCount].map(safe).join(','),
-    ['Average Session Minutes', report.avgSessionMinutes].map(safe).join(','),
+    ['Total Minutes', report.totalMinutes].map(safe).join(','),
+    ['Manual Logged Minutes (Optional)', report.loggedMinutes].map(safe).join(','),
+    ['Estimated Runtime Minutes', report.estimatedMinutes].map(safe).join(','),
+    ['Optional Manual Logs', report.sessionCount].map(safe).join(','),
     ['Active Days', report.activeDays].map(safe).join(','),
-    ['Worlds Touched', report.worldsTouched].map(safe).join(','),
+    ['Titles Active', report.worldsTouched].map(safe).join(','),
     ['Completion Rate %', `${report.completionRate}%`].map(safe).join(','),
     '',
-    ['Media Type', 'Logged Minutes', 'Share %'].map(safe).join(','),
+    ['Media Type', 'Total Minutes', 'Share %'].map(safe).join(','),
     ...report.timeByMedia.map((m) => [m.type, m.minutes, `${m.percent}%`].map(safe).join(',')),
     '',
     ['Decade', 'Titles', 'Avg Rating'].map(safe).join(','),
     ...report.decadeBreakdown.map((d) => [d.decade, d.count, d.avgRating ?? ''].map(safe).join(',')),
     '',
-    ['Top Worlds', 'Type', 'Logged Minutes', 'Sessions'].map(safe).join(','),
-    ...report.topWorlds.map((w) => [w.item.title, w.item.type, w.minutes, w.sessions].map(safe).join(',')),
+    ['Top Titles', 'Type', 'Minutes', 'Source'].map(safe).join(','),
+    ...report.topWorlds.map((w) => [w.item.title, w.item.type, w.minutes, w.basis].map(safe).join(',')),
   ];
   return lines.join('\r\n');
 }

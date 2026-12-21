@@ -18,15 +18,19 @@ import {
 import {
   MEDIA_STATUSES,
   MEDIA_TYPES,
+  STATUS_LABELS,
+  WATCH_CONTEXTS,
   type AppearanceSettings,
   type LibraryViewMode,
   type MediaStatus,
   type MediaType,
   type SmartFilterPreset,
   type VastboundState,
+  type WatchContext,
   type WorldItem,
 } from '../types/vastbound';
 import { formatRatingCompact, splitList, uid } from '../lib/core';
+import { getEnabledModules } from '../lib/modules';
 import { PosterArt } from './PosterArt';
 import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
 
@@ -41,6 +45,9 @@ interface LibraryPageProps {
   onBulkDelete: (ids: string[]) => void;
   onViewModeChange: (view: LibraryViewMode) => void;
   onUpdateSettings?: (patch: Partial<AppearanceSettings>) => void;
+  onStartCleanLibrary?: () => void;
+  onOpenImport?: () => void;
+  onDiscover?: () => void;
 }
 
 type SortKey = 'updated' | 'title' | 'rating' | 'progress' | 'added';
@@ -56,11 +63,18 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   onBulkDelete,
   onViewModeChange,
   onUpdateSettings,
+  onStartCleanLibrary,
+  onOpenImport,
+  onDiscover,
 }) => {
   const [localQuery, setLocalQuery] = useState('');
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
   const [typeFilter, setTypeFilter] = useState<MediaType | 'All'>('All');
   const [statusFilter, setStatusFilter] = useState<MediaStatus | 'All'>('All');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [onMyServicesOnly, setOnMyServicesOnly] = useState(false);
+  const [timeBudget, setTimeBudget] = useState<'all' | 'under45' | '45to90' | '90to120' | 'over120'>('all');
+  const [contextFilter, setContextFilter] = useState<WatchContext | 'All'>('All');
   const [minRating, setMinRating] = useState<number | null>(null);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [savingPreset, setSavingPreset] = useState(false);
@@ -68,7 +82,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const [sortBy, setSortBy] = useState<SortKey>('updated');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  const viewMode = state.settings.libraryView;
+  const activeSubs = useMemo(
+    () => new Set((state.settings.activeSubscriptions || []).map((s) => s.toLowerCase())),
+    [state.settings.activeSubscriptions]
+  );
+
+  const modules = useMemo(() => getEnabledModules(state.settings), [state.settings]);
+  const viewMode: LibraryViewMode =
+    state.settings.libraryView === 'physical' && !modules.physicalShelf ? 'grid' : state.settings.libraryView;
   const ratingScale = state.settings.ratingScale || 'decimal10';
   const hiddenTypes = useMemo(() => new Set(state.settings.hiddenMediaTypes || []), [state.settings.hiddenMediaTypes]);
   const visibleMediaTypes = useMemo(
@@ -127,9 +148,22 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         if (typeFilter !== 'All' && item.type !== typeFilter) return false;
         if (statusFilter !== 'All' && item.status !== statusFilter) return false;
         if (favoritesOnly && !item.favorite) return false;
+        if (onMyServicesOnly && activeSubs.size > 0) {
+          const p = (item.platform || '').toLowerCase();
+          if (!p || !Array.from(activeSubs).some((sub) => p.includes(sub))) return false;
+        }
+        if (contextFilter !== 'All' && item.watchContext !== contextFilter) return false;
+        if (timeBudget !== 'all') {
+          const rt = item.runtimeMinutes;
+          if (!rt) return false;
+          if (timeBudget === 'under45' && rt >= 45) return false;
+          if (timeBudget === '45to90' && (rt < 45 || rt > 90)) return false;
+          if (timeBudget === '90to120' && (rt < 90 || rt > 120)) return false;
+          if (timeBudget === 'over120' && rt <= 120) return false;
+        }
         if (minRating !== null && (item.rating === null || item.rating < minRating)) return false;
         if (effectiveQuery) {
-          const hay = `${item.title} ${item.creator} ${item.genre} ${item.tags} ${item.shelves} ${item.note} ${item.withWho || ''}`.toLowerCase();
+          const hay = `${item.title} ${item.creator} ${item.genre} ${item.tags} ${item.shelves} ${item.note} ${item.withWho || ''} ${item.platform || ''} ${item.watchFormat || ''}`.toLowerCase();
           if (!hay.includes(effectiveQuery)) return false;
         }
         return true;
@@ -148,7 +182,19 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             return b.updatedAt.localeCompare(a.updatedAt);
         }
       });
-  }, [state.items, typeFilter, statusFilter, favoritesOnly, minRating, effectiveQuery, sortBy]);
+  }, [
+    state.items,
+    typeFilter,
+    statusFilter,
+    favoritesOnly,
+    onMyServicesOnly,
+    activeSubs,
+    contextFilter,
+    timeBudget,
+    minRating,
+    effectiveQuery,
+    sortBy,
+  ]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -180,15 +226,94 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     }
   };
 
+  const isNaturalFit = (state.settings.posterFit ?? 'natural') === 'natural';
   const gridColsClass =
     state.settings.posterSize === 'small'
-      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-6'
+      ? isNaturalFit
+        ? 'columns-2 gap-5 sm:columns-3 md:columns-5 xl:columns-6'
+        : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-6'
       : state.settings.posterSize === 'large'
-        ? 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-4'
-        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+        ? isNaturalFit
+          ? 'columns-2 gap-5 sm:columns-2 lg:columns-4'
+          : 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-4'
+        : isNaturalFit
+          ? 'columns-2 gap-5 sm:columns-3 lg:columns-4 xl:columns-5'
+          : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
 
   return (
     <div className="space-y-6">
+      {state.settings.demo && state.items.length > 0 && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] px-4 py-2.5 text-xs"
+          style={{ borderRadius: '10px' }}
+        >
+          <span className="text-[var(--vb-text)]">
+            Showing the <strong>{state.items.length}-item sample library</strong> saved in your local vault.
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {onStartCleanLibrary && !confirmClearDemo && (
+              <button
+                type="button"
+                onClick={() => setConfirmClearDemo(true)}
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1 font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)] whitespace-nowrap"
+                style={{ borderRadius: '6px' }}
+              >
+                Clear & start empty
+              </button>
+            )}
+            {onStartCleanLibrary && confirmClearDemo && (
+              <span className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStartCleanLibrary();
+                    setConfirmClearDemo(false);
+                  }}
+                  className="bg-red-600 px-2.5 py-1 font-semibold text-white whitespace-nowrap"
+                  style={{ borderRadius: '6px' }}
+                >
+                  Confirm clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearDemo(false)}
+                  className="px-1.5 py-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                >
+                  Cancel
+                </button>
+              </span>
+            )}
+            {onOpenImport && (
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="px-2 py-1 font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+              >
+                Import library
+              </button>
+            )}
+            {onDiscover && (
+              <button
+                type="button"
+                onClick={onDiscover}
+                className="px-2 py-1 font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+              >
+                Add from Discover
+              </button>
+            )}
+            {onUpdateSettings && (
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ demo: false })}
+                className="px-2 py-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)] whitespace-nowrap"
+              >
+                Keep as mine
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">My Library</h1>
@@ -232,10 +357,54 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             <option value="All">All statuses</option>
             {MEDIA_STATUSES.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {STATUS_LABELS[s]}
               </option>
             ))}
           </select>
+
+          <select
+            aria-label="Filter by runtime"
+            value={timeBudget}
+            onChange={(e) => setTimeBudget(e.target.value as typeof timeBudget)}
+            className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs font-medium text-[var(--vb-text)]"
+            style={{ borderRadius: '8px' }}
+          >
+            <option value="all">Any runtime</option>
+            <option value="under45">Under 45m</option>
+            <option value="45to90">45–90m</option>
+            <option value="90to120">90–120m</option>
+            <option value="over120">2h+</option>
+          </select>
+
+          <select
+            aria-label="Filter by context"
+            value={contextFilter}
+            onChange={(e) => setContextFilter(e.target.value as WatchContext | 'All')}
+            className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-2 text-xs font-medium text-[var(--vb-text)]"
+            style={{ borderRadius: '8px' }}
+          >
+            <option value="All">Any mood/context</option>
+            {WATCH_CONTEXTS.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+
+          {activeSubs.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setOnMyServicesOnly((v) => !v)}
+              className={`border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                onMyServicesOnly
+                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                  : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+              }`}
+              style={{ borderRadius: '8px' }}
+            >
+              On my services
+            </button>
+          )}
 
           <select
             aria-label="Sort library"
@@ -267,7 +436,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             {(
               [
                 ['grid', LayoutGrid, 'Theatrical posters'],
-                ['physical', Disc3, 'Physical collector shelf'],
+                ...(modules.physicalShelf ? ([['physical', Disc3, 'Physical collector shelf']] as const) : []),
                 ['list', List, 'Editorial list'],
                 ['table', Table2, 'Data table'],
                 ['shelf', Columns3, 'Status board'],
@@ -414,7 +583,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         >
           <span className="font-semibold text-[var(--vb-text)] font-mono-num">{selectedIds.size} selected</span>
           <div className="flex flex-wrap items-center gap-2">
-            {(['In progress', 'Completed', 'Paused', 'Planning'] as MediaStatus[]).map((st) => (
+            {(['Backlog', 'In progress', 'Completed', 'Paused', 'Planning', 'Dropped'] as MediaStatus[]).map((st) => (
               <button
                 key={st}
                 onClick={() => {
@@ -424,7 +593,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1 text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
                 style={{ borderRadius: '6px' }}
               >
-                Mark {st}
+                Mark {STATUS_LABELS[st]}
               </button>
             ))}
             <button
@@ -479,28 +648,36 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           </div>
         </div>
       ) : viewMode === 'grid' ? (
-        /* FRAMELESS THEATRICAL POSTER GRID */
-        <div className={`grid gap-x-5 gap-y-7 ${gridColsClass}`}>
-          {filtered.map((world) => {
+        /* ADAPTIVE NATURAL-RATIO MASONRY (default) OR UNIFORM POSTER GRID (optional) */
+        <div className={isNaturalFit ? gridColsClass : `grid gap-x-5 gap-y-7 ${gridColsClass}`}>
+          {filtered.map((world, idx) => {
             const checked = selectedIds.has(world.id);
+            const staggerMs = Math.min(idx, 12) * 28;
             return (
-              <article key={world.id} className="group flex flex-col min-w-0">
+              <article
+                key={world.id}
+                className={`vb-card-enter group flex flex-col min-w-0 ${isNaturalFit ? 'mb-6 break-inside-avoid' : ''}`}
+                style={{ ['--vb-delay' as string]: `${staggerMs}ms` }}
+              >
                 <div
-                  className={`relative aspect-[2/3] w-full overflow-hidden bg-[var(--vb-surface)] transition-all duration-200 group-hover:-translate-y-1 ${
-                    checked ? 'ring-2 ring-[var(--vb-accent)]' : ''
-                  }`}
+                  className={`relative w-full overflow-hidden bg-[var(--vb-surface)] transition-[transform,box-shadow] duration-250 group-hover:-translate-y-1 group-hover:shadow-2xl ${
+                    isNaturalFit ? '' : 'aspect-[2/3]'
+                  } ${checked ? 'ring-2 ring-[var(--vb-accent)]' : ''}`}
                   style={{
                     borderRadius: 'var(--vb-radius)',
                     boxShadow: '0 10px 26px rgba(0,0,0,0.28)',
                   }}
                 >
-                  <button onClick={() => onOpenWorld(world)} className="block h-full w-full text-left">
+                  <button onClick={() => onOpenWorld(world)} className={`block w-full text-left ${isNaturalFit ? '' : 'h-full'}`}>
                     <PosterArt
                       src={world.poster}
+                      fallbackSrc={world.banner}
                       title={world.title}
                       type={world.type}
                       year={world.year}
-                      className="h-full w-full"
+                      naturalAspect={isNaturalFit}
+                      priority={idx < 10}
+                      className={isNaturalFit ? 'w-full' : 'h-full w-full'}
                     />
                   </button>
 
@@ -706,10 +883,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   </span>
                   <button
                     onClick={() => onLogSession(world)}
-                    className="border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    title="Optional: manually override time spent"
+                    className="border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
                     style={{ borderRadius: '6px' }}
                   >
-                    Log session
+                    Time (opt.)
                   </button>
                 </div>
               </div>
@@ -757,7 +935,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       {world.creator && <span className="ml-2 text-xs text-[var(--vb-muted)]">{world.creator}</span>}
                     </td>
                     <td className="py-2.5 px-3 text-xs text-[var(--vb-muted)]">{world.type}</td>
-                    <td className="py-2.5 px-3 text-xs text-[var(--vb-text)]">{world.status}</td>
+                    <td className="py-2.5 px-3 text-xs text-[var(--vb-text)]">{STATUS_LABELS[world.status]}</td>
                     <td className="py-2.5 px-3 text-right font-mono-num text-xs text-[var(--vb-muted)]">
                       {world.progressCurrent !== null && world.progressTotal
                         ? `${world.progressCurrent}/${world.progressTotal}`
@@ -771,7 +949,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                         onClick={() => onLogSession(world)}
                         className="text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
                       >
-                        Log session
+                        Log time
                       </button>
                     </td>
                   </tr>
@@ -781,7 +959,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           </table>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           {MEDIA_STATUSES.map((status) => {
             const colItems = filtered.filter((i) => i.status === status);
             return (
@@ -791,7 +969,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 style={{ borderRadius: 'var(--vb-radius)' }}
               >
                 <div className="flex items-center justify-between border-b border-[var(--vb-border)] pb-2">
-                  <span className="text-xs font-semibold text-[var(--vb-text)]">{status}</span>
+                  <span className="text-xs font-semibold text-[var(--vb-text)]">{STATUS_LABELS[status]}</span>
                   <span className="font-mono-num text-xs text-[var(--vb-muted)]">{colItems.length}</span>
                 </div>
                 {colItems.length === 0 ? (

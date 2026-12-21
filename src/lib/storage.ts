@@ -280,7 +280,7 @@ async function writeIndexedDB(state: VastboundState, takeSnapshot = false, vault
   });
 }
 
-export async function listSnapshots(): Promise<VaultSnapshotMeta[]> {
+export async function listSnapshots(vaultId = 'main'): Promise<VaultSnapshotMeta[]> {
   const db = await openDatabase();
   if (!db) return [];
   return new Promise((resolve) => {
@@ -291,6 +291,7 @@ export async function listSnapshots(): Promise<VaultSnapshotMeta[]> {
         const rows = Array.isArray(req.result) ? req.result : [];
         resolve(
           rows
+            .filter((r: any) => (r.vaultId || 'main') === vaultId)
             .map((r: any) => ({
               id: String(r.id),
               savedAt: String(r.savedAt),

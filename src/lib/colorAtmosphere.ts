@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ThemeId } from '../types/vastbound';
+import { getThemeSpec } from './themes';
 
 export interface ChameleonPalette {
   accent: string;
@@ -9,8 +10,6 @@ export interface ChameleonPalette {
   rgb: [number, number, number];
   source: 'sampled' | 'fallback' | 'disabled';
 }
-
-const LIGHT_THEMES = new Set<ThemeId>(['paper', 'parchment', 'sakura']);
 
 // Curated cinema-grade fallback hues when external cover hosts block CORS pixel reads
 const ARCHIVAL_FALLBACK_HUES = [32, 18, 44, 158, 198, 214, 266, 338, 12, 174];
@@ -200,10 +199,10 @@ export function useChameleonPalette(
   themeId?: ThemeId
 ): ChameleonPalette {
   const isLightTheme = useMemo(() => {
-    if (themeId) return LIGHT_THEMES.has(themeId);
+    if (themeId) return getThemeSpec(themeId).isLight;
     if (typeof document !== 'undefined') {
       const domTheme = document.documentElement.dataset.theme as ThemeId | undefined;
-      if (domTheme) return LIGHT_THEMES.has(domTheme);
+      if (domTheme) return getThemeSpec(domTheme).isLight;
     }
     return false;
   }, [themeId]);

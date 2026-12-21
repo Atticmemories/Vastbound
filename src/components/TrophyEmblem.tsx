@@ -9,10 +9,11 @@ interface TrophyEmblemProps {
 }
 
 const TIER_COLORS: Record<RarityTier, { ring: string; stroke: string; fill: string }> = {
-  Common: { ring: '#7d8a9c', stroke: '#b8c4d6', fill: 'rgba(184, 196, 214, 0.12)' },
-  Rare: { ring: '#5ca9e6', stroke: '#9cd2ff', fill: 'rgba(92, 169, 230, 0.14)' },
-  Epic: { ring: '#b07ce8', stroke: '#d8b8ff', fill: 'rgba(176, 124, 232, 0.16)' },
-  Legendary: { ring: '#e0a93b', stroke: '#f7d584', fill: 'rgba(224, 169, 59, 0.18)' },
+  Common: { ring: '#7d8a9c', stroke: '#c5d0e0', fill: 'rgba(184, 196, 214, 0.14)' },
+  Rare: { ring: '#5ca9e6', stroke: '#a0d6ff', fill: 'rgba(92, 169, 230, 0.16)' },
+  Epic: { ring: '#b07ce8', stroke: '#dcbfff', fill: 'rgba(176, 124, 232, 0.18)' },
+  Legendary: { ring: '#e0a93b', stroke: '#f9db92', fill: 'rgba(224, 169, 59, 0.20)' },
+  Mythic: { ring: '#f06c9b', stroke: '#ffc2d6', fill: 'rgba(240, 108, 155, 0.22)' },
 };
 
 function renderGlyph(emblemKey: string, stroke: string) {
@@ -228,9 +229,14 @@ function renderGlyph(emblemKey: string, stroke: string) {
 }
 
 export const TrophyEmblem: React.FC<TrophyEmblemProps> = ({ emblemKey, tier, unlocked, size = 56 }) => {
+  const tierPal = TIER_COLORS[tier];
   const palette = unlocked
-    ? TIER_COLORS[tier]
-    : { ring: 'rgba(148,157,176,0.28)', stroke: 'rgba(148,157,176,0.45)', fill: 'rgba(148,157,176,0.05)' };
+    ? tierPal
+    : {
+        ring: `${tierPal.ring}88`,
+        stroke: `${tierPal.stroke}aa`,
+        fill: 'rgba(255,255,255,0.03)',
+      };
 
   return (
     <svg
@@ -239,10 +245,19 @@ export const TrophyEmblem: React.FC<TrophyEmblemProps> = ({ emblemKey, tier, unl
       viewBox="0 0 64 64"
       aria-hidden="true"
       className="shrink-0"
-      style={{ opacity: unlocked ? 1 : 0.72 }}
+      style={{ opacity: unlocked ? 1 : 0.88 }}
     >
-      {/* Outer octagonal or circular architectural seal */}
-      {tier === 'Legendary' ? (
+      {/* Outer architectural seal per rarity tier */}
+      {tier === 'Mythic' ? (
+        <>
+          <polygon
+            points="32,2 41,11 54,10 53,23 62,32 53,41 54,54 41,53 32,62 23,53 10,54 11,41 2,32 11,23 10,10 23,11"
+            fill={palette.fill}
+            stroke={palette.ring}
+            strokeWidth="1.5"
+          />
+        </>
+      ) : tier === 'Legendary' ? (
         <polygon
           points="32,3 52,11 61,32 52,53 32,61 12,53 3,32 12,11"
           fill={palette.fill}

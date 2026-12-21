@@ -223,6 +223,38 @@ export function applyAppearanceToDocument(settings: AppearanceSettings): void {
   root.dataset.density = settings.density;
   root.dataset.reducedMotion = settings.reducedMotion ? 'true' : 'false';
   root.dataset.texture = settings.surfaceTexture || 'clean';
+
+  // Layer 2 & 4: Scoped allowlisted CSS design token overrides (extension tokens -> user overrides)
+  const SAFE_TOKEN_KEYS = new Set([
+    '--vb-bg',
+    '--vb-surface',
+    '--vb-surface-2',
+    '--vb-border',
+    '--vb-border-strong',
+    '--vb-text',
+    '--vb-muted',
+    '--vb-accent',
+    '--vb-accent-fg',
+    '--vb-accent-soft',
+    '--vb-radius',
+  ]);
+  const isSafeCssValue = (v: string) => v.length > 0 && v.length <= 64 && !/[{};<>\\]/.test(v);
+
+  for (const ext of settings.extensions || []) {
+    if (!ext.enabled || !ext.tokenOverrides) continue;
+    for (const [k, v] of Object.entries(ext.tokenOverrides)) {
+      if (SAFE_TOKEN_KEYS.has(k) && typeof v === 'string' && isSafeCssValue(v.trim())) {
+        root.style.setProperty(k, v.trim());
+      }
+    }
+  }
+  if (settings.tokenOverrides) {
+    for (const [k, v] of Object.entries(settings.tokenOverrides)) {
+      if (SAFE_TOKEN_KEYS.has(k) && typeof v === 'string' && isSafeCssValue(v.trim())) {
+        root.style.setProperty(k, v.trim());
+      }
+    }
+  }
 }
 
 export interface SkinPresetFile {
@@ -267,7 +299,16 @@ export function parseSkinPresetJson(raw: string): { ok: boolean; skin?: Partial<
     const validThemes = new Set(THEME_LIST.map((t) => t.id));
     const clean: Partial<AppearanceSettings> = {};
     if (typeof s.theme === 'string' && validThemes.has(s.theme as ThemeId)) clean.theme = s.theme as ThemeId;
-    if (s.layoutMode === 'cinematic' || s.layoutMode === 'editorial' || s.layoutMode === 'hub') clean.layoutMode = s.layoutMode;
+    if (
+      s.layoutMode === 'cinematic' ||
+      s.layoutMode === 'editorial' ||
+      s.layoutMode === 'hub' ||
+      s.layoutMode === 'topnav' ||
+      s.layoutMode === 'gallery' ||
+      s.layoutMode === 'command'
+    ) {
+      clean.layoutMode = s.layoutMode;
+    }
     if (typeof s.accent === 'string' && (s.accent === 'auto' || /^#[0-9a-fA-F]{6}$/.test(s.accent))) clean.accent = s.accent;
     if (s.tone === 'reflective' || s.tone === 'playful' || s.tone === 'minimal' || s.tone === 'off') clean.tone = s.tone;
     if (s.density === 'compact' || s.density === 'cozy' || s.density === 'spacious') clean.density = s.density;

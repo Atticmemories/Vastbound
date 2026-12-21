@@ -6,11 +6,13 @@ import {
   Download,
   FileUp,
   Film,
+  Frame,
   Gamepad2,
   History,
   ImagePlus,
   LayoutGrid,
   Palette,
+  PanelTop,
   Plus,
   Radio,
   RefreshCw,
@@ -19,12 +21,24 @@ import {
   Server,
   ShieldCheck,
   Sparkles,
+  Terminal,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { LayeredCustomizationPanel } from './LayeredCustomizationPanel';
 import { ACCENT_SWATCHES, THEME_LIST, createSkinPresetJson, parseSkinPresetJson } from '../lib/themes';
+import {
+  MODULE_GROUPS,
+  MODULE_META,
+  PRESET_META,
+  PRESET_MODULES,
+  countEnabledModules,
+  detectPreset,
+  getEnabledModules,
+  type ModuleKey,
+} from '../lib/modules';
 import {
   createVerifiedBackup,
   exportLibraryCsv,
@@ -39,6 +53,7 @@ import { commitSmartImport, previewSmartImport, type ImportPreviewReport } from 
 import { listSnapshots, restoreSnapshotById, type VaultSnapshotMeta } from '../lib/storage';
 import {
   MEDIA_TYPES,
+  REGIONAL_PROVIDERS,
   type AppearanceSettings,
   type CardShape,
   type DensityMode,
@@ -58,6 +73,7 @@ interface StudioPageProps {
   state: VastboundState;
   activeVaultId: string;
   serverVaultSynced: boolean;
+  initialTab?: 'setup' | 'appearance' | 'library' | 'data' | 'selfhost' | 'extensions';
   onNavigate: (page: PageId) => void;
   onUpdateSettings: (patch: Partial<AppearanceSettings>) => void;
   onReplaceState: (next: VastboundState, message: string) => void;
@@ -89,20 +105,38 @@ const LAYOUT_MODES: Array<{
   {
     id: 'cinematic',
     name: 'Cinematic Stage',
-    desc: 'Ambient hero spotlight driven by your active world, frameless 2:3 theatrical posters, and hover quick-actions.',
+    desc: 'Ambient hero spotlight driven by your active world, left sidebar rail, and frameless 2:3 theatrical posters.',
     icon: Film,
   },
   {
     id: 'editorial',
     name: 'Editorial Journal',
-    desc: 'Print-inspired broadsheet rhythm, architectural hairline dividers, and oversized serif numerals.',
+    desc: 'Broadsheet serif masthead, architectural hairline dividers, oversized numerals, and reading-list rows.',
     icon: BookOpen,
   },
   {
     id: 'hub',
     name: 'Media Hub',
-    desc: 'Living-room horizontal snap-scrolling poster carousels with scroll arrows and collapsible rail sidebar.',
+    desc: 'Slim icon-rail navigation paired with living-room horizontal snap-scrolling poster carousels.',
     icon: LayoutGrid,
+  },
+  {
+    id: 'topnav',
+    name: 'Top Navigation',
+    desc: 'Zero left sidebar—sleek full-width horizontal top bar for an ultra-wide widescreen theater canvas.',
+    icon: PanelTop,
+  },
+  {
+    id: 'gallery',
+    name: 'Museum Gallery',
+    desc: 'Airy exhibition spacing, centered archival typography, and matted caption-below art plates.',
+    icon: Frame,
+  },
+  {
+    id: 'command',
+    name: 'Command Desk',
+    desc: 'No giant hero—tight power-user sidebar, compact KPI ribbon, and split active queue & activity ledger.',
+    icon: Terminal,
   },
 ];
 
@@ -110,6 +144,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   state,
   activeVaultId,
   serverVaultSynced,
+  initialTab = 'setup',
   onNavigate,
   onUpdateSettings,
   onReplaceState,
@@ -139,10 +174,42 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   const [rubricType, setRubricType] = useState<MediaType>('Movie');
   const [newCriterionLabel, setNewCriterionLabel] = useState('');
   const [newCriterionWeight, setNewCriterionWeight] = useState<number>(2);
+  const [activeTab, setActiveTab] = useState<'setup' | 'appearance' | 'library' | 'data' | 'selfhost' | 'extensions'>(initialTab);
 
   useEffect(() => {
-    listSnapshots().then(setSnapshots).catch(() => {});
-  }, [state.updatedAt]);
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  const modules = useMemo(() => getEnabledModules(settings), [settings]);
+  const activePreset = useMemo(() => detectPreset(modules), [modules]);
+  const enabledCount = useMemo(() => countEnabledModules(modules), [modules]);
+
+  const handleApplyPreset = (presetId: Exclude<typeof activePreset, 'custom'>) => {
+    const nextModules = { ...PRESET_MODULES[presetId] };
+    onUpdateSettings({
+      profilePreset: presetId,
+      enabledModules: nextModules,
+      setupDismissed: true,
+    });
+    const label = PRESET_META.find((p) => p.id === presetId)?.label || presetId;
+    setStatusMessage({
+      ok: true,
+      text: `Switched to ${label} (${countEnabledModules(nextModules)} of ${MODULE_META.length} optional modules active). Your saved data is untouched.`,
+    });
+  };
+
+  const handleToggleModule = (key: ModuleKey) => {
+    const nextModules = { ...modules, [key]: !modules[key] };
+    onUpdateSettings({
+      profilePreset: detectPreset(nextModules),
+      enabledModules: nextModules,
+      setupDismissed: true,
+    });
+  };
+
+  useEffect(() => {
+    listSnapshots(activeVaultId).then(setSnapshots).catch(() => {});
+  }, [state.updatedAt, activeVaultId]);
 
   useEffect(() => {
     fetch('/api/integrations/status')
@@ -471,27 +538,56 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   };
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">
-            Appearance Studio & Self-Host Vault
-          </h1>
-          <p className="mt-1 text-sm text-[var(--vb-muted)]">
-            Switch layout architectures, palettes, and narrative voice effortlessly—or connect Jellyfin on your Ubuntu server.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <PWAInstallButton />
-        </div>
+    <div className="space-y-6">
+      <div className="space-y-1">
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">
+          Settings & Setup
+        </h1>
+        <p className="text-sm text-[var(--vb-muted)]">
+          Keep Vastbound calm by turning on only the features you actually want. Turning a module off never deletes your data.
+        </p>
       </div>
+
+      {/* Calm 5-Tab Underline Navigation */}
+      <nav
+        aria-label="Settings sections"
+        className="no-scrollbar flex items-center gap-6 overflow-x-auto border-b border-[var(--vb-border)]"
+      >
+        {(
+          [
+            ['setup', 'Your Setup'],
+            ['appearance', 'Appearance'],
+            ['library', 'Library & Rating'],
+            ['data', 'Import & Backup'],
+            ['selfhost', 'Self-Host'],
+            ['extensions', 'Extensions & API'],
+          ] as const
+        ).map(([id, label]) => {
+          const isTabActive = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`relative pb-3 pt-0.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                isTabActive ? 'text-[var(--vb-text)]' : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+              }`}
+            >
+              <span>{label}</span>
+              {isTabActive && (
+                <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--vb-accent)]" />
+              )}
+            </button>
+          );
+        })}
+      </nav>
 
       {statusMessage && (
         <div
           className={`flex items-center gap-2 border px-4 py-3 text-xs ${
             statusMessage.ok
               ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-text)]'
-              : 'border-red-500/40 bg-red-500/10 text-red-300'
+              : 'border-red-500/40 bg-red-500/10 text-red-500'
           }`}
           style={{ borderRadius: '8px' }}
         >
@@ -500,11 +596,130 @@ export const StudioPage: React.FC<StudioPageProps> = ({
         </div>
       )}
 
-      {/* Personalization & Launch Checklist */}
-      <section
-        className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5"
-        style={{ borderRadius: 'var(--vb-radius)' }}
-      >
+      {activeTab === 'setup' && (
+        <div className="space-y-8">
+          {/* 4 One-Click Adaptive Presets */}
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">
+                  How do you want Vastbound to feel?
+                </h2>
+                <p className="text-xs text-[var(--vb-muted)]">
+                  Start with a preset, then fine-tune individual switches below anytime.
+                </p>
+              </div>
+              <span className="font-mono-num text-xs text-[var(--vb-muted)]">
+                {enabledCount} / {MODULE_META.length} optional modules on
+                {activePreset === 'custom' ? ' · Custom' : ''}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {PRESET_META.map((preset) => {
+                const isSelected = activePreset === preset.id;
+                const presetCount = countEnabledModules(PRESET_MODULES[preset.id]);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleApplyPreset(preset.id)}
+                    className={`flex flex-col justify-between gap-3 border p-4 text-left transition-colors ${
+                      isSelected
+                        ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)]'
+                        : 'border-[var(--vb-border)] bg-[var(--vb-surface)] hover:border-[var(--vb-border-strong)]'
+                    }`}
+                    style={{ borderRadius: 'var(--vb-radius)' }}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-[var(--vb-text)]">{preset.label}</span>
+                        {isSelected && <CheckCircle2 className="h-4 w-4 text-[var(--vb-accent)] shrink-0" />}
+                      </div>
+                      <p className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-accent)]">
+                        {preset.tagline} · {presetCount} on
+                      </p>
+                      <p className="pt-1 text-xs leading-relaxed text-[var(--vb-muted)]">
+                        {preset.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Grouped Individual Module Toggles */}
+          <section
+            className="space-y-6 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+            style={{ borderRadius: 'var(--vb-radius)' }}
+          >
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[var(--vb-text)]">
+                Feature Switches
+              </h2>
+              <p className="text-xs text-[var(--vb-muted)]">
+                Turn off anything you don’t use—it vanishes from menus, headers, and detail views right away.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              {MODULE_GROUPS.map((group) => {
+                const groupItems = MODULE_META.filter((m) => m.group === group);
+                return (
+                  <div key={group} className="space-y-2.5">
+                    <h3 className="font-mono-num text-[10px] uppercase tracking-[0.16em] text-[var(--vb-muted)]">
+                      {group}
+                    </h3>
+                    <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)]" style={{ borderRadius: '8px' }}>
+                      {groupItems.map((mod) => {
+                        const on = modules[mod.id];
+                        return (
+                          <label
+                            key={mod.id}
+                            className="flex cursor-pointer items-center justify-between gap-4 px-3.5 py-3 hover:bg-[var(--vb-surface-2)]/60 transition-colors"
+                          >
+                            <span className="min-w-0">
+                              <span className="block text-xs font-semibold text-[var(--vb-text)]">
+                                {mod.label}
+                              </span>
+                              <span className="block text-[11px] leading-snug text-[var(--vb-muted)]">
+                                {mod.description}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={on}
+                              aria-label={mod.label}
+                              onClick={() => handleToggleModule(mod.id)}
+                              className={`relative h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                                on
+                                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent)]'
+                                  : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)]'
+                              }`}
+                            >
+                              <span
+                                className={`block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                                  on ? 'translate-x-4' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </button>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Personalization & Launch Checklist */}
+          <section
+            className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5"
+            style={{ borderRadius: 'var(--vb-radius)' }}
+          >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-lg font-semibold text-[var(--vb-text)]">
@@ -554,8 +769,11 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           ))}
         </div>
       </section>
+        </div>
+      )}
 
       {/* Personal Identity & Signature Rituals ("The Vastbound Touch") */}
+      {activeTab === 'library' && (
       <section
         className="space-y-6 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
         style={{ borderRadius: 'var(--vb-radius)' }}
@@ -590,6 +808,54 @@ export const StudioPage: React.FC<StudioPageProps> = ({
               style={{ borderRadius: '8px' }}
             />
           </label>
+        </div>
+
+        {/* Region & Active Streaming / Media Subscriptions */}
+        <div className="space-y-3 border-t border-[var(--vb-border)] pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--vb-text)]">Region & Active Subscriptions</h3>
+              <p className="text-xs text-[var(--vb-muted)]">
+                Save the services you already pay for (India + global platforms) to filter your library with one click.
+              </p>
+            </div>
+            <select
+              aria-label="Catalog region"
+              value={settings.region || 'IN'}
+              onChange={(e) => onUpdateSettings({ region: e.target.value })}
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)]"
+              style={{ borderRadius: '8px' }}
+            >
+              <option value="IN">India (IN)</option>
+              <option value="US">United States (US)</option>
+              <option value="GB">United Kingdom (GB)</option>
+              <option value="Global">Global</option>
+            </select>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(REGIONAL_PROVIDERS[settings.region || 'IN'] || REGIONAL_PROVIDERS.Global).map((service) => {
+              const selected = (settings.activeSubscriptions || []).includes(service);
+              return (
+                <button
+                  key={service}
+                  type="button"
+                  onClick={() => {
+                    const cur = settings.activeSubscriptions || [];
+                    const next = selected ? cur.filter((s) => s !== service) : [...cur, service];
+                    onUpdateSettings({ activeSubscriptions: next });
+                  }}
+                  className={`border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    selected
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                      : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  {selected ? `✓ ${service}` : service}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Custom Rating Scale + Tactile Surface Texture */}
@@ -785,6 +1051,18 @@ export const StudioPage: React.FC<StudioPageProps> = ({
               <p className="mt-0.5 text-xs text-[var(--vb-muted)]">
                 Define the exact scoring pillars and weights for each media format. Score any world in its Living Dossier or Completion Stamp to compute its weighted score automatically.
               </p>
+              {!modules.rubrics && (
+                <p className="mt-1.5 text-xs text-[var(--vb-muted)]">
+                  Rubric charts are currently hidden inside world details.{' '}
+                  <button
+                    type="button"
+                    onClick={() => handleToggleModule('rubrics')}
+                    className="font-medium text-[var(--vb-accent)] hover:underline"
+                  >
+                    Turn on Weighted Rating Rubrics
+                  </button>
+                </p>
+              )}
             </div>
             {settings.ratingRubrics?.[rubricType] && (
               <button
@@ -895,17 +1173,20 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           </form>
         </div>
       </section>
+      )}
 
-      {/* 3 Layout Architectures */}
+      {activeTab === 'appearance' && (
+        <div className="space-y-8">
+      {/* 6 Distinct Layout Architectures */}
       <section className="space-y-4">
         <div>
           <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">Layout Architecture</h2>
           <p className="text-xs text-[var(--vb-muted)]">
-            Pick how Vastbound stages your archive—also switchable anytime with ⌘K or directly on Overview.
+            Six genuinely distinct shells that reshape navigation chrome and your Overview rhythm—also switchable anytime via ⌘K.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {LAYOUT_MODES.map(({ id, name, desc, icon: Icon }) => {
             const active = settings.layoutMode === id;
             return (
@@ -1184,6 +1465,34 @@ export const StudioPage: React.FC<StudioPageProps> = ({
                   </button>
                 ))}
               </div>
+              <div
+                className="flex gap-1 bg-[var(--vb-surface-2)] p-1"
+                style={{ borderRadius: '8px' }}
+                title="Choose whether thumbnails keep their true natural shape (landscape/square/portrait) or crop into uniform boxes."
+              >
+                {(
+                  [
+                    ['natural', 'Natural ratio'],
+                    ['uniform', 'Uniform crop'],
+                  ] as const
+                ).map(([fit, label]) => {
+                  const active = (settings.posterFit ?? 'natural') === fit;
+                  return (
+                    <button
+                      key={fit}
+                      onClick={() => onUpdateSettings({ posterFit: fit })}
+                      className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                        active
+                          ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
+                          : 'text-[var(--vb-muted)]'
+                      }`}
+                      style={{ borderRadius: '6px' }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-5 pt-1">
@@ -1225,7 +1534,11 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           </div>
         </div>
       </section>
+        </div>
+      )}
 
+      {activeTab === 'data' && (
+        <div className="space-y-8">
       {/* Zero-Friction Smart Importers (No API Keys, No Phone Numbers) */}
       <section
         className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
@@ -1341,7 +1654,28 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           </div>
         )}
       </section>
+        </div>
+      )}
 
+      {activeTab === 'selfhost' && (
+      <div className="space-y-4">
+        {!modules.selfHost && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-4 py-3 text-xs"
+            style={{ borderRadius: '8px' }}
+          >
+            <span className="text-[var(--vb-muted)]">
+              Self-Host mode is currently switched off in Your Setup, though all Jellyfin & Docker tools remain ready below.
+            </span>
+            <button
+              type="button"
+              onClick={() => handleToggleModule('selfHost')}
+              className="font-semibold text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+            >
+              Mark Self-Host active
+            </button>
+          </div>
+        )}
       {/* Self-Hosting on Ubuntu + Canonical Jellyfin Webhook Sync */}
       <section
         className="space-y-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
@@ -1459,7 +1793,11 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           </div>
         </form>
       </section>
+      </div>
+      )}
 
+      {activeTab === 'data' && (
+      <div className="space-y-6">
       {/* Data Vault & Verified Backups */}
       <section
         className="space-y-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
@@ -1572,7 +1910,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             </button>
           ) : (
             <div className="flex items-center gap-2 text-xs">
-              <span className="text-red-300">Clear all worlds & sessions?</span>
+              <span className="font-medium text-red-500">Clear all worlds & sessions?</span>
               <button
                 onClick={() => {
                   onStartCleanLibrary();
@@ -1590,6 +1928,33 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           )}
         </div>
       </section>
+
+      {/* Optional Standalone App Install (tucked calmly out of main navigation chrome) */}
+      <section
+        className="flex flex-wrap items-center justify-between gap-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div className="space-y-1 max-w-xl">
+          <h3 className="text-sm font-semibold text-[var(--vb-text)]">
+            Optional: Install as a standalone app
+          </h3>
+          <p className="text-xs leading-relaxed text-[var(--vb-muted)]">
+            Totally optional—Vastbound works normally in your browser tab. If you self-host on your own domain or LAN, installing it lets you open Vastbound in its own window with offline caching.
+          </p>
+        </div>
+        <PWAInstallButton />
+      </section>
+      </div>
+      )}
+
+      {activeTab === 'extensions' && (
+        <LayeredCustomizationPanel
+          settings={settings}
+          activeVaultId={activeVaultId}
+          onUpdateSettings={onUpdateSettings}
+          onNotify={(ok, text) => setStatusMessage({ ok, text })}
+        />
+      )}
     </div>
   );
 };

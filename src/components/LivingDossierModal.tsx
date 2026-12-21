@@ -25,10 +25,17 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AVAILABILITY_OPTIONS,
   CONNECTION_KINDS,
   MEDIA_STATUSES,
   MEDIA_TYPES,
   PROGRESS_UNITS,
+  REGIONAL_PROVIDERS,
+  STATUS_LABELS,
+  VERSION_TAGS,
+  WATCH_CONTEXTS,
+  WATCH_FORMATS,
+  type AvailabilityKind,
   type ConnectionKind,
   type MediaStatus,
   type MediaType,
@@ -37,6 +44,7 @@ import {
   type ScrapbookKind,
   type ScrapbookMoment,
   type VastboundState,
+  type WatchContext,
   type WorldItem,
 } from '../types/vastbound';
 import {
@@ -44,17 +52,20 @@ import {
   dateOnly,
   findEraForWorld,
   formatMinutes,
+  estimateItemMinutes,
   formatRating,
   formatRatingCompact,
   getConnectedUniverse,
   getConnectionsFor,
   getRubricForType,
+  isSafeExternalUrl,
   isSafeMediaUrl,
   splitList,
   uid,
 } from '../lib/core';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
 import { useChameleonPalette } from '../lib/colorAtmosphere';
+import { getEnabledModules } from '../lib/modules';
 import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
 import { RubricRadarChart } from './RubricRadarChart';
 
@@ -105,9 +116,12 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
   const [fillMode, setFillMode] = useState(false);
   const [quickTotalInput, setQuickTotalInput] = useState('');
 
-  // Custom poster override state
+  // Custom poster override & destructive confirmation state
+  const modules = useMemo(() => getEnabledModules(state.settings), [state.settings]);
   const [editingPoster, setEditingPoster] = useState(false);
   const [posterUrlDraft, setPosterUrlDraft] = useState(world.poster || '');
+  const [posterError, setPosterError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const posterFileRef = useRef<HTMLInputElement>(null);
 
   // Weighted Rubric interactive state
@@ -162,14 +176,28 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
   const [favorite, setFavorite] = useState(world.favorite);
   const [withWho, setWithWho] = useState(world.withWho || '');
   const [eraId, setEraId] = useState(world.eraId || '');
+  const [watchFormat, setWatchFormat] = useState(world.watchFormat || '');
+  const [versionTag, setVersionTag] = useState(world.versionTag || '');
+  const [platform, setPlatform] = useState(world.platform || '');
+  const [availability, setAvailability] = useState<AvailabilityKind>(world.availability || '');
+  const [runtimeMinutes, setRuntimeMinutes] = useState(
+    world.runtimeMinutes ? String(world.runtimeMinutes) : ''
+  );
+  const [watchContext, setWatchContext] = useState<WatchContext>(world.watchContext || '');
+  const [dropReason, setDropReason] = useState(world.dropReason || '');
+  const [spoilerShield, setSpoilerShield] = useState(Boolean(world.spoilerShield));
+  const [isPrivate, setIsPrivate] = useState(Boolean(world.isPrivate));
+  const [spoilersRevealed, setSpoilersRevealed] = useState(false);
   const [releaseDate, setReleaseDate] = useState(world.releaseDate);
   const [note, setNote] = useState(world.note);
 
-  // Sync drafts if the user jumps to a connected world while modal stays open
+  // Sync drafts only when switching to a different world while modal stays open
   useEffect(() => {
     setTab('overview');
     setEditingPoster(false);
     setEditingRubric(false);
+    setConfirmDelete(false);
+    setPosterError('');
     setPosterUrlDraft(world.poster || '');
     setTitle(world.title);
     setType(world.type);
@@ -186,6 +214,16 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
     setFavorite(world.favorite);
     setWithWho(world.withWho || '');
     setEraId(world.eraId || '');
+    setWatchFormat(world.watchFormat || '');
+    setVersionTag(world.versionTag || '');
+    setPlatform(world.platform || '');
+    setAvailability(world.availability || '');
+    setRuntimeMinutes(world.runtimeMinutes ? String(world.runtimeMinutes) : '');
+    setWatchContext(world.watchContext || '');
+    setDropReason(world.dropReason || '');
+    setSpoilerShield(Boolean(world.spoilerShield));
+    setIsPrivate(Boolean(world.isPrivate));
+    setSpoilersRevealed(false);
     setReleaseDate(world.releaseDate);
     setNote(world.note);
     setRevisitRating(world.rating !== null ? String(world.rating) : '');
@@ -196,7 +234,14 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
       for (const c of rubricCriteria) nextRubric[c.id] = seed;
     }
     setRubricDraft(nextRubric);
-  }, [world.id, rubricCriteria]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [world.id]);
+
+  useEffect(() => {
+    if (tab === 'scrapbook' && !modules.scrapbook) {
+      setTab('overview');
+    }
+  }, [tab, modules.scrapbook]);
 
   // Chameleon Atmosphere derived from real cover art
   const chameleonEnabled = state.settings.chameleonAtmosphere !== false;
@@ -265,6 +310,15 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
       favorite,
       withWho,
       eraId,
+      watchFormat,
+      versionTag,
+      platform,
+      availability,
+      runtimeMinutes: runtimeMinutes.trim() ? Number(runtimeMinutes) : null,
+      watchContext,
+      dropReason,
+      spoilerShield,
+      isPrivate,
       releaseDate,
       note,
     });
@@ -480,14 +534,14 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-5 backdrop-blur-sm"
+      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-5 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`${world.title} collector monograph`}
       onClick={onClose}
     >
       <div
-        className="relative flex h-[94vh] sm:h-[90vh] w-full max-w-5xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-2xl"
+        className="vb-modal-enter relative flex h-[94vh] sm:h-[90vh] w-full max-w-5xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-2xl"
         style={{ borderRadius: 'calc(var(--vb-radius) + 4px)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -558,20 +612,34 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                     <input
                       type="url"
                       value={posterUrlDraft}
-                      onChange={(e) => setPosterUrlDraft(e.target.value)}
+                      onChange={(e) => {
+                        setPosterUrlDraft(e.target.value);
+                        if (posterError) setPosterError('');
+                      }}
                       placeholder="Paste cover URL…"
                       className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-1.5 text-[11px] text-[var(--vb-text)]"
                       style={{ borderRadius: '6px' }}
                     />
+                    {posterError && (
+                      <p className="text-[11px] leading-snug text-red-500" role="alert">
+                        {posterError}
+                      </p>
+                    )}
                     <div className="flex gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
+                          const trimmed = posterUrlDraft.trim();
+                          if (trimmed && !isSafeMediaUrl(trimmed)) {
+                            setPosterError('Enter a valid http(s):// image URL or upload a file.');
+                            return;
+                          }
+                          setPosterError('');
                           onSaveWorld({
                             id: world.id,
                             title: world.title,
                             type: world.type,
-                            poster: posterUrlDraft.trim(),
+                            poster: trimmed,
                           });
                           setEditingPoster(false);
                         }}
@@ -613,11 +681,31 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   </h2>
                 </div>
 
-                {/* Quiet Architectural Vital Strip (Zero heavy boxes) */}
+                {/* Quiet Architectural Vital Strip with Quick Status Switcher */}
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[var(--vb-border)] py-3 text-xs">
                   <div>
                     <span className="block text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Status</span>
-                    <span className="font-semibold text-[var(--vb-text)]">{world.status}</span>
+                    <select
+                      aria-label="Quick change status"
+                      value={world.status}
+                      onChange={(e) => {
+                        const nextStatus = e.target.value as MediaStatus;
+                        onSaveWorld({
+                          id: world.id,
+                          title: world.title,
+                          type: world.type,
+                          status: nextStatus,
+                          ...(nextStatus === 'Completed' ? { progress: 100 } : {}),
+                        });
+                      }}
+                      className="bg-transparent font-semibold text-[var(--vb-text)] focus:outline-none cursor-pointer"
+                    >
+                      {MEDIA_STATUSES.map((s) => (
+                        <option key={s} value={s} className="bg-[#11151d] text-white">
+                          {STATUS_LABELS[s]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div className="h-6 w-px bg-[var(--vb-border)]" aria-hidden="true" />
                   <div>
@@ -637,10 +725,22 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   </div>
                   <div className="h-6 w-px bg-[var(--vb-border)]" aria-hidden="true" />
                   <div>
-                    <span className="block text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Logged time</span>
-                    <span className="font-mono-num font-semibold text-[var(--vb-text)]">
-                      {formatMinutes(totalLoggedMinutes)}
+                    <span className="block text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">
+                      Time spent
                     </span>
+                    {(() => {
+                      const est = estimateItemMinutes(world, totalLoggedMinutes);
+                      return (
+                        <span
+                          className="font-mono-num font-semibold text-[var(--vb-text)]"
+                          title={est.basis}
+                        >
+                          {est.minutes > 0
+                            ? `${est.source === 'logged' ? '' : '~'}${formatMinutes(est.minutes)}`
+                            : 'Not started'}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -648,12 +748,13 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => setTab('chronicle')}
-                    className="inline-flex items-center gap-1.5 bg-[var(--vb-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-90 whitespace-nowrap"
+                    title="Optional: manually record or override time spent"
+                    className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] whitespace-nowrap"
                     style={{ borderRadius: '8px' }}
                   >
-                    <Clock className="h-3.5 w-3.5" /> Log session
+                    <Clock className="h-3.5 w-3.5 text-[var(--vb-muted)]" /> Override time (opt.)
                   </button>
-                  {onStartTimer && (
+                  {modules.timer && onStartTimer && (
                     <button
                       onClick={() => {
                         onStartTimer(world);
@@ -705,11 +806,11 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   >
                     <Heart className="h-3.5 w-3.5" fill={world.favorite ? 'currentColor' : 'none'} />
                   </button>
-                  {world.externalUrl && (
+                  {world.externalUrl && isSafeExternalUrl(world.externalUrl) && (
                     <a
                       href={world.externalUrl}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       title="Open source reference"
                       className="inline-flex items-center gap-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-3 py-2 text-xs font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)] whitespace-nowrap"
                       style={{ borderRadius: '8px' }}
@@ -726,7 +827,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
               {(
                 [
                   ['overview', 'Monograph'],
-                  ['scrapbook', `Scrapbook (${scrapbookMoments.length})`],
+                  ...(modules.scrapbook ? ([['scrapbook', `Scrapbook (${scrapbookMoments.length})`]] as const) : []),
                   ['connections', `Connected (${directConnections.length})`],
                   ['chronicle', `Chronicle (${worldSessions.length})`],
                   ['edit', 'Edit details'],
@@ -760,43 +861,115 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
               <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.25fr_0.95fr]">
                 {/* LEFT COLUMN: Editorial Narrative, Metadata & Episode/Chapter Grid */}
                 <div className="space-y-6">
-                  {world.description && (
-                    <section className="space-y-1.5">
-                      <p className="font-mono-num text-[10px] tracking-[0.16em] text-[var(--vb-muted)] uppercase">
-                        Synopsis
-                      </p>
-                      <p className="text-sm leading-[1.7] text-[var(--vb-text)]/90">{world.description}</p>
+                  {world.spoilerShield && !spoilersRevealed && world.status !== 'Completed' ? (
+                    <section
+                      className="flex flex-wrap items-center justify-between gap-3 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)]/70 p-4 text-xs"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <span className="text-[var(--vb-muted)]">
+                        Spoiler guard is on for this title — synopsis and reflections stay hidden until revealed or completed.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSpoilersRevealed(true)}
+                        className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-1 font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        Reveal spoilers
+                      </button>
                     </section>
+                  ) : (
+                    <>
+                      {world.description && (
+                        <section className="space-y-1.5">
+                          <p className="font-mono-num text-[10px] tracking-[0.16em] text-[var(--vb-muted)] uppercase">
+                            Synopsis
+                          </p>
+                          <p className="text-sm leading-[1.7] text-[var(--vb-text)]/90">{world.description}</p>
+                        </section>
+                      )}
+
+                      {world.note && (
+                        <section className="space-y-1.5 border-t border-[var(--vb-border)] pt-5">
+                          <p
+                            className="font-mono-num text-[10px] tracking-[0.16em] uppercase"
+                            style={{ color: chameleon.accent }}
+                          >
+                            Personal reflection
+                          </p>
+                          <p className="font-display text-base leading-relaxed text-[var(--vb-text)]">“{world.note}”</p>
+                        </section>
+                      )}
+
+                      {world.memorableQuote && (
+                        <section className="space-y-1.5 border-t border-[var(--vb-border)] pt-5">
+                          <p
+                            className="inline-flex items-center gap-1.5 font-mono-num text-[10px] tracking-[0.16em] uppercase"
+                            style={{ color: chameleon.accent }}
+                          >
+                            <Quote className="h-3 w-3" /> Stamped memory
+                          </p>
+                          <p className="font-display text-base italic leading-relaxed text-[var(--vb-text)]">
+                            “{world.memorableQuote}”
+                          </p>
+                        </section>
+                      )}
+                    </>
                   )}
 
-                  {world.note && (
-                    <section className="space-y-1.5 border-t border-[var(--vb-border)] pt-5">
-                      <p
-                        className="font-mono-num text-[10px] tracking-[0.16em] uppercase"
-                        style={{ color: chameleon.accent }}
-                      >
-                        Personal reflection
+                  {world.status === 'Dropped' && world.dropReason && (
+                    <section className="space-y-1 border-l-2 border-red-500/60 pl-3 text-xs">
+                      <p className="font-mono-num text-[10px] uppercase tracking-[0.14em] text-red-400">
+                        Why dropped
                       </p>
-                      <p className="font-display text-base leading-relaxed text-[var(--vb-text)]">“{world.note}”</p>
-                    </section>
-                  )}
-
-                  {world.memorableQuote && (
-                    <section className="space-y-1.5 border-t border-[var(--vb-border)] pt-5">
-                      <p
-                        className="inline-flex items-center gap-1.5 font-mono-num text-[10px] tracking-[0.16em] uppercase"
-                        style={{ color: chameleon.accent }}
-                      >
-                        <Quote className="h-3 w-3" /> Stamped memory
-                      </p>
-                      <p className="font-display text-base italic leading-relaxed text-[var(--vb-text)]">
-                        “{world.memorableQuote}”
-                      </p>
+                      <p className="text-[var(--vb-text)]/90">{world.dropReason}</p>
                     </section>
                   )}
 
                   {/* Unboxed Archival Catalogue Details */}
                   <section className="space-y-2 border-t border-[var(--vb-border)] pt-5 text-xs text-[var(--vb-muted)]">
+                    {(world.watchFormat || world.versionTag || world.platform || world.availability) && (
+                      <div className="flex flex-wrap items-center gap-2 pb-1">
+                        {world.watchFormat && (
+                          <span className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-0.5 text-[11px] font-medium text-[var(--vb-text)]" style={{ borderRadius: '5px' }}>
+                            {world.watchFormat}
+                          </span>
+                        )}
+                        {world.versionTag && (
+                          <span className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-0.5 text-[11px] text-[var(--vb-text)]" style={{ borderRadius: '5px' }}>
+                            {world.versionTag}
+                          </span>
+                        )}
+                        {world.platform && (
+                          <span className="border border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--vb-accent)]" style={{ borderRadius: '5px' }}>
+                            {world.platform}
+                          </span>
+                        )}
+                        {world.availability && (
+                          <span className="border border-[var(--vb-border-strong)] px-2 py-0.5 text-[11px] text-[var(--vb-muted)]" style={{ borderRadius: '5px' }}>
+                            {AVAILABILITY_OPTIONS.find((o) => o.value === world.availability)?.label || world.availability}
+                          </span>
+                        )}
+                        {world.isPrivate && (
+                          <span className="border border-[var(--vb-border-strong)] px-2 py-0.5 text-[11px] text-[var(--vb-muted)]" style={{ borderRadius: '5px' }}>
+                            Private
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {world.runtimeMinutes && (
+                      <p>
+                        Runtime · <span className="font-mono-num text-[var(--vb-text)]">{formatMinutes(world.runtimeMinutes)}</span>
+                      </p>
+                    )}
+                    {world.watchContext && (
+                      <p>
+                        Watch context ·{' '}
+                        <span className="text-[var(--vb-text)]">
+                          {WATCH_CONTEXTS.find((c) => c.value === world.watchContext)?.label || world.watchContext}
+                        </span>
+                      </p>
+                    )}
                     {world.genre && (
                       <p>
                         Genres · <span className="text-[var(--vb-text)]">{world.genre}</span>
@@ -827,7 +1000,36 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                         </span>
                       </p>
                     )}
-                    {world.revisits && world.revisits.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-3 pt-2 text-[11px]">
+                      <span className="text-[var(--vb-muted)]">Lookup:</span>
+                      <a
+                        href={`https://www.justwatch.com/in/search?q=${encodeURIComponent(world.title)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[var(--vb-accent)] hover:underline"
+                      >
+                        JustWatch <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                      <a
+                        href={`https://trakt.tv/search?query=${encodeURIComponent(world.title)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[var(--vb-accent)] hover:underline"
+                      >
+                        Trakt <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                      {world.type === 'Anime' || world.type === 'Manga' ? (
+                        <a
+                          href={`https://myanimelist.net/search/all?q=${encodeURIComponent(world.title)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[var(--vb-accent)] hover:underline"
+                        >
+                          MyAnimeList <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
+                      ) : null}
+                    </div>
+                    {modules.revisits && world.revisits && world.revisits.length > 0 && (
                       <p>
                         Revisits logged ·{' '}
                         <span className="font-mono-num" style={{ color: chameleon.accent }}>
@@ -835,7 +1037,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                         </span>
                       </p>
                     )}
-                    {matchedEra && (
+                    {modules.eras && matchedEra && (
                       <p className="inline-flex items-center gap-1.5">
                         <BookMarked className="h-3.5 w-3.5" style={{ color: matchedEra.accentColor }} />
                         <span>
@@ -1006,6 +1208,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                 {/* RIGHT COLUMN: Weighted Rubric Radar Chart + Scrapbook Preview Strip */}
                 <div className="space-y-6">
                   {/* Weighted Rating Rubric with Live SVG Radar */}
+                  {modules.rubrics && (
                   <section
                     className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-5"
                     style={{ borderRadius: '10px' }}
@@ -1104,8 +1307,10 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                       </div>
                     )}
                   </section>
+                  )}
 
                   {/* Scrapbook Preview Strip inside Monograph */}
+                  {modules.scrapbook && (
                   <section
                     className="space-y-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/70 p-5"
                     style={{ borderRadius: '10px' }}
@@ -1175,6 +1380,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                       </div>
                     )}
                   </section>
+                  )}
 
                   {/* Quick Jump Row */}
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1197,7 +1403,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
               </div>
             )}
 
-            {tab === 'scrapbook' && (
+            {modules.scrapbook && tab === 'scrapbook' && (
               <div className="space-y-6">
                 <div>
                   <h3 className="font-display text-xl font-semibold text-[var(--vb-text)]">
@@ -1442,11 +1648,11 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                               <audio controls src={safeLink} className="h-9 w-full" />
                             )}
 
-                            {m.kind === 'audio' && safeLink && !isDirectAudio && (
+                            {m.kind === 'audio' && safeLink && isSafeExternalUrl(safeLink) && !isDirectAudio && (
                               <a
                                 href={safeLink}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--vb-accent)] hover:underline"
                               >
                                 <Music2 className="h-3.5 w-3.5" /> Open soundtrack / clip <ExternalLink className="h-3 w-3" />
@@ -1602,10 +1808,33 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                 {/* Sessions Column */}
                 <div className="space-y-4">
                   <div>
-                    <h3 className="font-display text-lg font-semibold text-[var(--vb-text)]">Session Log</h3>
+                    <h3 className="font-display text-lg font-semibold text-[var(--vb-text)]">
+                      Session Log (Optional)
+                    </h3>
                     <p className="text-xs text-[var(--vb-muted)]">
-                      Record explicit viewing, reading, or play sessions.
+                      Watched first and updating later? Use a one-tap button below — the live timer is completely optional.
                     </p>
+                  </div>
+
+                  {/* One-tap quick log without needing the live timer */}
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      ...(world.runtimeMinutes ? [{ label: `Runtime (${world.runtimeMinutes}m)`, mins: world.runtimeMinutes }] : []),
+                      { label: '+ 30m', mins: 30 },
+                      { label: '+ 45m', mins: 45 },
+                      { label: '+ 1h', mins: 60 },
+                      { label: '+ 2h', mins: 120 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => onLogSession(world.id, preset.mins, sessionDate, 'Quick log')}
+                        className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-accent)] transition-colors"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
                   </div>
 
                   <form
@@ -1661,7 +1890,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
 
                   {worldSessions.length === 0 ? (
                     <p className="py-6 text-center text-sm text-[var(--vb-muted)]">
-                      No recorded sessions for this world yet. Logged time appears in Insights and Overview.
+                      Optional: no manual overrides recorded. Overview and Insights automatically calculate time from this title’s runtime or average duration.
                     </p>
                   ) : (
                     <div
@@ -1694,6 +1923,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                 </div>
 
                 {/* Rewatch / Replay / Reread Runs Column */}
+                {modules.revisits && (
                 <div className="space-y-4">
                   <div>
                     <h3 className="font-display flex items-center gap-2 text-lg font-semibold text-[var(--vb-text)]">
@@ -1802,6 +2032,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                     </div>
                   )}
                 </div>
+                )}
               </div>
             )}
 
@@ -1844,7 +2075,118 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   >
                     {MEDIA_STATUSES.map((s) => (
                       <option key={s} value={s}>
-                        {s}
+                        {STATUS_LABELS[s]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {status === 'Dropped' && (
+                  <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
+                    <span>Why did you drop it? (optional)</span>
+                    <input
+                      value={dropReason}
+                      onChange={(e) => setDropReason(e.target.value)}
+                      placeholder="e.g. Pacing dragged after episode 4, not my mood…"
+                      className="w-full border border-red-500/40 bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                      style={{ borderRadius: '8px' }}
+                    />
+                  </label>
+                )}
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Format / ownership</span>
+                  <select
+                    value={watchFormat}
+                    onChange={(e) => setWatchFormat(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <option value="">Unspecified</option>
+                    {WATCH_FORMATS.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Version / cut tag</span>
+                  <select
+                    value={versionTag}
+                    onChange={(e) => setVersionTag(e.target.value)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <option value="">Unspecified</option>
+                    {VERSION_TAGS.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Platform / provider</span>
+                  <input
+                    list="vb-provider-presets"
+                    value={platform}
+                    onChange={(e) => setPlatform(e.target.value)}
+                    placeholder="Netflix, JioHotstar, Prime Video, Plex…"
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                  <datalist id="vb-provider-presets">
+                    {(REGIONAL_PROVIDERS[state.settings.region || 'IN'] || REGIONAL_PROVIDERS.Global).map((p) => (
+                      <option key={p} value={p} />
+                    ))}
+                  </datalist>
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Availability</span>
+                  <select
+                    value={availability}
+                    onChange={(e) => setAvailability(e.target.value as AvailabilityKind)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <option value="">Unspecified</option>
+                    {AVAILABILITY_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Runtime (minutes)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={runtimeMinutes}
+                    onChange={(e) => setRuntimeMinutes(e.target.value)}
+                    placeholder="e.g. 42, 128"
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                  <span>Watch context</span>
+                  <select
+                    value={watchContext}
+                    onChange={(e) => setWatchContext(e.target.value as WatchContext)}
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <option value="">Unspecified</option>
+                    {WATCH_CONTEXTS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
                       </option>
                     ))}
                   </select>
@@ -1969,22 +2311,24 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   />
                 </label>
 
-                <label className="space-y-1 text-xs text-[var(--vb-muted)]">
-                  <span>Life Era / Chapter</span>
-                  <select
-                    value={eraId}
-                    onChange={(e) => setEraId(e.target.value)}
-                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
-                    style={{ borderRadius: '8px' }}
-                  >
-                    <option value="">Auto-match by date</option>
-                    {(state.lifeEras || []).map((era) => (
-                      <option key={era.id} value={era.id}>
-                        {era.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {modules.eras && (
+                  <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+                    <span>Life Era / Chapter</span>
+                    <select
+                      value={eraId}
+                      onChange={(e) => setEraId(e.target.value)}
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <option value="">Auto-match by date</option>
+                      {(state.lifeEras || []).map((era) => (
+                        <option key={era.id} value={era.id}>
+                          {era.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
 
                 <label className="sm:col-span-2 space-y-1 text-xs text-[var(--vb-muted)]">
                   <span>Personal tags (comma-separated)</span>
@@ -2007,24 +2351,63 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   />
                 </label>
 
-                <label className="sm:col-span-2 flex items-center gap-2 text-xs text-[var(--vb-text)]">
-                  <input
-                    type="checkbox"
-                    checked={favorite}
-                    onChange={(e) => setFavorite(e.target.checked)}
-                  />
-                  <span>Keep close to heart (favorite)</span>
-                </label>
+                <div className="sm:col-span-2 flex flex-wrap gap-5 pt-1">
+                  <label className="flex items-center gap-2 text-xs text-[var(--vb-text)]">
+                    <input
+                      type="checkbox"
+                      checked={favorite}
+                      onChange={(e) => setFavorite(e.target.checked)}
+                    />
+                    <span>Keep close to heart (favorite)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-[var(--vb-text)]">
+                    <input
+                      type="checkbox"
+                      checked={spoilerShield}
+                      onChange={(e) => setSpoilerShield(e.target.checked)}
+                    />
+                    <span>Spoiler guard (hide synopsis until revealed/completed)</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-[var(--vb-text)]">
+                    <input
+                      type="checkbox"
+                      checked={isPrivate}
+                      onChange={(e) => setIsPrivate(e.target.checked)}
+                    />
+                    <span>Private entry</span>
+                  </label>
+                </div>
 
-                <div className="sm:col-span-2 flex items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-4">
-                  <button
-                    type="button"
-                    onClick={() => onDeleteWorld(world.id)}
-                    className="inline-flex items-center gap-1.5 border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-400 hover:bg-red-500/20"
-                    style={{ borderRadius: '8px' }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Delete world
-                  </button>
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-4">
+                  {!confirmDelete ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(true)}
+                      className="inline-flex items-center gap-1.5 border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-500 hover:bg-red-500/20"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete world
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-medium text-red-500">Remove permanently?</span>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteWorld(world.id)}
+                        className="bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-700"
+                        style={{ borderRadius: '6px' }}
+                      >
+                        Confirm delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(false)}
+                        className="px-2 py-1.5 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                   <div className="flex gap-2">
                     <button
                       type="button"

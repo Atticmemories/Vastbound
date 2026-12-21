@@ -15,6 +15,7 @@ export type MediaType = (typeof MEDIA_TYPES)[number];
 
 export const MEDIA_STATUSES = [
   'Planning',
+  'Backlog',
   'In progress',
   'Completed',
   'Paused',
@@ -22,6 +23,121 @@ export const MEDIA_STATUSES = [
 ] as const;
 
 export type MediaStatus = (typeof MEDIA_STATUSES)[number];
+
+export const STATUS_LABELS: Record<MediaStatus, string> = {
+  Planning: 'Watchlist',
+  Backlog: 'Backlog',
+  'In progress': 'In progress',
+  Completed: 'Completed',
+  Paused: 'On hold',
+  Dropped: 'Dropped',
+};
+
+export const WATCH_FORMATS = [
+  'Streaming',
+  'Theatrical',
+  'Rental / Purchase',
+  'Library App',
+  '4K UHD',
+  'Blu-ray',
+  'DVD',
+  'Digital Owned',
+  'Physical Book',
+  'eBook / Reader',
+  'Vinyl / CD',
+] as const;
+
+export const VERSION_TAGS = [
+  'Standard',
+  "Director's Cut",
+  'Extended Cut',
+  'Subbed',
+  'Dubbed',
+  'Dual Audio',
+  'IMAX / Large Format',
+  'Remastered',
+  'OVA / Special',
+  "Collector's Edition",
+] as const;
+
+export const AVAILABILITY_OPTIONS = [
+  { value: 'included', label: 'Included' },
+  { value: 'rent-buy', label: 'Rent / Buy' },
+  { value: 'ad-supported', label: 'Ad-supported' },
+  { value: 'leaving-soon', label: 'Leaving soon' },
+  { value: 'owned', label: 'Owned' },
+] as const;
+
+export type AvailabilityKind = (typeof AVAILABILITY_OPTIONS)[number]['value'] | '';
+
+export const WATCH_CONTEXTS = [
+  { value: 'solo', label: 'Solo' },
+  { value: 'group', label: 'Group watch' },
+  { value: 'date-night', label: 'Date night' },
+  { value: 'family', label: 'Family' },
+] as const;
+
+export type WatchContext = (typeof WATCH_CONTEXTS)[number]['value'] | '';
+
+export const REGIONAL_PROVIDERS: Record<string, string[]> = {
+  IN: [
+    'Netflix',
+    'Prime Video',
+    'JioHotstar',
+    'SonyLIV',
+    'ZEE5',
+    'Apple TV+',
+    'MUBI',
+    'Crunchyroll',
+    'YouTube Movies',
+    'Plex / Jellyfin',
+    'Stremio',
+    'Steam',
+    'Kindle',
+  ],
+  US: [
+    'Netflix',
+    'Prime Video',
+    'Max',
+    'Disney+',
+    'Hulu',
+    'Apple TV+',
+    'Criterion Channel',
+    'MUBI',
+    'Crunchyroll',
+    'Plex / Jellyfin',
+    'Stremio',
+    'Steam',
+    'Libby',
+  ],
+  GB: [
+    'Netflix',
+    'Prime Video',
+    'Disney+',
+    'Apple TV+',
+    'BBC iPlayer',
+    'BFI Player',
+    'MUBI',
+    'Crunchyroll',
+    'NOW',
+    'Plex / Jellyfin',
+    'Steam',
+  ],
+  Global: [
+    'Netflix',
+    'Prime Video',
+    'Disney+',
+    'Apple TV+',
+    'MUBI',
+    'Crunchyroll',
+    'YouTube',
+    'Plex / Jellyfin',
+    'Stremio',
+    'Steam',
+    'PlayStation',
+    'Kindle',
+  ],
+};
 
 export const PROGRESS_UNITS = [
   'episodes',
@@ -128,6 +244,15 @@ export interface WorldItem {
   hallOfFame?: boolean; // Pinned to the 4-slot permanent Hall of Fame shrine
   withWho?: string; // Who recommended it or experienced it with you
   eraId?: string; // Explicit Life Era / Chapter assignment
+  watchFormat?: string; // Streaming, Theatrical, 4K UHD, Blu-ray, DVD, Library App, etc.
+  versionTag?: string; // Director's Cut, Extended Cut, Subbed, Dubbed, etc.
+  platform?: string; // Netflix, Prime Video, JioHotstar, MUBI, Crunchyroll, Plex/Jellyfin, etc.
+  availability?: AvailabilityKind; // included, rent-buy, ad-supported, leaving-soon, owned
+  runtimeMinutes?: number | null; // Optional runtime for time-budget filters (<45m, 90m, 2h+)
+  watchContext?: WatchContext; // solo, group, date-night, family
+  dropReason?: string; // Optional reason when status is Dropped
+  spoilerShield?: boolean; // Hide synopses/notes until toggled open or marked watched
+  isPrivate?: boolean; // Exclude from shared watchlists / keep private
   revisits?: RevisitEntry[]; // Rewatch / replay / reread runs
   scrapbook?: ScrapbookMoment[]; // Scene stills, quotes, audio moments
   releaseDate: string; // YYYY-MM-DD or ''
@@ -157,12 +282,16 @@ export interface SessionEvent {
   note?: string;
 }
 
-export type RarityTier = 'Common' | 'Rare' | 'Epic' | 'Legendary';
+export type RarityTier = 'Common' | 'Rare' | 'Epic' | 'Legendary' | 'Mythic';
 
 export interface AchievementResult {
   id: string;
   name: string;
   tier: RarityTier;
+  phase?: number;
+  phaseLabel?: string;
+  category?: string;
+  requirement?: string;
   description: string;
   hint: string;
   progress: number;
@@ -235,9 +364,28 @@ export type InsightPanelId =
   | 'recap'
   | 'chronicle';
 
-export type LayoutMode = 'cinematic' | 'editorial' | 'hub';
+export type LayoutMode = 'cinematic' | 'editorial' | 'hub' | 'topnav' | 'gallery' | 'command';
 export type RatingScale = 'decimal10' | 'stars5' | 'percent100' | 'tiers';
 export type SurfaceTexture = 'clean' | 'film-grain' | 'paper-grain';
+
+export type AdaptivePresetId = 'minimalist' | 'balanced' | 'collector' | 'selfhost' | 'custom';
+
+export interface EnabledModules {
+  shelves: boolean;
+  eras: boolean;
+  constellation: boolean;
+  radar: boolean;
+  insights: boolean;
+  vault: boolean;
+  timer: boolean;
+  couchMode: boolean;
+  scrapbook: boolean;
+  rubrics: boolean;
+  revisits: boolean;
+  physicalShelf: boolean;
+  tonightsPick: boolean;
+  selfHost: boolean;
+}
 
 export interface SmartFilterPreset {
   id: string;
@@ -249,11 +397,42 @@ export interface SmartFilterPreset {
   query?: string;
 }
 
+export interface CustomFieldDefinition {
+  id: string;
+  key: string;
+  label: string;
+  kind: 'text' | 'number' | 'select' | 'url';
+  options?: string[];
+  appliesTo?: MediaType[];
+}
+
+export interface ExtensionManifest {
+  id: string;
+  name: string;
+  version: string;
+  author?: string;
+  description: string;
+  enabled: boolean;
+  capabilities: Array<'tokens' | 'fields' | 'shelves' | 'webhook-template'>;
+  tokenOverrides?: Record<string, string>;
+  customFields?: CustomFieldDefinition[];
+  shelfTemplates?: string[];
+  installedAt: string;
+}
+
 export interface AppearanceSettings {
+  profilePreset?: AdaptivePresetId;
+  enabledModules?: Partial<EnabledModules>;
+  setupDismissed?: boolean;
   curatorName?: string;
   curatorMotto?: string;
   ratingScale?: RatingScale;
   ratingRubrics?: Partial<Record<MediaType, RubricCriterion[]>>;
+  customFields?: CustomFieldDefinition[];
+  tokenOverrides?: Record<string, string>;
+  extensions?: ExtensionManifest[];
+  region?: string; // 'IN' | 'US' | 'GB' | 'Global'
+  activeSubscriptions?: string[]; // Saved streaming / media services
   surfaceTexture?: SurfaceTexture;
   customHeroImage?: string;
   hiddenMediaTypes?: MediaType[];
@@ -271,6 +450,7 @@ export interface AppearanceSettings {
   backdropOpacity?: number; // 0-60 hero ambient intensity
   fontStyle: FontStyle;
   posterSize: PosterSize;
+  posterFit?: 'natural' | 'uniform';
   reducedMotion: boolean;
   couchMode?: boolean;
   soundEffects?: boolean;

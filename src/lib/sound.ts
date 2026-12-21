@@ -20,6 +20,7 @@ const TIER_CHORDS: Record<RarityTier, number[]> = {
   Rare: [440, 554.37, 659.25], // A4 -> C#5 -> E5
   Epic: [392, 493.88, 587.33, 783.99], // G4 -> B4 -> D5 -> G5
   Legendary: [329.63, 440, 554.37, 659.25, 880], // warm radiant A-maj9 arpeggio
+  Mythic: [293.66, 440, 554.37, 659.25, 880, 1108.73], // luminous celestial D-maj9/A cascade
 };
 
 /**
@@ -38,7 +39,7 @@ export function playTrophyChime(tier: RarityTier, enabled = true): void {
     const start = now + idx * 0.085;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = tier === 'Legendary' ? 'triangle' : 'sine';
+    osc.type = tier === 'Legendary' || tier === 'Mythic' ? 'triangle' : 'sine';
     osc.frequency.setValueAtTime(freq, start);
 
     gain.gain.setValueAtTime(0.0001, start);

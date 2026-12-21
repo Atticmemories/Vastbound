@@ -1,45 +1,163 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   Check,
   Compass,
+  ExternalLink,
+  Image as ImageIcon,
   LayoutGrid,
   List,
   Loader2,
   Plus,
   Search,
+  Star,
   Table2,
+  X,
 } from 'lucide-react';
 import {
   MEDIA_TYPES,
   type CatalogResult,
+  type MediaStatus,
   type MediaType,
   type VastboundState,
 } from '../types/vastbound';
 import { PosterArt } from './PosterArt';
+import { AddStatusMenu } from './AddStatusMenu';
 
 interface ExploreCatalogPageProps {
   mode: 'explore' | 'catalog';
   state: VastboundState;
   onInspectResult: (result: CatalogResult) => void;
-  onQuickSaveResult: (result: CatalogResult) => void;
+  onQuickSaveResult: (result: CatalogResult, status?: MediaStatus) => void;
   onOpenAddManual: (prefillType?: MediaType, prefillTitle?: string) => void;
 }
 
 type BrowseSortMode = 'popular' | 'trending' | 'new';
 type ResultLayout = 'grid' | 'list' | 'table';
+type BatchRows = 2 | 3 | 4 | 6;
+type TableSortKey = 'rank' | 'title' | 'year' | 'score' | 'source';
+
+const GRID_COLUMNS_BASELINE = 5;
+const SQUARE_TYPES = new Set<MediaType>(['Music', 'Podcast', 'Audiobook']);
 
 const PROVIDER_HINTS: Record<MediaType, string> = {
-  Movie: 'IMDb Public Index (keyless)',
-  TV: 'TVmaze Public API (keyless)',
-  Anime: 'AniList GraphQL (keyless)',
-  Manga: 'AniList GraphQL (keyless)',
-  Game: 'Steam Public Store API (zero Twitch/IGDB keys)',
-  Book: 'Open Library Public Catalog (keyless)',
-  Comic: 'Open Library Public Catalog (keyless)',
-  Music: 'Apple Search Public Catalog (keyless)',
-  Podcast: 'Apple Search Public Catalog (keyless)',
-  Audiobook: 'Apple Search Public Catalog (keyless)',
+  Movie: 'Apple Top Movies · Apple Rentals · IMDb',
+  TV: 'TVmaze Shows · Web & US Schedules',
+  Anime: 'AniList · Kitsu',
+  Manga: 'AniList · Kitsu',
+  Game: 'CheapShark · Steam · FreeToGame',
+  Book: 'Apple Top Books · Open Library · Gutendex',
+  Comic: 'Open Library Comics & Graphic Novels',
+  Music: 'Apple Most-Played · iTunes Top · Deezer',
+  Podcast: 'Apple Top Podcasts · iTunes Charts',
+  Audiobook: 'Apple Top Audiobooks · iTunes Charts',
 };
+
+const SEARCH_PLACEHOLDERS: Record<MediaType, string> = {
+  Movie: 'Inception, Blade Runner, Dune',
+  TV: 'Severance, Andor, Shogun',
+  Anime: 'Frieren, Cowboy Bebop, Monster',
+  Manga: 'Vagabond, Berserk, Pluto',
+  Game: 'Hollow Knight, Elden Ring, Hades',
+  Book: 'Piranesi, Dune, Project Hail Mary',
+  Comic: 'Watchmen, Sandman, Saga',
+  Music: 'Radiohead, Kendrick Lamar, Daft Punk',
+  Podcast: 'Radiolab, Hardcore History, 99% Invisible',
+  Audiobook: 'Atomic Habits, Dune, Sapiens',
+};
+
+function formatScore(score: number | null): string | null {
+  if (score === null || !Number.isFinite(score) || score <= 0) return null;
+  if (score > 10) return `${Math.round(score)}%`;
+  return score.toFixed(1);
+}
+
+const GridSkeletonCard: React.FC<{ square: boolean; wide?: boolean; masonry?: boolean }> = ({
+  square,
+  wide = false,
+  masonry = false,
+}) => (
+  <div
+    className={`flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] ${
+      masonry ? 'mb-4 break-inside-avoid' : ''
+    }`}
+    style={{ borderRadius: 'var(--vb-radius)' }}
+    aria-hidden="true"
+  >
+    <div
+      className={`${
+        square ? 'aspect-square' : wide ? 'aspect-[16/9]' : 'aspect-[2/3]'
+      } w-full animate-pulse bg-[var(--vb-surface-2)]`}
+    />
+    <div className="flex flex-col gap-2.5 p-3.5">
+      <div className="h-3.5 w-4/5 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+      <div className="h-3 w-3/5 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+      <div className="mt-2 flex items-center justify-between pt-1">
+        <div className="h-3 w-12 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+        <div className="h-6 w-16 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+      </div>
+    </div>
+  </div>
+);
+
+const ListSkeletonRow: React.FC<{ square: boolean }> = ({ square }) => (
+  <div className="flex items-start gap-4 p-4 sm:p-5" aria-hidden="true">
+    <div
+      className={`${
+        square ? 'h-20 w-20 sm:h-24 sm:w-24' : 'h-24 w-16 sm:h-28 sm:w-[76px]'
+      } shrink-0 animate-pulse bg-[var(--vb-surface-2)]`}
+      style={{ borderRadius: '8px' }}
+    />
+    <div className="flex-1 space-y-2.5 pt-0.5">
+      <div className="h-4 w-2/5 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+      <div className="h-3 w-3/5 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+      <div className="h-3 w-full max-w-xl animate-pulse rounded bg-[var(--vb-surface-2)]" />
+      <div className="h-3 w-2/3 max-w-md animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </div>
+    <div className="hidden sm:flex items-center gap-2 shrink-0 pt-1">
+      <div className="h-8 w-20 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+      <div className="h-8 w-20 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </div>
+  </div>
+);
+
+const TableSkeletonRow: React.FC<{ square: boolean }> = ({ square }) => (
+  <tr aria-hidden="true">
+    <td className="py-3 pl-4 pr-2">
+      <div className="h-3 w-5 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </td>
+    <td className="py-3 px-3">
+      <div className="flex items-center gap-3">
+        <div
+          className={`${square ? 'h-10 w-10' : 'h-12 w-8'} shrink-0 animate-pulse bg-[var(--vb-surface-2)]`}
+          style={{ borderRadius: '5px' }}
+        />
+        <div className="space-y-1.5 w-48">
+          <div className="h-3.5 w-4/5 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+          <div className="h-2.5 w-1/2 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+        </div>
+      </div>
+    </td>
+    <td className="py-3 px-3 hidden md:table-cell">
+      <div className="h-3 w-28 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </td>
+    <td className="py-3 px-3 hidden lg:table-cell">
+      <div className="h-3 w-24 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </td>
+    <td className="py-3 px-3">
+      <div className="ml-auto h-3 w-10 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </td>
+    <td className="py-3 px-3">
+      <div className="ml-auto h-3 w-10 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </td>
+    <td className="py-3 px-3 hidden sm:table-cell">
+      <div className="h-3 w-20 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </td>
+    <td className="py-3 pl-3 pr-4">
+      <div className="ml-auto h-6 w-16 animate-pulse rounded bg-[var(--vb-surface-2)]" />
+    </td>
+  </tr>
+);
 
 export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   mode,
@@ -48,17 +166,29 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   onQuickSaveResult,
   onOpenAddManual,
 }) => {
-  const [activeType, setActiveType] = useState<MediaType>(mode === 'explore' ? 'Anime' : 'Movie');
+  const [activeType, setActiveType] = useState<MediaType>(mode === 'explore' ? 'Movie' : 'Book');
   const [browseMode, setBrowseMode] = useState<BrowseSortMode>('popular');
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [results, setResults] = useState<CatalogResult[]>([]);
   const [providerLabel, setProviderLabel] = useState('');
-  const [page, setPage] = useState(1);
+  const [sources, setSources] = useState<string[]>([]);
+  const [totalAvailable, setTotalAvailable] = useState(0);
+  const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [layout, setLayout] = useState<ResultLayout>('grid');
+  const [batchRows, setBatchRows] = useState<BatchRows>(3);
+  const [coversOnly, setCoversOnly] = useState(true);
+  const [hideOwned, setHideOwned] = useState(false);
+  const [sortKey, setSortKey] = useState<TableSortKey>('rank');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const requestSeqRef = useRef(0);
+  const batchLimit = batchRows * GRID_COLUMNS_BASELINE;
+  const isSquare = SQUARE_TYPES.has(activeType);
 
   const ownedKeys = useMemo(() => {
     const set = new Set<string>();
@@ -69,59 +199,160 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     return set;
   }, [state.items]);
 
-  const isOwned = (r: CatalogResult) =>
-    ownedKeys.has(`${r.provider}:${r.id}`) || ownedKeys.has(`${r.type}:${r.title.toLowerCase()}`);
+  const isOwned = useCallback(
+    (r: CatalogResult) =>
+      ownedKeys.has(`${r.provider}:${r.id}`) || ownedKeys.has(`${r.type}:${r.title.toLowerCase()}`),
+    [ownedKeys]
+  );
 
   const fetchCatalog = useCallback(
-    async (type: MediaType, q: string, bMode: BrowseSortMode, targetPage: number, append: boolean) => {
-      setLoading(true);
+    async (opts: {
+      type: MediaType;
+      q: string;
+      bMode: BrowseSortMode;
+      targetOffset: number;
+      limit: number;
+      onlyCovers: boolean;
+      append: boolean;
+    }) => {
+      const seq = ++requestSeqRef.current;
+      if (opts.append) setLoadingMore(true);
+      else setLoading(true);
       setError('');
+
       try {
         const params = new URLSearchParams({
-          type,
-          q: q.trim(),
-          mode: q.trim() ? 'search' : bMode,
-          page: String(targetPage),
+          type: opts.type,
+          q: opts.q.trim(),
+          mode: opts.q.trim() ? 'search' : opts.bMode,
+          offset: String(opts.targetOffset),
+          limit: String(opts.limit),
+          coversOnly: opts.onlyCovers ? '1' : '0',
         });
         const res = await fetch(`/api/catalog/search?${params.toString()}`);
         const json = await res.json();
-        if (json.error) {
-          setError(json.error);
-        }
-        const rows: CatalogResult[] = Array.isArray(json.results) ? json.results : [];
+        if (seq !== requestSeqRef.current) return;
+
+        if (json.error) setError(json.error);
+
+        const incoming: CatalogResult[] = Array.isArray(json.results) ? json.results : [];
         setResults((prev) => {
-          if (!append) return rows;
-          const seen = new Set(prev.map((x) => `${x.provider}:${x.id}`));
-          return [...prev, ...rows.filter((x) => !seen.has(`${x.provider}:${x.id}`))];
+          if (!opts.append) return incoming;
+          const seen = new Set(prev.map((x) => `${x.type}:${x.title.toLowerCase()}`));
+          const uniqueIncoming = incoming.filter((x) => {
+            const key = `${x.type}:${x.title.toLowerCase()}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+          return [...prev, ...uniqueIncoming];
         });
-        setProviderLabel(json.provider || PROVIDER_HINTS[type]);
+
+        setProviderLabel(json.provider || PROVIDER_HINTS[opts.type]);
+        setSources(Array.isArray(json.sources) ? json.sources : []);
+        setTotalAvailable(typeof json.total === 'number' ? json.total : incoming.length);
+        setOffset(opts.targetOffset + incoming.length);
         setHasMore(Boolean(json.hasMore));
-        setPage(targetPage);
       } catch {
-        setError('Could not reach live catalog proxy. You can still add any title manually.');
+        if (seq !== requestSeqRef.current) return;
+        setError('Could not reach live catalog sources. You can still add any title manually.');
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     []
   );
 
-  // Auto-load live feed in Explore mode or when switching category
+  // Refetch whenever category, feed mode, search, cover filter, or batch size changes
   useEffect(() => {
-    if (mode === 'explore') {
-      fetchCatalog(activeType, '', browseMode, 1, false);
-    } else if (submittedQuery.trim()) {
-      fetchCatalog(activeType, submittedQuery, 'popular', 1, false);
-    } else {
-      fetchCatalog(activeType, '', 'popular', 1, false);
-    }
-  }, [mode, activeType, browseMode, submittedQuery, fetchCatalog]);
+    setResults([]);
+    setOffset(0);
+    setHasMore(false);
+    fetchCatalog({
+      type: activeType,
+      q: submittedQuery,
+      bMode: browseMode,
+      targetOffset: 0,
+      limit: batchLimit,
+      onlyCovers: coversOnly,
+      append: false,
+    });
+  }, [activeType, browseMode, submittedQuery, coversOnly, batchLimit, fetchCatalog]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmittedQuery(query.trim());
-    fetchCatalog(activeType, query.trim(), browseMode, 1, false);
+    const trimmed = query.trim();
+    if (trimmed === submittedQuery) {
+      fetchCatalog({
+        type: activeType,
+        q: trimmed,
+        bMode: browseMode,
+        targetOffset: 0,
+        limit: batchLimit,
+        onlyCovers: coversOnly,
+        append: false,
+      });
+    } else {
+      setSubmittedQuery(trimmed);
+    }
   };
+
+  const handleClearSearch = () => {
+    setQuery('');
+    setSubmittedQuery('');
+  };
+
+  const handleLoadMore = () => {
+    if (loadingMore || loading) return;
+    fetchCatalog({
+      type: activeType,
+      q: submittedQuery,
+      bMode: browseMode,
+      targetOffset: offset,
+      limit: batchLimit,
+      onlyCovers: coversOnly,
+      append: true,
+    });
+  };
+
+  const handleToggleSort = (key: TableSortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'year' || key === 'score' ? 'desc' : 'asc');
+    }
+  };
+
+  const displayedResults = useMemo(() => {
+    const filtered = hideOwned ? results.filter((item) => !isOwned(item)) : results;
+    if (layout !== 'table' || sortKey === 'rank') return filtered;
+
+    return [...filtered].sort((a, b) => {
+      const mult = sortDir === 'asc' ? 1 : -1;
+      switch (sortKey) {
+        case 'title':
+          return a.title.localeCompare(b.title) * mult;
+        case 'year':
+          return ((a.year || 0) - (b.year || 0)) * mult;
+        case 'score': {
+          const sa = a.score !== null ? (a.score > 10 ? a.score / 10 : a.score) : -1;
+          const sb = b.score !== null ? (b.score > 10 ? b.score / 10 : b.score) : -1;
+          return (sa - sb) * mult;
+        }
+        case 'source':
+          return a.providerLabel.localeCompare(b.providerLabel) * mult;
+        default:
+          return 0;
+      }
+    });
+  }, [results, hideOwned, isOwned, layout, sortKey, sortDir]);
+
+  const skeletonCount = loadingMore ? Math.min(batchLimit, 15) : batchLimit;
+  const listSkeletonCount = loadingMore ? Math.min(batchRows * 2, 8) : Math.min(batchRows * 2, 10);
 
   return (
     <div className="space-y-6">
@@ -129,15 +360,14 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">
-            {mode === 'explore' ? 'Explore Atlas' : 'Find Media'}
+            Discover
           </h1>
           <p className="mt-1 text-sm text-[var(--vb-muted)]">
-            {mode === 'explore'
-              ? 'Browse live public catalogs across ten formats—no accounts, no developer keys, no paywalls.'
-              : 'Live keyless search across films, TV, anime, manga, games, books, comics, music, podcasts, and audiobooks.'}
+            Multi-source keyless discovery across ten formats—deduplicated, chart-ranked, and filtered for artwork.
           </p>
         </div>
         <button
+          type="button"
           onClick={() => onOpenAddManual(activeType, query)}
           className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-4 py-2 text-xs font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)] transition-colors whitespace-nowrap"
           style={{ borderRadius: 'var(--vb-radius)' }}
@@ -146,18 +376,20 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         </button>
       </div>
 
-      {/* Category Strip + Search Controls */}
+      {/* Category Strip + Search + Controls */}
       <div
         className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-4"
         style={{ borderRadius: 'var(--vb-radius)' }}
       >
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
           {MEDIA_TYPES.map((type) => (
             <button
               key={type}
+              type="button"
               onClick={() => {
                 setActiveType(type);
-                setPage(1);
+                setSortKey('rank');
+                setSortDir('asc');
               }}
               className={`px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 activeType === type
@@ -171,7 +403,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <form onSubmit={handleSearchSubmit} className="flex flex-1 min-w-[240px] gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--vb-muted)]" />
@@ -179,20 +411,20 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={`Search live ${activeType.toLowerCase()} catalog (e.g. ${
-                  activeType === 'Movie'
-                    ? 'Inception, Blade Runner'
-                    : activeType === 'Game'
-                      ? 'Hollow Knight, Elden Ring'
-                      : activeType === 'Anime'
-                        ? 'Frieren, Cowboy Bebop'
-                        : activeType === 'Book'
-                          ? 'Dune, Piranesi'
-                          : 'title or creator'
-                })…`}
-                className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] py-2 pl-9 pr-3 text-sm text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+                placeholder={`Search ${activeType.toLowerCase()} (e.g. ${SEARCH_PLACEHOLDERS[activeType]})…`}
+                className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] py-2 pl-9 pr-9 text-sm text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
                 style={{ borderRadius: '8px' }}
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={handleClearSearch}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
             <button
               type="submit"
@@ -203,7 +435,8 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
             </button>
           </form>
 
-          {mode === 'explore' && !query.trim() && (
+          {/* Feed Ranking (always shown when not actively searching) */}
+          {!submittedQuery.trim() && (
             <div className="flex items-center gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
               {(
                 [
@@ -214,6 +447,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               ).map(([m, label]) => (
                 <button
                   key={m}
+                  type="button"
                   onClick={() => setBrowseMode(m)}
                   className={`px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                     browseMode === m
@@ -233,12 +467,13 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
             {(
               [
                 ['grid', LayoutGrid, 'Poster grid'],
-                ['list', List, 'Detailed list'],
+                ['list', List, 'Details list'],
                 ['table', Table2, 'Table view'],
               ] as const
             ).map(([m, Icon, label]) => (
               <button
                 key={m}
+                type="button"
                 onClick={() => setLayout(m)}
                 aria-label={label}
                 title={label}
@@ -255,10 +490,72 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           </div>
         </div>
 
-        <p className="text-xs text-[var(--vb-muted)]">
-          Source: <span className="text-[var(--vb-text)]">{providerLabel || PROVIDER_HINTS[activeType]}</span>
-          {' · '}Private tracking data is never sent to public metadata providers.
-        </p>
+        {/* Filter & Batch Row Controls + Multi-Source Readout */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCoversOnly((v) => !v)}
+              aria-pressed={coversOnly}
+              className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                coversOnly
+                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                  : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+              }`}
+              style={{ borderRadius: '6px' }}
+            >
+              <ImageIcon className="h-3.5 w-3.5" /> With cover art
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHideOwned((v) => !v)}
+              aria-pressed={hideOwned}
+              className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                hideOwned
+                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                  : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+              }`}
+              style={{ borderRadius: '6px' }}
+            >
+              <Check className="h-3.5 w-3.5" /> Hide in library
+            </button>
+
+            <label className="inline-flex items-center gap-2 pl-1 text-[var(--vb-muted)] whitespace-nowrap">
+              <span>Batch size</span>
+              <select
+                value={batchRows}
+                onChange={(e) => setBatchRows(Number(e.target.value) as BatchRows)}
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-1 font-mono-num text-xs text-[var(--vb-text)] focus:border-[var(--vb-accent)] focus:outline-none"
+                style={{ borderRadius: '6px' }}
+              >
+                <option value={2}>2 rows (10)</option>
+                <option value={3}>3 rows (15)</option>
+                <option value={4}>4 rows (20)</option>
+                <option value={6}>6 rows (30)</option>
+              </select>
+            </label>
+          </div>
+
+          <p className="text-[var(--vb-muted)]">
+            {sources.length > 0 ? (
+              <>
+                <span className="font-mono-num text-[var(--vb-text)]">{sources.length}</span>{' '}
+                {sources.length === 1 ? 'source' : 'sources'}:{' '}
+                <span className="text-[var(--vb-text)]">{sources.join(' · ')}</span>
+                {totalAvailable > 0 && (
+                  <span className="font-mono-num">
+                    {' '}· {displayedResults.length}/{totalAvailable} shown
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                Sources: <span className="text-[var(--vb-text)]">{providerLabel || PROVIDER_HINTS[activeType]}</span>
+              </>
+            )}
+          </p>
+        </div>
       </div>
 
       {error && (
@@ -272,11 +569,48 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
 
       {/* Results Area */}
       {loading && results.length === 0 ? (
-        <div className="flex items-center justify-center gap-3 py-20 text-sm text-[var(--vb-muted)]">
-          <Loader2 className="h-5 w-5 animate-spin text-[var(--vb-accent)]" />
-          <span>Querying {PROVIDER_HINTS[activeType]}…</span>
-        </div>
-      ) : results.length === 0 ? (
+        layout === 'grid' ? (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {Array.from({ length: skeletonCount }).map((_, idx) => (
+              <GridSkeletonCard key={`gs-${idx}`} square={isSquare} wide={activeType === 'Game'} />
+            ))}
+          </div>
+        ) : layout === 'list' ? (
+          <div
+            className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+            style={{ borderRadius: 'var(--vb-radius)' }}
+          >
+            {Array.from({ length: listSkeletonCount }).map((_, idx) => (
+              <ListSkeletonRow key={`ls-${idx}`} square={isSquare} />
+            ))}
+          </div>
+        ) : (
+          <div
+            className="overflow-x-auto border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+            style={{ borderRadius: 'var(--vb-radius)' }}
+          >
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-[var(--vb-border)] text-[11px] uppercase tracking-[0.08em] text-[var(--vb-muted)]">
+                  <th className="py-3 pl-4 pr-2 font-medium w-10">#</th>
+                  <th className="py-3 px-3 font-medium">Title</th>
+                  <th className="py-3 px-3 font-medium hidden md:table-cell">Creator / Studio</th>
+                  <th className="py-3 px-3 font-medium hidden lg:table-cell">Genre</th>
+                  <th className="py-3 px-3 font-medium text-right">Year</th>
+                  <th className="py-3 px-3 font-medium text-right">Score</th>
+                  <th className="py-3 px-3 font-medium hidden sm:table-cell">Source</th>
+                  <th className="py-3 pl-3 pr-4 font-medium text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--vb-border)]">
+                {Array.from({ length: Math.min(batchLimit, 12) }).map((_, idx) => (
+                  <TableSkeletonRow key={`ts-${idx}`} square={isSquare} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : displayedResults.length === 0 ? (
         <div
           className="flex flex-col items-center justify-center gap-3 border border-dashed border-[var(--vb-border-strong)] py-16 text-center"
           style={{ borderRadius: 'var(--vb-radius)' }}
@@ -284,134 +618,242 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           <Compass className="h-7 w-7 text-[var(--vb-muted)]" />
           <p className="font-display text-xl text-[var(--vb-text)]">No matching entries found</p>
           <p className="max-w-md text-sm text-[var(--vb-muted)]">
-            Try another search phrase or add “{query || activeType}” directly to your canonical archive manually.
+            {hideOwned && results.length > 0
+              ? 'Everything on this page is already in your library. Turn off “Hide in library” or load more rows.'
+              : coversOnly
+                ? 'Try turning off “With cover art” or searching a different title.'
+                : `Try another search phrase or add “${query || activeType}” directly to your archive manually.`}
           </p>
-          <button
-            onClick={() => onOpenAddManual(activeType, query)}
-            className="mt-1 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
-            style={{ borderRadius: '8px' }}
-          >
-            Add manually
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {coversOnly && (
+              <button
+                type="button"
+                onClick={() => setCoversOnly(false)}
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                style={{ borderRadius: '8px' }}
+              >
+                Include entries without covers
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenAddManual(activeType, query)}
+              className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+              style={{ borderRadius: '8px' }}
+            >
+              Add manually
+            </button>
+          </div>
         </div>
       ) : layout === 'grid' ? (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {results.map((item) => {
-            const saved = isOwned(item);
-            return (
-              <article
-                key={`${item.provider}-${item.id}`}
-                className="group flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] transition-colors hover:border-[var(--vb-border-strong)]"
-                style={{ borderRadius: 'var(--vb-radius)' }}
-              >
-                <button onClick={() => onInspectResult(item)} className="block w-full text-left">
-                  <PosterArt
-                    src={item.poster}
-                    title={item.title}
-                    type={item.type}
-                    year={item.year}
-                    className="aspect-[2/3] w-full"
-                  />
-                </button>
-                <div className="flex flex-1 flex-col gap-2 p-3.5">
+        (() => {
+          const isNatural = (state.settings.posterFit ?? 'natural') === 'natural';
+          const gameWide = activeType === 'Game';
+          const containerCls = isNatural
+            ? 'columns-2 gap-4 sm:columns-3 lg:columns-4 xl:columns-5'
+            : 'grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+          const uniformAspect = isSquare
+            ? 'aspect-square'
+            : gameWide
+              ? 'aspect-[16/9]'
+              : 'aspect-[2/3]';
+          return (
+            <div className={containerCls}>
+              {displayedResults.map((item, idx) => {
+                const saved = isOwned(item);
+                const scoreText = formatScore(item.score);
+                const staggerMs = Math.min(idx % 12, 10) * 32;
+                return (
+                  <article
+                    key={`${item.provider}-${item.id}`}
+                    className={`vb-card-enter group flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] transition-[transform,border-color,box-shadow] duration-250 hover:-translate-y-1 hover:border-[var(--vb-border-strong)] hover:shadow-xl ${
+                      isNatural ? 'mb-4 break-inside-avoid' : ''
+                    }`}
+                    style={{
+                      borderRadius: 'var(--vb-radius)',
+                      ['--vb-delay' as string]: `${staggerMs}ms`,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onInspectResult(item)}
+                      className="relative block w-full text-left overflow-hidden"
+                    >
+                      <PosterArt
+                        src={item.poster}
+                        fallbackSrc={item.banner}
+                        title={item.title}
+                        type={item.type}
+                        year={item.year}
+                        naturalAspect={isNatural}
+                        priority={idx < 10}
+                        className={isNatural ? 'w-full' : `${uniformAspect} w-full`}
+                      />
+                      {scoreText && (
+                        <span className="pointer-events-none absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-black/75 px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-white backdrop-blur-sm">
+                          <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
+                          {scoreText}
+                        </span>
+                      )}
+                      {item.year && (
+                        <span className="pointer-events-none absolute right-2.5 bottom-2.5 rounded bg-black/70 px-1.5 py-0.5 font-mono-num text-[10px] font-medium text-white/90 backdrop-blur-sm">
+                          {item.year}
+                        </span>
+                      )}
+                    </button>
+                <div className="flex flex-1 flex-col gap-1.5 p-3.5">
                   <button
+                    type="button"
                     onClick={() => onInspectResult(item)}
-                    className="truncate text-left text-sm font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                    className="line-clamp-2 text-left text-sm font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
                   >
                     {item.title}
                   </button>
                   <p className="truncate text-xs text-[var(--vb-muted)]">
-                    {item.year ? `${item.year} · ` : ''}
                     {item.creator || item.genre || item.providerLabel}
                   </p>
 
-                  <div className="mt-auto flex items-center justify-between gap-2 pt-2">
-                    <button
-                      onClick={() => onInspectResult(item)}
-                      className="text-xs text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
-                    >
-                      Inspect
-                    </button>
+                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--vb-border)]/70 pt-2.5">
+                    <span className="truncate text-[10px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
+                      {item.providerLabel}
+                    </span>
                     {saved ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)]">
-                        <Check className="h-3.5 w-3.5" /> In library
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] shrink-0">
+                        <Check className="h-3.5 w-3.5" /> Saved
                       </span>
                     ) : (
-                      <button
-                        onClick={() => onQuickSaveResult(item)}
-                        className="inline-flex items-center gap-1 border border-[var(--vb-border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-accent)] whitespace-nowrap"
-                        style={{ borderRadius: '6px' }}
-                      >
-                        <Plus className="h-3 w-3" /> Collect
-                      </button>
+                      <AddStatusMenu
+                        compact
+                        mediaType={item.type}
+                        onSelect={(status) => onQuickSaveResult(item, status)}
+                      />
                     )}
                   </div>
                 </div>
               </article>
             );
           })}
-        </div>
+              {loadingMore &&
+                Array.from({ length: skeletonCount }).map((_, idx) => (
+                  <GridSkeletonCard
+                    key={`gm-${idx}`}
+                    square={isSquare}
+                    wide={gameWide}
+                    masonry={isNatural}
+                  />
+                ))}
+            </div>
+          );
+        })()
       ) : layout === 'list' ? (
         <div
           className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface)]"
           style={{ borderRadius: 'var(--vb-radius)' }}
         >
-          {results.map((item) => {
+          {displayedResults.map((item, idx) => {
             const saved = isOwned(item);
+            const scoreText = formatScore(item.score);
             return (
-              <div key={`${item.provider}-${item.id}`} className="flex items-center gap-4 p-4">
-                <button onClick={() => onInspectResult(item)} className="shrink-0">
-                  <PosterArt
-                    src={item.poster}
-                    title={item.title}
-                    type={item.type}
-                    year={item.year}
-                    className="h-20 w-14"
-                    compact
-                  />
-                </button>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <button
-                    onClick={() => onInspectResult(item)}
-                    className="block truncate text-left text-base font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
-                  >
-                    {item.title}
+              <article
+                key={`${item.provider}-${item.id}`}
+                className="vb-card-enter group flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-5 hover:bg-[var(--vb-surface-2)]/40 transition-colors"
+                style={{ ['--vb-delay' as string]: `${Math.min(idx % 12, 10) * 28}ms` }}
+              >
+                <div className="flex items-start gap-4 min-w-0 flex-1">
+                  <button type="button" onClick={() => onInspectResult(item)} className="shrink-0">
+                    <PosterArt
+                      src={item.poster}
+                      fallbackSrc={item.banner}
+                      title={item.title}
+                      type={item.type}
+                      year={item.year}
+                      priority={idx < 8}
+                      className={`${
+                        isSquare ? 'h-20 w-20 sm:h-24 sm:w-24' : 'h-24 w-16 sm:h-28 sm:w-[76px]'
+                      } rounded-lg shadow-md`}
+                      compact
+                    />
                   </button>
-                  <p className="text-xs text-[var(--vb-muted)]">
-                    {item.type}
-                    {item.year ? ` · ${item.year}` : ''}
-                    {item.creator ? ` · ${item.creator}` : ''}
-                    {item.genre ? ` · ${item.genre}` : ''}
-                  </p>
-                  {item.description && (
-                    <p className="text-xs text-[var(--vb-muted)] line-clamp-1">{item.description}</p>
-                  )}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono-num text-[11px] text-[var(--vb-muted)]">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onInspectResult(item)}
+                        className="font-display text-left text-lg font-semibold leading-tight text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                      >
+                        {item.title}
+                      </button>
+                      {scoreText && (
+                        <span className="inline-flex items-center gap-1 rounded bg-[var(--vb-accent-soft)] px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-[var(--vb-accent)]">
+                          <Star className="h-3 w-3" fill="currentColor" />
+                          {scoreText}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-[var(--vb-muted)]">
+                      {item.year ? <span className="font-mono-num text-[var(--vb-text)]">{item.year}</span> : null}
+                      {item.year && (item.creator || item.genre) ? ' · ' : ''}
+                      {item.creator ? <span className="text-[var(--vb-text)]">{item.creator}</span> : null}
+                      {item.creator && item.genre ? ' · ' : ''}
+                      {item.genre || null}
+                    </p>
+                    {item.description ? (
+                      <p className="max-w-3xl text-xs leading-relaxed text-[var(--vb-muted)] line-clamp-2">
+                        {item.description}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-[var(--vb-muted)]">
+                      <span>Source: {item.providerLabel}</span>
+                      {item.totalUnits ? (
+                        <span className="font-mono-num">
+                          {item.totalUnits} {item.progressUnit}
+                        </span>
+                      ) : null}
+                      {item.externalUrl && (
+                        <a
+                          href={item.externalUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 hover:text-[var(--vb-accent)]"
+                        >
+                          Details <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+
+                <div className="flex items-center gap-2 shrink-0 sm:pt-1">
                   <button
+                    type="button"
                     onClick={() => onInspectResult(item)}
-                    className="border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    className="border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] whitespace-nowrap"
                     style={{ borderRadius: '6px' }}
                   >
                     Dossier
                   </button>
                   {saved ? (
-                    <span className="inline-flex items-center gap-1 px-2 text-xs font-medium text-[var(--vb-accent)]">
-                      <Check className="h-3.5 w-3.5" /> Saved
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[var(--vb-accent)] whitespace-nowrap">
+                      <Check className="h-3.5 w-3.5" /> In library
                     </span>
                   ) : (
-                    <button
-                      onClick={() => onQuickSaveResult(item)}
-                      className="bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
-                      style={{ borderRadius: '6px' }}
-                    >
-                      Collect
-                    </button>
+                    <AddStatusMenu
+                      primary
+                      mediaType={item.type}
+                      onSelect={(status) => onQuickSaveResult(item, status)}
+                    />
                   )}
                 </div>
-              </div>
+              </article>
             );
           })}
+          {loadingMore &&
+            Array.from({ length: listSkeletonCount }).map((_, idx) => (
+              <ListSkeletonRow key={`lm-${idx}`} square={isSquare} />
+            ))}
         </div>
       ) : (
         <div
@@ -419,61 +861,162 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           style={{ borderRadius: 'var(--vb-radius)' }}
         >
           <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-[var(--vb-border)] text-xs text-[var(--vb-muted)]">
-                <th className="py-3 pl-4 pr-3 font-medium">Title</th>
-                <th className="py-3 px-3 font-medium">Creator / Studio</th>
-                <th className="py-3 px-3 font-medium">Genre</th>
-                <th className="py-3 px-3 font-medium text-right">Year</th>
+            <thead className="sticky top-0 z-10 bg-[var(--vb-surface)]">
+              <tr className="border-b border-[var(--vb-border)] text-[11px] uppercase tracking-[0.08em] text-[var(--vb-muted)]">
+                <th className="py-3 pl-4 pr-2 font-medium w-10">#</th>
+                <th className="py-3 px-3 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSort('title')}
+                    className={`inline-flex items-center gap-1 hover:text-[var(--vb-text)] ${
+                      sortKey === 'title' ? 'text-[var(--vb-accent)]' : ''
+                    }`}
+                  >
+                    Title <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="py-3 px-3 font-medium hidden md:table-cell">Creator / Studio</th>
+                <th className="py-3 px-3 font-medium hidden lg:table-cell">Genre</th>
+                <th className="py-3 px-3 font-medium text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSort('year')}
+                    className={`inline-flex items-center justify-end gap-1 hover:text-[var(--vb-text)] ${
+                      sortKey === 'year' ? 'text-[var(--vb-accent)]' : ''
+                    }`}
+                  >
+                    Year <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="py-3 px-3 font-medium text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSort('score')}
+                    className={`inline-flex items-center justify-end gap-1 hover:text-[var(--vb-text)] ${
+                      sortKey === 'score' ? 'text-[var(--vb-accent)]' : ''
+                    }`}
+                  >
+                    Score <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
+                <th className="py-3 px-3 font-medium hidden sm:table-cell">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSort('source')}
+                    className={`inline-flex items-center gap-1 hover:text-[var(--vb-text)] ${
+                      sortKey === 'source' ? 'text-[var(--vb-accent)]' : ''
+                    }`}
+                  >
+                    Source <ArrowUpDown className="h-3 w-3" />
+                  </button>
+                </th>
                 <th className="py-3 pl-3 pr-4 font-medium text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--vb-border)]">
-              {results.map((item) => {
+              {displayedResults.map((item, idx) => {
                 const saved = isOwned(item);
+                const scoreText = formatScore(item.score);
                 return (
-                  <tr key={`${item.provider}-${item.id}`} className="hover:bg-[var(--vb-surface-2)]/60">
-                    <td className="py-2.5 pl-4 pr-3">
+                  <tr
+                    key={`${item.provider}-${item.id}`}
+                    className="hover:bg-[var(--vb-surface-2)]/60 transition-colors"
+                  >
+                    <td className="py-2.5 pl-4 pr-2 font-mono-num text-xs text-[var(--vb-muted)]">
+                      {idx + 1}
+                    </td>
+                    <td className="py-2.5 px-3">
                       <button
+                        type="button"
                         onClick={() => onInspectResult(item)}
-                        className="font-medium text-[var(--vb-text)] hover:text-[var(--vb-accent)] text-left"
+                        className="flex items-center gap-3 text-left group min-w-[200px]"
                       >
-                        {item.title}
+                        <PosterArt
+                          src={item.poster}
+                          fallbackSrc={item.banner}
+                          title={item.title}
+                          type={item.type}
+                          year={item.year}
+                          className={`${isSquare ? 'h-10 w-10' : 'h-12 w-8'} shrink-0 rounded`}
+                          compact
+                        />
+                        <span className="min-w-0">
+                          <span className="block font-semibold text-[var(--vb-text)] group-hover:text-[var(--vb-accent)] line-clamp-1">
+                            {item.title}
+                          </span>
+                          <span className="block text-[11px] text-[var(--vb-muted)] md:hidden truncate">
+                            {item.creator || item.genre || item.providerLabel}
+                          </span>
+                        </span>
                       </button>
                     </td>
-                    <td className="py-2.5 px-3 text-xs text-[var(--vb-muted)]">{item.creator || '—'}</td>
-                    <td className="py-2.5 px-3 text-xs text-[var(--vb-muted)]">{item.genre || '—'}</td>
+                    <td className="py-2.5 px-3 text-xs text-[var(--vb-muted)] hidden md:table-cell max-w-[200px] truncate">
+                      {item.creator || '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-xs text-[var(--vb-muted)] hidden lg:table-cell max-w-[180px] truncate">
+                      {item.genre || '—'}
+                    </td>
                     <td className="py-2.5 px-3 text-right font-mono-num text-xs text-[var(--vb-muted)]">
                       {item.year || '—'}
                     </td>
-                    <td className="py-2.5 pl-3 pr-4 text-right">
-                      {saved ? (
-                        <span className="text-xs font-medium text-[var(--vb-accent)]">In library</span>
+                    <td className="py-2.5 px-3 text-right font-mono-num text-xs text-[var(--vb-text)]">
+                      {scoreText ? (
+                        <span className="inline-flex items-center justify-end gap-1">
+                          <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
+                          {scoreText}
+                        </span>
                       ) : (
-                        <button
-                          onClick={() => onQuickSaveResult(item)}
-                          className="text-xs font-semibold text-[var(--vb-accent)] hover:underline"
-                        >
-                          + Collect
-                        </button>
+                        <span className="text-[var(--vb-muted)]">—</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-xs text-[var(--vb-muted)] hidden sm:table-cell whitespace-nowrap">
+                      {item.providerLabel}
+                    </td>
+                    <td className="py-2.5 pl-3 pr-4 text-right whitespace-nowrap">
+                      {saved ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)]">
+                          <Check className="h-3.5 w-3.5" /> Saved
+                        </span>
+                      ) : (
+                        <AddStatusMenu
+                          compact
+                          mediaType={item.type}
+                          onSelect={(status) => onQuickSaveResult(item, status)}
+                        />
                       )}
                     </td>
                   </tr>
                 );
               })}
+              {loadingMore &&
+                Array.from({ length: Math.min(batchLimit, 10) }).map((_, idx) => (
+                  <TableSkeletonRow key={`tm-${idx}`} square={isSquare} />
+                ))}
             </tbody>
           </table>
         </div>
       )}
 
-      {hasMore && !loading && (
-        <div className="flex justify-center pt-2">
+      {/* Load More Footer with Exact Row Batch Control */}
+      {(hasMore || loadingMore) && results.length > 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           <button
-            onClick={() => fetchCatalog(activeType, submittedQuery, browseMode, page + 1, true)}
-            className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-5 py-2 text-xs font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+            type="button"
+            onClick={handleLoadMore}
+            disabled={loadingMore}
+            className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-6 py-2.5 text-xs font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)] disabled:opacity-60 transition-colors"
             style={{ borderRadius: '8px' }}
           >
-            Load more results
+            {loadingMore ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--vb-accent)]" />
+                Loading {batchRows} more rows…
+              </>
+            ) : (
+              <>
+                Load {batchRows} more rows ({batchLimit} items)
+              </>
+            )}
           </button>
         </div>
       )}

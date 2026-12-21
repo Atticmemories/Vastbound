@@ -25,14 +25,15 @@ import {
   type WorldConnection,
   type WorldItem,
 } from '../types/vastbound';
+import { isValidPresetId, PRESET_MODULES, sanitizeEnabledModules } from './modules';
 
 export const HOME_WIDGET_META: Record<HomeWidgetId, { label: string; description: string }> = {
   continue: { label: 'Continue exploring', description: 'Worlds currently in progress' },
   'for-you': { label: 'Picked for your universe', description: 'Explainable genre matches from your collection' },
   because: { label: 'Because you loved…', description: 'Companion picks anchored to a favorite world' },
-  'most-time': { label: 'Most time spent with', description: 'Ranked strictly by logged session minutes' },
+  'most-time': { label: 'Most time spent with', description: 'Runtimes, average play/read time, or optional manual logs' },
   'new-releases': { label: 'New & upcoming releases', description: 'Based on release dates in your records' },
-  recent: { label: 'Recently collected', description: 'Latest additions to your archive' },
+  recent: { label: 'Recently added', description: 'Latest additions to your library' },
   'vault-preview': { label: 'Milestones in motion', description: 'Closest trophies in your Trophy Vault' },
 };
 
@@ -48,6 +49,9 @@ export const INSIGHT_PANEL_META: Record<InsightPanelId, { label: string; descrip
 
 export function defaultSettings(): AppearanceSettings {
   return {
+    profilePreset: 'balanced',
+    enabledModules: { ...PRESET_MODULES.balanced },
+    setupDismissed: false,
     curatorName: '',
     curatorMotto: '',
     ratingScale: 'decimal10',
@@ -249,6 +253,12 @@ export function isSafeMediaUrl(url: string | undefined): boolean {
     trimmed.startsWith('data:audio/') ||
     trimmed.startsWith('/')
   );
+}
+
+export function isSafeExternalUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim().toLowerCase();
+  return trimmed.startsWith('https://') || trimmed.startsWith('http://');
 }
 
 export function uid(prefix = 'w'): string {
@@ -844,6 +854,20 @@ export function upsertWorld(
     hallOfFame: draft.hallOfFame ?? existing?.hallOfFame ?? false,
     withWho: (draft.withWho ?? existing?.withWho ?? '').trim(),
     eraId: draft.eraId !== undefined ? draft.eraId : existing?.eraId ?? '',
+    watchFormat: draft.watchFormat !== undefined ? draft.watchFormat.trim() : existing?.watchFormat ?? '',
+    versionTag: draft.versionTag !== undefined ? draft.versionTag.trim() : existing?.versionTag ?? '',
+    platform: draft.platform !== undefined ? draft.platform.trim() : existing?.platform ?? '',
+    availability: draft.availability !== undefined ? draft.availability : existing?.availability ?? '',
+    runtimeMinutes:
+      draft.runtimeMinutes !== undefined
+        ? draft.runtimeMinutes !== null && Number.isFinite(Number(draft.runtimeMinutes)) && Number(draft.runtimeMinutes) > 0
+          ? Math.round(Number(draft.runtimeMinutes))
+          : null
+        : existing?.runtimeMinutes ?? null,
+    watchContext: draft.watchContext !== undefined ? draft.watchContext : existing?.watchContext ?? '',
+    dropReason: draft.dropReason !== undefined ? draft.dropReason.trim() : existing?.dropReason ?? '',
+    spoilerShield: draft.spoilerShield ?? existing?.spoilerShield ?? false,
+    isPrivate: draft.isPrivate ?? existing?.isPrivate ?? false,
     revisits: draft.revisits ?? existing?.revisits ?? [],
     scrapbook: draft.scrapbook ?? existing?.scrapbook ?? [],
     releaseDate: dateOnly(draft.releaseDate ?? existing?.releaseDate ?? ''),
@@ -1068,36 +1092,311 @@ export function unlinkWorlds(state: VastboundState, aId: string, bId: string): V
   };
 }
 
+// --- Smart Automatic Time Estimation (Manual Sessions Always Override) ---
+
+export type ItemTimeSource = 'logged' | 'runtime' | 'estimated' | 'none';
+
+export interface ItemTimeEstimate {
+  minutes: number;
+  source: ItemTimeSource;
+  basis: string;
+}
+
+/** Realistic baseline durations (minutes) used when a title has no explicit session or runtime. */
+export const AVERAGE_MEDIA_MINUTES: Record<MediaType, number> = {
+  Movie: 115,      // ~1h 55m avg film
+  TV: 45,          // avg episode
+  Anime: 24,       // avg episode
+  Manga: 12,       // avg chapter
+  Game: 1200,      // ~20h avg game playtime
+  Book: 420,       // ~7h avg book readtime
+  Comic: 20,       // avg issue
+  Music: 42,       // avg album
+  Podcast: 48,     // avg episode
+  Audiobook: 480,  // ~8h avg audiobook
+};
+
+export function estimateItemMinutes(
+  item: WorldItem,
+  loggedMinutesForItem = 0
+): ItemTimeEstimate {
+  // Manual logged sessions always win as an explicit override
+  if (loggedMinutesForItem > 0) {
+    return {
+      minutes: Math.round(loggedMinutesForItem),
+      source: 'logged',
+      basis: 'Manual log override',
+    };
+  }
+
+  const isCompleted = item.status === 'Completed';
+  const curUnits = Math.max(
+    item.progressCurrent ?? 0,
+    Array.isArray(item.completedUnits) ? item.completedUnits.length : 0
+  );
+  const pct = Math.max(0, Math.min(100, item.progress || 0));
+  const isStarted = pct > 0 || curUnits > 0;
+
+  if (!isCompleted && !isStarted) {
+    return { minutes: 0, source: 'none', basis: 'Not started' };
+  }
+
+  const unit = (item.progressUnit || '').trim().toLowerCase();
+  const hasRuntime =
+    typeof item.runtimeMinutes === 'number' &&
+    Number.isFinite(item.runtimeMinutes) &&
+    item.runtimeMinutes > 0;
+  const rt = hasRuntime ? item.runtimeMinutes! : 0;
+
+  const baseTotal = Math.max(item.progressTotal ?? 0, 0);
+  const ratioCompleted = isCompleted
+    ? 1
+    : baseTotal > 0 && curUnits > 0
+      ? Math.min(1, curUnits / baseTotal)
+      : pct > 0
+        ? pct / 100
+        : 0.5;
+
+  const rawUnits = isCompleted
+    ? baseTotal > 0
+      ? baseTotal
+      : curUnits > 0
+        ? curUnits
+        : 1
+    : curUnits > 0
+      ? curUnits
+      : baseTotal > 0
+        ? Math.max(0, Math.round((pct / 100) * baseTotal * 10) / 10)
+        : 0;
+
+  const revisits = Array.isArray(item.revisits) ? item.revisits.length : 0;
+  const runMultiplier = isCompleted ? 1 + revisits : 1;
+
+  const isHourUnit = unit.startsWith('hr') || unit.startsWith('hour');
+  const isMinUnit = unit.startsWith('min');
+  const isPageUnit = unit.includes('page') || unit === 'pg' || unit === 'pgs';
+  const isVolUnit = unit.includes('vol');
+  const isSeasonUnit = unit.includes('season');
+  const isChapterUnit = unit.includes('ch');
+  const isTrackUnit = unit.includes('track') || unit.includes('song');
+
+  let minutes = 0;
+  let source: ItemTimeSource = 'estimated';
+  let basis = '';
+
+  if (isHourUnit && rawUnits > 0) {
+    minutes = rawUnits * 60;
+    source = 'runtime';
+    basis = `${rawUnits}h recorded`;
+  } else if (isMinUnit && rawUnits > 0) {
+    minutes = rawUnits;
+    source = 'runtime';
+    basis = `${rawUnits}m recorded`;
+  } else {
+    switch (item.type) {
+      case 'Movie': {
+        const perFilm = hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Movie;
+        const count = isCompleted ? Math.max(1, baseTotal || 1) : Math.max(0.1, ratioCompleted);
+        minutes = perFilm * count;
+        source = hasRuntime ? 'runtime' : 'estimated';
+        basis = hasRuntime ? `${rt}m runtime` : `~${AVERAGE_MEDIA_MINUTES.Movie}m avg film`;
+        break;
+      }
+      case 'TV': {
+        const perEp = hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.TV;
+        const defaultEps = baseTotal > 0 ? baseTotal : 10;
+        const eps = isSeasonUnit
+          ? Math.max(1, rawUnits) * 8
+          : rawUnits > 0
+            ? rawUnits
+            : Math.max(1, ratioCompleted * defaultEps);
+        minutes = perEp * eps;
+        source = hasRuntime ? 'runtime' : 'estimated';
+        basis = hasRuntime ? `${rt}m/ep runtime` : `~${AVERAGE_MEDIA_MINUTES.TV}m/ep avg`;
+        break;
+      }
+      case 'Anime': {
+        const perEp = hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Anime;
+        const defaultEps = baseTotal > 0 ? baseTotal : 12;
+        const eps = isSeasonUnit
+          ? Math.max(1, rawUnits) * 12
+          : rawUnits > 0
+            ? rawUnits
+            : Math.max(1, ratioCompleted * defaultEps);
+        minutes = perEp * eps;
+        source = hasRuntime ? 'runtime' : 'estimated';
+        basis = hasRuntime ? `${rt}m/ep runtime` : `~${AVERAGE_MEDIA_MINUTES.Anime}m/ep avg`;
+        break;
+      }
+      case 'Manga': {
+        const count = rawUnits > 0 ? rawUnits : Math.max(1, ratioCompleted * 10);
+        if (isVolUnit) {
+          minutes = count * (hasRuntime ? rt : 50);
+          basis = hasRuntime ? `${rt}m/vol` : '~50m/vol avg read';
+        } else if (isPageUnit) {
+          minutes = count * 0.8;
+          basis = '~0.8m/page avg read';
+        } else {
+          minutes = count * (hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Manga);
+          basis = hasRuntime ? `${rt}m/ch` : `~${AVERAGE_MEDIA_MINUTES.Manga}m/ch avg read`;
+        }
+        source = hasRuntime ? 'runtime' : 'estimated';
+        break;
+      }
+      case 'Comic': {
+        const count = rawUnits > 0 ? rawUnits : Math.max(1, ratioCompleted * 6);
+        if (isVolUnit) {
+          minutes = count * (hasRuntime ? rt : 110);
+          basis = hasRuntime ? `${rt}m/vol` : '~110m/vol avg read';
+        } else if (isPageUnit) {
+          minutes = count * 1.2;
+          basis = '~1.2m/page avg read';
+        } else {
+          minutes = count * (hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Comic);
+          basis = hasRuntime ? `${rt}m/issue` : `~${AVERAGE_MEDIA_MINUTES.Comic}m/issue avg read`;
+        }
+        source = hasRuntime ? 'runtime' : 'estimated';
+        break;
+      }
+      case 'Book': {
+        if (isPageUnit && rawUnits > 0) {
+          minutes = rawUnits * 1.8;
+          source = 'estimated';
+          basis = '~1.8m/page avg read';
+        } else if (isChapterUnit && rawUnits > 0) {
+          minutes = rawUnits * (hasRuntime && rt <= 90 ? rt : 32);
+          source = hasRuntime && rt <= 90 ? 'runtime' : 'estimated';
+          basis = hasRuntime && rt <= 90 ? `${rt}m/ch` : '~32m/ch avg read';
+        } else {
+          const perBook = hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Book;
+          minutes = perBook * ratioCompleted;
+          source = hasRuntime ? 'runtime' : 'estimated';
+          basis = hasRuntime ? `${formatMinutes(rt)} runtime` : '~7h avg readtime';
+        }
+        break;
+      }
+      case 'Game': {
+        const gameTotal = hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Game;
+        minutes = gameTotal * ratioCompleted;
+        source = hasRuntime ? 'runtime' : 'estimated';
+        basis = hasRuntime ? `${formatMinutes(rt)} playtime` : '~20h avg playtime';
+        break;
+      }
+      case 'Music': {
+        if (isTrackUnit && rawUnits > 0) {
+          minutes = rawUnits * (hasRuntime && rt <= 20 ? rt : 4);
+          source = hasRuntime && rt <= 20 ? 'runtime' : 'estimated';
+          basis = hasRuntime && rt <= 20 ? `${rt}m/track` : '~4m/track avg';
+        } else {
+          const perAlbum = hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Music;
+          minutes = perAlbum * ratioCompleted;
+          source = hasRuntime ? 'runtime' : 'estimated';
+          basis = hasRuntime ? `${rt}m runtime` : '~42m avg album';
+        }
+        break;
+      }
+      case 'Podcast': {
+        const perEp = hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Podcast;
+        const eps = rawUnits > 0 ? rawUnits : Math.max(1, ratioCompleted * (baseTotal || 1));
+        minutes = perEp * eps;
+        source = hasRuntime ? 'runtime' : 'estimated';
+        basis = hasRuntime ? `${rt}m/ep runtime` : `~${AVERAGE_MEDIA_MINUTES.Podcast}m/ep avg`;
+        break;
+      }
+      case 'Audiobook': {
+        if (isChapterUnit && rawUnits > 0) {
+          minutes = rawUnits * (hasRuntime && rt <= 90 ? rt : 38);
+          source = hasRuntime && rt <= 90 ? 'runtime' : 'estimated';
+          basis = hasRuntime && rt <= 90 ? `${rt}m/ch` : '~38m/ch avg listen';
+        } else {
+          const perBook = hasRuntime ? rt : AVERAGE_MEDIA_MINUTES.Audiobook;
+          minutes = perBook * ratioCompleted;
+          source = hasRuntime ? 'runtime' : 'estimated';
+          basis = hasRuntime ? `${formatMinutes(rt)} runtime` : '~8h avg audiobook';
+        }
+        break;
+      }
+    }
+  }
+
+  return {
+    minutes: Math.max(0, Math.round(minutes * runMultiplier)),
+    source,
+    basis,
+  };
+}
+
+export function computeLibraryTimeMap(state: VastboundState): {
+  byItem: Map<string, ItemTimeEstimate>;
+  loggedByItem: Map<string, number>;
+  loggedMinutes: number;
+  estimatedMinutes: number;
+  totalMinutes: number;
+} {
+  const itemIds = new Set(state.items.map((i) => i.id));
+  const loggedByItem = new Map<string, number>();
+  for (const ev of state.events) {
+    if (ev.action === 'session' && itemIds.has(ev.itemId) && ev.minutes) {
+      loggedByItem.set(ev.itemId, (loggedByItem.get(ev.itemId) || 0) + ev.minutes);
+    }
+  }
+  const byItem = new Map<string, ItemTimeEstimate>();
+  let loggedMinutes = 0;
+  let estimatedMinutes = 0;
+  for (const item of state.items) {
+    const manual = loggedByItem.get(item.id) || 0;
+    const est = estimateItemMinutes(item, manual);
+    byItem.set(item.id, est);
+    if (est.source === 'logged') loggedMinutes += est.minutes;
+    else estimatedMinutes += est.minutes;
+  }
+  return {
+    byItem,
+    loggedByItem,
+    loggedMinutes,
+    estimatedMinutes,
+    totalMinutes: loggedMinutes + estimatedMinutes,
+  };
+}
+
 // --- Headline Metrics & Narrative ---
 
 export interface HeadlineMetrics {
   collected: number;
   completed: number;
   loggedMinutes: number;
+  estimatedMinutes: number;
+  totalMinutes: number;
   averageRating: number | null;
   ratedCount: number;
   mediaTypeCount: number;
 }
 
 export function computeHeadlineMetrics(state: VastboundState): HeadlineMetrics {
-  const itemIds = new Set(state.items.map((i) => i.id));
   const collected = state.items.length;
   const completed = state.items.filter((i) => i.status === 'Completed').length;
-  const loggedMinutes = state.events
-    .filter((e) => e.action === 'session' && itemIds.has(e.itemId))
-    .reduce((sum, e) => sum + (e.minutes || 0), 0);
+  const timeTotals = computeLibraryTimeMap(state);
   const rated = state.items.filter((i) => i.rating !== null);
   const averageRating =
     rated.length > 0
       ? Number((rated.reduce((s, i) => s + (i.rating || 0), 0) / rated.length).toFixed(1))
       : null;
   const mediaTypeCount = new Set(state.items.map((i) => i.type)).size;
-  return { collected, completed, loggedMinutes, averageRating, ratedCount: rated.length, mediaTypeCount };
+  return {
+    collected,
+    completed,
+    loggedMinutes: timeTotals.loggedMinutes,
+    estimatedMinutes: timeTotals.estimatedMinutes,
+    totalMinutes: timeTotals.totalMinutes,
+    averageRating,
+    ratedCount: rated.length,
+    mediaTypeCount,
+  };
 }
 
 export function getOverviewNarrative(state: VastboundState, tone: NarrativeTone): { kicker: string; headline: string; body: string } {
   const m = computeHeadlineMetrics(state);
-  const hours = (m.loggedMinutes / 60).toFixed(1);
+  const hours = (m.totalMinutes / 60).toFixed(1);
 
   if (tone === 'off') {
     return { kicker: '', headline: 'Your Library', body: '' };
@@ -1114,23 +1413,23 @@ export function getOverviewNarrative(state: VastboundState, tone: NarrativeTone)
   if (tone === 'minimal') {
     return {
       kicker: 'Overview',
-      headline: `${m.collected} worlds across ${m.mediaTypeCount} media formats`,
-      body: `${m.completed} completed · ${m.loggedMinutes > 0 ? `${hours} hours explicitly logged` : 'no sessions logged yet'}.`,
+      headline: `${m.collected} titles across ${m.mediaTypeCount} media formats`,
+      body: `${m.completed} completed · ${m.totalMinutes > 0 ? `${hours}h total watch/read/play time` : 'no started titles yet'}.`,
     };
   }
 
   if (tone === 'playful') {
     return {
       kicker: 'Universe dispatch',
-      headline: `${m.collected} worlds in orbit, and counting.`,
-      body: `You’ve wrapped ${m.completed} stories across ${m.mediaTypeCount} formats${m.loggedMinutes > 0 ? ` and clocked ${hours} real hours along the way` : ''}. Pick up where you left off or chart somewhere new.`,
+      headline: `${m.collected} titles in orbit, and counting.`,
+      body: `You’ve finished ${m.completed} stories across ${m.mediaTypeCount} formats${m.totalMinutes > 0 ? ` — around ${hours} hours watched, read, played, and heard` : ''}. Pick up where you left off or discover something new.`,
     };
   }
 
   return {
     kicker: 'Welcome to your universe',
     headline: 'Your story, so far.',
-    body: `You’ve made room for ${m.collected} worlds across ${m.mediaTypeCount} ${m.mediaTypeCount === 1 ? 'medium' : 'media'}—with ${m.completed} completed${m.loggedMinutes > 0 ? ` and ${hours} explicitly logged hours` : ''}.`,
+    body: `You’re tracking ${m.collected} titles across ${m.mediaTypeCount} ${m.mediaTypeCount === 1 ? 'medium' : 'media'}—with ${m.completed} completed${m.totalMinutes > 0 ? ` and ${hours} hours estimated from runtimes and progress` : ''}.`,
   };
 }
 
@@ -1198,300 +1497,1139 @@ export function getBecauseYouLoved(state: VastboundState): { anchor: WorldItem; 
   };
 }
 
-// --- 21 Deterministic Achievements + Custom Rules Engine ---
+// --- 5 Progression Phases & 60 Deterministic Achievements + Custom Rules Engine ---
+
+export interface TrophyPhaseMeta {
+  phase: number;
+  roman: string;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+}
+
+export const TROPHY_PHASES: TrophyPhaseMeta[] = [
+  {
+    phase: 1,
+    roman: 'I',
+    label: 'Phase I · First Spark',
+    shortLabel: 'First Spark',
+    subtitle: 'Your opening entries, first ratings, and early archive habits.',
+  },
+  {
+    phase: 2,
+    roman: 'II',
+    label: "Phase II · Collector's Rhythm",
+    shortLabel: "Collector's Rhythm",
+    subtitle: 'Steady momentum across cinema, reading, games, and audio.',
+  },
+  {
+    phase: 3,
+    roman: 'III',
+    label: 'Phase III · Deep Archivist',
+    shortLabel: 'Deep Archivist',
+    subtitle: 'Reflection, shelves, connected worlds, eras, and revisits.',
+  },
+  {
+    phase: 4,
+    roman: 'IV',
+    label: 'Phase IV · Canon Master',
+    shortLabel: 'Canon Master',
+    subtitle: 'Substantial libraries, format mastery, and deep time spent.',
+  },
+  {
+    phase: 5,
+    roman: 'V',
+    label: 'Phase V · Mythic Curator',
+    shortLabel: 'Mythic Curator',
+    subtitle: 'Lifelong prestige across every corner of your universe.',
+  },
+];
+
+const PHASE_MAP = new Map(TROPHY_PHASES.map((p) => [p.phase, p]));
+
+function makeAchievement(
+  def: Omit<AchievementResult, 'progress' | 'unlocked' | 'phaseLabel'> & {
+    phase: number;
+    current: number;
+  }
+): AchievementResult {
+  const phaseMeta = PHASE_MAP.get(def.phase);
+  return {
+    id: def.id,
+    name: def.name,
+    tier: def.tier,
+    phase: def.phase,
+    phaseLabel: phaseMeta?.label || `Phase ${def.phase}`,
+    category: def.category,
+    requirement: def.requirement,
+    description: def.description,
+    hint: def.hint,
+    progress: Math.min(def.goal, Math.max(0, def.current)),
+    goal: def.goal,
+    unlocked: def.current >= def.goal,
+    emblemKey: def.emblemKey,
+  };
+}
 
 export function evaluateAchievements(state: VastboundState): AchievementResult[] {
   const items = state.items;
   const itemIds = new Set(items.map((i) => i.id));
   const sessions = state.events.filter((e) => e.action === 'session' && itemIds.has(e.itemId));
-  const totalMinutes = sessions.reduce((s, e) => s + (e.minutes || 0), 0);
+  const timeTotals = computeLibraryTimeMap(state);
+  const totalMinutes = timeTotals.totalMinutes;
   const totalHours = Math.floor(totalMinutes / 60);
 
   const collected = items.length;
   const completed = items.filter((i) => i.status === 'Completed').length;
+  const inProgressCount = items.filter((i) => i.status === 'In progress').length;
+  const planningCount = items.filter((i) => i.status === 'Planning').length;
   const distinctTypes = new Set(items.map((i) => i.type)).size;
   const completedTypes = new Set(items.filter((i) => i.status === 'Completed').map((i) => i.type)).size;
+
+  const moviesCollected = items.filter((i) => i.type === 'Movie').length;
   const moviesCompleted = items.filter((i) => i.type === 'Movie' && i.status === 'Completed').length;
+  const tvOrAnimeCompleted = items.filter(
+    (i) => (i.type === 'TV' || i.type === 'Anime') && i.status === 'Completed'
+  ).length;
+  const animeCompleted = items.filter((i) => i.type === 'Anime' && i.status === 'Completed').length;
+  const gamesCollected = items.filter((i) => i.type === 'Game').length;
+  const gamesCompleted = items.filter((i) => i.type === 'Game' && i.status === 'Completed').length;
+  const booksCompleted = items.filter((i) => i.type === 'Book' && i.status === 'Completed').length;
+  const mangaOrComicCollected = items.filter((i) => i.type === 'Manga' || i.type === 'Comic').length;
   const booksMangaCompleted = items.filter(
     (i) => (i.type === 'Book' || i.type === 'Manga' || i.type === 'Comic') && i.status === 'Completed'
   ).length;
   const audioItems = items.filter((i) => i.type === 'Music' || i.type === 'Podcast' || i.type === 'Audiobook').length;
+  const audioCompleted = items.filter(
+    (i) => (i.type === 'Music' || i.type === 'Podcast' || i.type === 'Audiobook') && i.status === 'Completed'
+  ).length;
+
   const favorites = items.filter((i) => i.favorite).length;
+  const hallOfFameCount = items.filter((i) => i.hallOfFame).length;
   const noted = items.filter((i) => i.note.trim().length >= 12).length;
+  const quotedCount = items.filter((i) => (i.memorableQuote || '').trim().length >= 6).length;
   const rated = items.filter((i) => i.rating !== null).length;
+  const perfectRatings = items.filter((i) => i.rating !== null && i.rating >= 9.5).length;
+  const withWhoCount = items.filter((i) => (i.withWho || '').trim().length >= 2).length;
+
   const shelvesCount = new Set(items.flatMap((i) => splitList(i.shelves).map((s) => s.toLowerCase()))).size;
+  const tagsCount = new Set(items.flatMap((i) => splitList(i.tags).map((t) => t.toLowerCase()))).size;
   const distinctGenres = new Set(items.flatMap((i) => splitList(i.genre).map((g) => g.toLowerCase()))).size;
+  const distinctCreators = new Set(items.map((i) => (i.creator || '').trim().toLowerCase()).filter(Boolean)).size;
+  const distinctDecades = new Set(
+    items.map((i) => (i.year && i.year >= 1880 ? Math.floor(i.year / 10) * 10 : null)).filter((d): d is number => d !== null)
+  ).size;
+
   const connectedCount = items.reduce((s, i) => s + i.connections.length, 0);
+  const revisitCount = items.reduce((s, i) => s + (i.revisits?.length || 0), 0);
+  const scrapbookCount = items.reduce((s, i) => s + (i.scrapbook?.length || 0), 0);
+  const checklistCount = items.reduce((s, i) => s + (i.completedUnits?.length || 0), 0);
+  const erasCount = state.lifeEras?.length || 0;
+  const goalsCount = state.goals?.length || 0;
+
   const distinctSessionDays = new Set(sessions.map((e) => dateOnly(e.at))).size;
-  const minutesByItem = new Map<string, number>();
-  for (const s of sessions) {
-    minutesByItem.set(s.itemId, (minutesByItem.get(s.itemId) || 0) + (s.minutes || 0));
-  }
-  const maxSingleWorldHours = Math.floor(Math.max(0, ...minutesByItem.values()) / 60);
-  const planningCount = items.filter((i) => i.status === 'Planning').length;
+  const maxSingleWorldHours = Math.floor(
+    Math.max(0, ...Array.from(timeTotals.byItem.values()).map((v) => v.minutes)) / 60
+  );
 
   const builtIn: AchievementResult[] = [
-    {
+    // =========================================================================
+    // PHASE I · FIRST SPARK (10 trophies — onboarding & first actions)
+    // =========================================================================
+    makeAchievement({
       id: 'first-light',
+      phase: 1,
+      category: 'Collection',
       name: 'First Light',
       tier: 'Common',
-      description: 'Add your very first world to the archive.',
-      hint: 'Collect 1 title of any media type.',
-      progress: Math.min(1, collected),
+      requirement: 'Collect 1 title of any media type',
+      description: 'Add your very first world to the archive and light the first lantern.',
+      hint: 'Add any Movie, Show, Anime, Game, Book, Comic, or Album to your library.',
+      current: collected,
       goal: 1,
-      unlocked: collected >= 1,
       emblemKey: 'star',
-    },
-    {
+    }),
+    makeAchievement({
+      id: 'double-feature',
+      phase: 1,
+      category: 'Collection',
+      name: 'Double Feature',
+      tier: 'Common',
+      requirement: 'Collect 2 titles in your library',
+      description: 'Two entries turn a single spark into the start of a real catalog.',
+      hint: 'Save a second title so your archive holds more than one world.',
+      current: collected,
+      goal: 2,
+      emblemKey: 'reel',
+    }),
+    makeAchievement({
       id: 'finisher',
+      phase: 1,
+      category: 'Completion',
       name: 'The Finisher',
       tier: 'Common',
-      description: 'Carry a world all the way to its final chapter or credits.',
-      hint: 'Mark 1 title as Completed.',
-      progress: Math.min(1, completed),
+      requirement: 'Mark 1 title as Completed',
+      description: 'Carry a world all the way to its final chapter or closing credits.',
+      hint: 'Open any entry in your library and change its status to Completed.',
+      current: completed,
       goal: 1,
-      unlocked: completed >= 1,
       emblemKey: 'crown',
-    },
-    {
+    }),
+    makeAchievement({
       id: 'keepsake',
+      phase: 1,
+      category: 'Curation',
       name: 'Keepsake',
       tier: 'Common',
-      description: 'Mark a title to keep close to heart.',
-      hint: 'Favorite 1 title in your library.',
-      progress: Math.min(1, favorites),
+      requirement: 'Favorite 1 title',
+      description: 'Set aside a work that stayed with you after the final scene.',
+      hint: 'Toggle the Favorite heart on any title dossier.',
+      current: favorites,
       goal: 1,
-      unlocked: favorites >= 1,
       emblemKey: 'heart',
-    },
-    {
+    }),
+    makeAchievement({
+      id: 'first-impression',
+      phase: 1,
+      category: 'Reflection',
+      name: 'First Impression',
+      tier: 'Common',
+      requirement: 'Rate 1 title',
+      description: 'Put a personal score next to a work for your future self to revisit.',
+      hint: 'Assign a score on any title using your chosen rating scale.',
+      current: rated,
+      goal: 1,
+      emblemKey: 'scale',
+    }),
+    makeAchievement({
+      id: 'clock-in',
+      phase: 1,
+      category: 'Time',
+      name: 'Clock In',
+      tier: 'Common',
+      requirement: 'Log 1 time session',
+      description: 'Begin keeping real, honest time inside your Chronicle.',
+      hint: 'Use the Log Session action or Focus Timer on any title.',
+      current: sessions.length,
+      goal: 1,
+      emblemKey: 'hourglass',
+    }),
+    makeAchievement({
+      id: 'opening-page',
+      phase: 1,
+      category: 'Reflection',
+      name: 'Opening Page',
+      tier: 'Common',
+      requirement: 'Write a personal note (12+ chars) on 1 title',
+      description: 'Capture why a story mattered while the feeling is still fresh.',
+      hint: 'Add a short reflection in the Notes section of any dossier.',
+      current: noted,
+      goal: 1,
+      emblemKey: 'quill',
+    }),
+    makeAchievement({
+      id: 'shelf-starter',
+      phase: 1,
+      category: 'Curation',
+      name: 'Shelf Starter',
+      tier: 'Common',
+      requirement: 'Create 1 custom shelf',
+      description: 'Group your collection the way your mind actually remembers it.',
+      hint: 'Assign any title to a custom shelf name (e.g. Comfort, Late Night).',
+      current: shelvesCount,
+      goal: 1,
+      emblemKey: 'shelf',
+    }),
+    makeAchievement({
+      id: 'future-horizon',
+      phase: 1,
+      category: 'Collection',
+      name: 'Future Horizon',
+      tier: 'Common',
+      requirement: 'Have 1 title in Planning',
+      description: 'Bookmark what comes next so your queue stays intentional.',
+      hint: 'Set at least 1 title status to Planning.',
+      current: planningCount,
+      goal: 1,
+      emblemKey: 'horizon',
+    }),
+    makeAchievement({
+      id: 'first-echo',
+      phase: 1,
+      category: 'Reflection',
+      name: 'First Echo',
+      tier: 'Common',
+      requirement: 'Save 1 memorable quote or scrapbook moment',
+      description: 'Preserve a single line, frame, or sound that refused to fade.',
+      hint: 'Record a quote in a title dossier or add a moment to its Scrapbook.',
+      current: quotedCount + scrapbookCount,
+      goal: 1,
+      emblemKey: 'prism',
+    }),
+
+    // =========================================================================
+    // PHASE II · COLLECTOR'S RHYTHM (14 trophies — steady momentum)
+    // =========================================================================
+    makeAchievement({
+      id: 'growing-archive',
+      phase: 2,
+      category: 'Collection',
+      name: 'Growing Archive',
+      tier: 'Common',
+      requirement: 'Collect 5 titles of any media type',
+      description: 'A handful of worlds starts hinting at the shape of your taste.',
+      hint: 'Keep adding titles until your archive reaches 5 entries.',
+      current: collected,
+      goal: 5,
+      emblemKey: 'shelf',
+    }),
+    makeAchievement({
+      id: 'steady-hand',
+      phase: 2,
+      category: 'Completion',
+      name: 'Steady Hand',
+      tier: 'Common',
+      requirement: 'Complete 5 titles',
+      description: 'Finish what you start — five stories seen through to the end.',
+      hint: 'Mark 5 titles as Completed.',
+      current: completed,
+      goal: 5,
+      emblemKey: 'crown',
+    }),
+    makeAchievement({
+      id: 'active-queue',
+      phase: 2,
+      category: 'Collection',
+      name: 'In Rotation',
+      tier: 'Common',
+      requirement: 'Have 3 titles In progress at once',
+      description: 'Juggle a movie night, a long read, and a late-night game seamlessly.',
+      hint: 'Keep 3 entries marked In progress simultaneously.',
+      current: inProgressCount,
+      goal: 3,
+      emblemKey: 'orbit',
+    }),
+    makeAchievement({
       id: 'crossroads',
+      phase: 2,
+      category: 'Exploration',
       name: 'Crossroads',
       tier: 'Rare',
-      description: 'Explore stories across at least four distinct media formats.',
-      hint: 'Collect worlds from 4 different media types.',
-      progress: Math.min(4, distinctTypes),
+      requirement: 'Collect titles from 4 distinct media types',
+      description: 'Explore stories across at least four distinct creative mediums.',
+      hint: 'Mix formats like Movie, TV, Anime, Manga, Game, Book, Comic, or Music.',
+      current: distinctTypes,
       goal: 4,
-      unlocked: distinctTypes >= 4,
       emblemKey: 'compass',
-    },
-    {
-      id: 'timekeeper',
-      name: 'Timekeeper',
-      tier: 'Rare',
-      description: 'Log ten real hours inside your Chronicle.',
-      hint: 'Record 10 hours across explicit sessions.',
-      progress: Math.min(10, totalHours),
-      goal: 10,
-      unlocked: totalHours >= 10,
-      emblemKey: 'hourglass',
-    },
-    {
-      id: 'collector',
-      name: 'Curator',
-      tier: 'Rare',
-      description: 'Organize your worlds into three personal shelves.',
-      hint: 'Create at least 3 distinct custom shelves.',
-      progress: Math.min(3, shelvesCount),
-      goal: 3,
-      unlocked: shelvesCount >= 3,
-      emblemKey: 'shelf',
-    },
-    {
+    }),
+    makeAchievement({
       id: 'critic',
+      phase: 2,
+      category: 'Reflection',
       name: 'The Critic',
       tier: 'Rare',
-      description: 'Give thoughtful ratings to at least five worlds.',
-      hint: 'Rate 5 titles on the 0–10 scale.',
-      progress: Math.min(5, rated),
+      requirement: 'Rate 5 titles',
+      description: 'Give thoughtful ratings to five works across your collection.',
+      hint: 'Score 5 titles using your preferred rating scale.',
+      current: rated,
       goal: 5,
-      unlocked: rated >= 5,
       emblemKey: 'scale',
-    },
-    {
+    }),
+    makeAchievement({
+      id: 'collector',
+      phase: 2,
+      category: 'Curation',
+      name: 'Curator',
+      tier: 'Rare',
+      requirement: 'Create 3 distinct custom shelves',
+      description: 'Organize your worlds into three personal themed shelves.',
+      hint: 'Add 3 unique shelf names across your library entries.',
+      current: shelvesCount,
+      goal: 3,
+      emblemKey: 'shelf',
+    }),
+    makeAchievement({
+      id: 'matinee-regular',
+      phase: 2,
+      category: 'Cinema',
+      name: 'Matinee Regular',
+      tier: 'Rare',
+      requirement: 'Complete 3 Movies',
+      description: 'Three feature films logged and finished in your private theater.',
+      hint: 'Mark 3 Movie entries as Completed.',
+      current: moviesCompleted,
+      goal: 3,
+      emblemKey: 'reel',
+    }),
+    makeAchievement({
       id: 'booklight',
+      phase: 2,
+      category: 'Reading',
       name: 'Booklight',
       tier: 'Rare',
-      description: 'Complete two written works (books, manga, or comics).',
-      hint: 'Finish 2 Books, Manga, or Comics.',
-      progress: Math.min(2, booksMangaCompleted),
+      requirement: 'Complete 2 Books, Manga, or Comics',
+      description: 'Two written or illustrated works carried past the back cover.',
+      hint: 'Complete 2 titles from Book, Manga, or Comic.',
+      current: booksMangaCompleted,
       goal: 2,
-      unlocked: booksMangaCompleted >= 2,
       emblemKey: 'book',
-    },
-    {
-      id: 'curiosity',
-      name: 'Open Roads',
+    }),
+    makeAchievement({
+      id: 'episode-runner',
+      phase: 2,
+      category: 'Series',
+      name: 'Episode Runner',
       tier: 'Rare',
-      description: 'Keep horizons ahead on your Planning backlog.',
-      hint: 'Have at least 3 worlds in Planning.',
-      progress: Math.min(3, planningCount),
-      goal: 3,
-      unlocked: planningCount >= 3,
-      emblemKey: 'horizon',
-    },
-    {
+      requirement: 'Complete 2 TV or Anime series',
+      description: 'Two multi-episode arcs followed from pilot to finale.',
+      hint: 'Mark 2 TV or Anime titles as Completed.',
+      current: tvOrAnimeCompleted,
+      goal: 2,
+      emblemKey: 'portal',
+    }),
+    makeAchievement({
+      id: 'press-start',
+      phase: 2,
+      category: 'Gaming',
+      name: 'Press Start',
+      tier: 'Rare',
+      requirement: 'Complete 2 Games',
+      description: 'Two interactive worlds conquered through play.',
+      hint: 'Mark 2 Game titles as Completed.',
+      current: gamesCompleted,
+      goal: 2,
+      emblemKey: 'flame',
+    }),
+    makeAchievement({
       id: 'listeners',
+      phase: 2,
+      category: 'Audio',
       name: 'Listening Room',
       tier: 'Rare',
-      description: 'Welcome sound into your archive.',
-      hint: 'Collect 2 Music albums, Podcasts, or Audiobooks.',
-      progress: Math.min(2, audioItems),
+      requirement: 'Collect 2 Music, Podcast, or Audiobook titles',
+      description: 'Welcome soundscapes and spoken stories into your archive.',
+      hint: 'Add 2 items typed as Music, Podcast, or Audiobook.',
+      current: audioItems,
       goal: 2,
-      unlocked: audioItems >= 2,
       emblemKey: 'wave',
-    },
-    {
+    }),
+    makeAchievement({
+      id: 'curiosity',
+      phase: 2,
+      category: 'Collection',
+      name: 'Open Roads',
+      tier: 'Rare',
+      requirement: 'Have 3 titles in Planning',
+      description: 'Keep horizons ahead on a deliberate, unhurried backlog.',
+      hint: 'Maintain at least 3 titles with status Planning.',
+      current: planningCount,
+      goal: 3,
+      emblemKey: 'horizon',
+    }),
+    makeAchievement({
+      id: 'timekeeper',
+      phase: 2,
+      category: 'Time',
+      name: 'Timekeeper',
+      tier: 'Rare',
+      requirement: 'Log 10 hours across sessions',
+      description: 'Record ten real hours of focused time inside your Chronicle.',
+      hint: 'Log sessions totaling at least 600 minutes.',
+      current: totalHours,
+      goal: 10,
+      emblemKey: 'hourglass',
+    }),
+    makeAchievement({
+      id: 'weekender',
+      phase: 2,
+      category: 'Time',
+      name: 'Weekender',
+      tier: 'Rare',
+      requirement: 'Log sessions on 3 distinct calendar days',
+      description: 'Return to your chronicle across three separate days.',
+      hint: 'Record at least one session on 3 different dates.',
+      current: distinctSessionDays,
+      goal: 3,
+      emblemKey: 'calendar',
+    }),
+
+    // =========================================================================
+    // PHASE III · DEEP ARCHIVIST (15 trophies — reflection, depth & craft)
+    // =========================================================================
+    makeAchievement({
       id: 'film-reel',
+      phase: 3,
+      category: 'Cinema',
       name: 'Silver Screen',
       tier: 'Epic',
-      description: 'Complete five feature films in your cinema archive.',
-      hint: 'Complete 5 Movies.',
-      progress: Math.min(5, moviesCompleted),
+      requirement: 'Complete 5 Movies',
+      description: 'Five feature films permanently cataloged in your cinema wing.',
+      hint: 'Mark 5 Movie entries as Completed.',
+      current: moviesCompleted,
       goal: 5,
-      unlocked: moviesCompleted >= 5,
       emblemKey: 'reel',
-    },
-    {
+    }),
+    makeAchievement({
+      id: 'panel-collector',
+      phase: 3,
+      category: 'Reading',
+      name: 'Panel Collector',
+      tier: 'Rare',
+      requirement: 'Collect 3 Comics or Manga',
+      description: 'Ink, speech bubbles, and sequential art earn their own shelf.',
+      hint: 'Add 3 titles typed as Comic or Manga.',
+      current: mangaOrComicCollected,
+      goal: 3,
+      emblemKey: 'book',
+    }),
+    makeAchievement({
+      id: 'page-turner',
+      phase: 3,
+      category: 'Reading',
+      name: 'Page Turner',
+      tier: 'Epic',
+      requirement: 'Complete 5 Books, Manga, or Comics',
+      description: 'Five printed or illustrated journeys finished from cover to cover.',
+      hint: 'Complete 5 titles across Book, Manga, or Comic.',
+      current: booksMangaCompleted,
+      goal: 5,
+      emblemKey: 'quill',
+    }),
+    makeAchievement({
       id: 'storykeeper',
+      phase: 3,
+      category: 'Reflection',
       name: 'Storykeeper',
       tier: 'Epic',
-      description: 'Leave personal notes on five worlds so memories endure.',
-      hint: 'Write personal reflections on 5 titles.',
-      progress: Math.min(5, noted),
+      requirement: 'Write personal notes (12+ chars) on 5 titles',
+      description: 'Leave lasting notes on five worlds so memories stay sharp.',
+      hint: 'Write a 12+ character reflection on 5 different titles.',
+      current: noted,
       goal: 5,
-      unlocked: noted >= 5,
       emblemKey: 'quill',
-    },
-    {
+    }),
+    makeAchievement({
+      id: 'sharp-eye',
+      phase: 3,
+      category: 'Reflection',
+      name: 'Sharp Eye',
+      tier: 'Rare',
+      requirement: 'Rate 10 titles',
+      description: 'Ten calibrated judgments reveal the contour of your taste.',
+      hint: 'Score 10 titles in your library.',
+      current: rated,
+      goal: 10,
+      emblemKey: 'scale',
+    }),
+    makeAchievement({
+      id: 'trophy-curator',
+      phase: 3,
+      category: 'Curation',
+      name: 'Inner Circle',
+      tier: 'Rare',
+      requirement: 'Favorite 5 titles',
+      description: 'Five works elevated above the rest as enduring favorites.',
+      hint: 'Mark 5 titles as Favorite.',
+      current: favorites,
+      goal: 5,
+      emblemKey: 'heart',
+    }),
+    makeAchievement({
+      id: 'hall-of-famer',
+      phase: 3,
+      category: 'Curation',
+      name: 'Hall of Famer',
+      tier: 'Epic',
+      requirement: 'Pin 4 titles to your Hall of Fame',
+      description: 'Fill all four shrine pedestals with the cornerstones of your life.',
+      hint: 'Pin 4 favorite works to the permanent Hall of Fame inside their dossiers.',
+      current: hallOfFameCount,
+      goal: 4,
+      emblemKey: 'crown',
+    }),
+    makeAchievement({
       id: 'worldhopper',
+      phase: 3,
+      category: 'Exploration',
       name: 'Worldhopper',
       tier: 'Epic',
-      description: 'Finish worlds across at least four different media formats.',
-      hint: 'Complete titles in 4 distinct media types.',
-      progress: Math.min(4, completedTypes),
+      requirement: 'Complete titles in 4 distinct media types',
+      description: 'Not just collected — finished across four separate art forms.',
+      hint: 'Reach Completed status in 4 different media types.',
+      current: completedTypes,
       goal: 4,
-      unlocked: completedTypes >= 4,
       emblemKey: 'portal',
-    },
-    {
+    }),
+    makeAchievement({
       id: 'many-moods',
+      phase: 3,
+      category: 'Exploration',
       name: 'Many Moods',
       tier: 'Epic',
-      description: 'Curate a universe spanning ten distinct genres.',
-      hint: 'Collect worlds covering 10 unique genres.',
-      progress: Math.min(10, distinctGenres),
+      requirement: 'Collect titles spanning 10 distinct genres',
+      description: 'Curate an expansive palette of ten unique genres.',
+      hint: 'Make sure genre tags across your archive cover 10 distinct values.',
+      current: distinctGenres,
       goal: 10,
-      unlocked: distinctGenres >= 10,
       emblemKey: 'prism',
-    },
-    {
-      id: 'daybook',
-      name: 'The Daybook',
-      tier: 'Epic',
-      description: 'Record sessions across ten distinct calendar days.',
-      hint: 'Log sessions on 10 different dates.',
-      progress: Math.min(10, distinctSessionDays),
-      goal: 10,
-      unlocked: distinctSessionDays >= 10,
-      emblemKey: 'calendar',
-    },
-    {
-      id: 'wanderer',
-      name: 'Return Visitor',
-      tier: 'Epic',
-      description: 'Log fifteen individual sessions in your Chronicle.',
-      hint: 'Record 15 explicit sessions.',
-      progress: Math.min(15, sessions.length),
-      goal: 15,
-      unlocked: sessions.length >= 15,
-      emblemKey: 'orbit',
-    },
-    {
+    }),
+    makeAchievement({
+      id: 'decade-drifter',
+      phase: 3,
+      category: 'Exploration',
+      name: 'Decade Drifter',
+      tier: 'Rare',
+      requirement: 'Collect titles from 3 distinct decades',
+      description: 'Travel across eras from classic archival releases to this year.',
+      hint: 'Include release years spanning 3 different decades (e.g. 1990s, 2010s, 2020s).',
+      current: distinctDecades,
+      goal: 3,
+      emblemKey: 'compass',
+    }),
+    makeAchievement({
       id: 'handpicked',
+      phase: 3,
+      category: 'Connection',
       name: 'Handpicked',
       tier: 'Epic',
-      description: 'Weave worlds together with explicit franchise or thematic links.',
-      hint: 'Create 3 Connected World links.',
-      progress: Math.min(3, connectedCount),
+      requirement: 'Create 3 Connected World links',
+      description: 'Weave sequels, adaptations, and companions into your Constellation.',
+      hint: 'Link related titles together inside any dossier Connections panel.',
+      current: connectedCount,
       goal: 3,
-      unlocked: connectedCount >= 3,
       emblemKey: 'chain',
-    },
-    {
+    }),
+    makeAchievement({
+      id: 'shared-table',
+      phase: 3,
+      category: 'Connection',
+      name: 'Shared Table',
+      tier: 'Rare',
+      requirement: 'Tag "With / Recommended by" on 3 titles',
+      description: 'Remember the friends and voices behind the stories you love.',
+      hint: 'Fill the "With / Recommended by" field on 3 entries.',
+      current: withWhoCount,
+      goal: 3,
+      emblemKey: 'heart',
+    }),
+    makeAchievement({
+      id: 'scrapbooker',
+      phase: 3,
+      category: 'Reflection',
+      name: 'Scrapbooker',
+      tier: 'Rare',
+      requirement: 'Add 3 Scrapbook moments',
+      description: 'Keep scene stills, lines, and audio fragments right beside your notes.',
+      hint: 'Add 3 entries to the Scrapbook tab inside title dossiers.',
+      current: scrapbookCount,
+      goal: 3,
+      emblemKey: 'prism',
+    }),
+    makeAchievement({
+      id: 'rewatch-club',
+      phase: 3,
+      category: 'Completion',
+      name: 'Revisit Club',
+      tier: 'Rare',
+      requirement: 'Log 1 revisit (rewatch, replay, or reread)',
+      description: 'Some worlds deserve a second pass with older eyes.',
+      hint: 'Add a Revisit entry inside any completed or active title dossier.',
+      current: revisitCount,
+      goal: 1,
+      emblemKey: 'orbit',
+    }),
+    makeAchievement({
+      id: 'life-chapters',
+      phase: 3,
+      category: 'Curation',
+      name: 'Life Chapters',
+      tier: 'Rare',
+      requirement: 'Create 1 Life Era',
+      description: 'Frame your media history into personal seasons and chapters.',
+      hint: 'Create a Life Era on the Life Eras page.',
+      current: erasCount,
+      goal: 1,
+      emblemKey: 'horizon',
+    }),
+    makeAchievement({
+      id: 'chronicle-keeper',
+      phase: 3,
+      category: 'Time',
+      name: 'Chronicle Keeper',
+      tier: 'Epic',
+      requirement: 'Log 25 hours across sessions',
+      description: 'Twenty-five documented hours carved into your personal history.',
+      hint: 'Accumulate 25 hours of logged time across sessions.',
+      current: totalHours,
+      goal: 25,
+      emblemKey: 'hourglass',
+    }),
+    makeAchievement({
+      id: 'daybook',
+      phase: 3,
+      category: 'Time',
+      name: 'The Daybook',
+      tier: 'Epic',
+      requirement: 'Log sessions on 10 distinct calendar days',
+      description: 'A quiet, consistent ritual spanning ten separate calendar days.',
+      hint: 'Record sessions across 10 unique dates.',
+      current: distinctSessionDays,
+      goal: 10,
+      emblemKey: 'calendar',
+    }),
+    makeAchievement({
+      id: 'wanderer',
+      phase: 3,
+      category: 'Time',
+      name: 'Return Visitor',
+      tier: 'Epic',
+      requirement: 'Log 15 individual sessions',
+      description: 'Fifteen deliberate check-ins captured inside your Chronicle.',
+      hint: 'Record 15 explicit session entries.',
+      current: sessions.length,
+      goal: 15,
+      emblemKey: 'orbit',
+    }),
+
+    // =========================================================================
+    // PHASE IV · CANON MASTER (12 trophies — serious mastery & depth)
+    // =========================================================================
+    makeAchievement({
       id: 'constellation',
+      phase: 4,
+      category: 'Collection',
       name: 'Constellation',
       tier: 'Legendary',
+      requirement: 'Collect 25 titles in your library',
       description: 'Assemble twenty-five worlds into a living personal archive.',
-      hint: 'Collect 25 titles in your library.',
-      progress: Math.min(25, collected),
+      hint: 'Reach 25 total entries in your vault.',
+      current: collected,
       goal: 25,
-      unlocked: collected >= 25,
       emblemKey: 'constellation',
-    },
-    {
-      id: 'deep-dive',
-      name: 'Deep Dive',
-      tier: 'Legendary',
-      description: 'Log fifty real hours of time across your universe.',
-      hint: 'Accumulate 50 explicitly logged hours.',
-      progress: Math.min(50, totalHours),
-      goal: 50,
-      unlocked: totalHours >= 50,
-      emblemKey: 'abyss',
-    },
-    {
-      id: 'slow-burn',
-      name: 'A Long Goodbye',
-      tier: 'Legendary',
-      description: 'Spend at least twenty logged hours inside a single world.',
-      hint: 'Log 20 hours on one title.',
-      progress: Math.min(20, maxSingleWorldHours),
+    }),
+    makeAchievement({
+      id: 'master-archivist',
+      phase: 4,
+      category: 'Completion',
+      name: 'Master Archivist',
+      tier: 'Epic',
+      requirement: 'Complete 20 titles',
+      description: 'Twenty complete journeys logged from beginning to final credit.',
+      hint: 'Mark 20 titles as Completed.',
+      current: completed,
       goal: 20,
-      unlocked: maxSingleWorldHours >= 20,
-      emblemKey: 'flame',
-    },
-    {
+      emblemKey: 'crown',
+    }),
+    makeAchievement({
       id: 'several-horizons',
+      phase: 4,
+      category: 'Exploration',
       name: 'Several Horizons',
       tier: 'Legendary',
-      description: 'Touch seven or more different media formats in one library.',
-      hint: 'Collect worlds across 7 distinct media types.',
-      progress: Math.min(7, distinctTypes),
+      requirement: 'Collect titles across 7 distinct media types',
+      description: 'Touch seven or more different creative formats inside one library.',
+      hint: 'Have entries spanning 7 unique media types.',
+      current: distinctTypes,
       goal: 7,
-      unlocked: distinctTypes >= 7,
       emblemKey: 'astrolabe',
-    },
+    }),
+    makeAchievement({
+      id: 'directors-chair',
+      phase: 4,
+      category: 'Cinema',
+      name: "Director's Chair",
+      tier: 'Epic',
+      requirement: 'Complete 10 Movies',
+      description: 'A ten-film retrospective curated entirely by your own taste.',
+      hint: 'Complete 10 Movie entries.',
+      current: moviesCompleted,
+      goal: 10,
+      emblemKey: 'reel',
+    }),
+    makeAchievement({
+      id: 'grand-library',
+      phase: 4,
+      category: 'Reading',
+      name: 'Grand Library',
+      tier: 'Epic',
+      requirement: 'Complete 10 Books, Manga, or Comics',
+      description: 'Ten finished volumes standing tall on your personal bookshelf.',
+      hint: 'Complete 10 titles across Book, Manga, or Comic.',
+      current: booksMangaCompleted,
+      goal: 10,
+      emblemKey: 'book',
+    }),
+    makeAchievement({
+      id: 'series-completionist',
+      phase: 4,
+      category: 'Series',
+      name: 'Series Completionist',
+      tier: 'Epic',
+      requirement: 'Complete 5 TV or Anime series',
+      description: 'Five full-length series seen through every twist and finale.',
+      hint: 'Complete 5 TV or Anime entries.',
+      current: tvOrAnimeCompleted,
+      goal: 5,
+      emblemKey: 'portal',
+    }),
+    makeAchievement({
+      id: 'seasoned-player',
+      phase: 4,
+      category: 'Gaming',
+      name: 'Seasoned Player',
+      tier: 'Epic',
+      requirement: 'Complete 5 Games',
+      description: 'Five worlds explored interactively through to their endings.',
+      hint: 'Complete 5 Game titles.',
+      current: gamesCompleted,
+      goal: 5,
+      emblemKey: 'flame',
+    }),
+    makeAchievement({
+      id: 'deep-listening',
+      phase: 4,
+      category: 'Audio',
+      name: 'High Fidelity',
+      tier: 'Epic',
+      requirement: 'Complete 5 Music, Podcast, or Audiobook titles',
+      description: 'Five sonic journeys absorbed from opening track to fade-out.',
+      hint: 'Complete 5 Music, Podcast, or Audiobook entries.',
+      current: audioCompleted,
+      goal: 5,
+      emblemKey: 'wave',
+    }),
+    makeAchievement({
+      id: 'web-of-worlds',
+      phase: 4,
+      category: 'Connection',
+      name: 'Web of Worlds',
+      tier: 'Legendary',
+      requirement: 'Create 10 Connected World links',
+      description: 'Your catalog becomes a true graph of influences and lineages.',
+      hint: 'Link related titles together 10 times across your archive.',
+      current: connectedCount,
+      goal: 10,
+      emblemKey: 'chain',
+    }),
+    makeAchievement({
+      id: 'seasoned-critic',
+      phase: 4,
+      category: 'Reflection',
+      name: 'Seasoned Critic',
+      tier: 'Epic',
+      requirement: 'Rate 20 titles',
+      description: 'Twenty considered scores anchor a dependable personal canon.',
+      hint: 'Assign ratings to 20 entries in your library.',
+      current: rated,
+      goal: 20,
+      emblemKey: 'scale',
+    }),
+    makeAchievement({
+      id: 'memory-vault',
+      phase: 4,
+      category: 'Reflection',
+      name: 'Memory Vault',
+      tier: 'Epic',
+      requirement: 'Write personal notes (12+ chars) on 15 titles',
+      description: 'Fifteen thoughtful entries preserve who you were when you finished them.',
+      hint: 'Write reflections on 15 titles.',
+      current: noted,
+      goal: 15,
+      emblemKey: 'quill',
+    }),
+    makeAchievement({
+      id: 'deep-dive',
+      phase: 4,
+      category: 'Time',
+      name: 'Deep Dive',
+      tier: 'Legendary',
+      requirement: 'Log 50 hours across sessions',
+      description: 'Fifty real hours spent deeply immersed in your collected worlds.',
+      hint: 'Accumulate 50 explicitly logged hours.',
+      current: totalHours,
+      goal: 50,
+      emblemKey: 'abyss',
+    }),
+    makeAchievement({
+      id: 'slow-burn',
+      phase: 4,
+      category: 'Time',
+      name: 'A Long Goodbye',
+      tier: 'Legendary',
+      requirement: 'Log 20 hours on a single title',
+      description: 'Spend twenty logged hours living inside one unforgettable world.',
+      hint: 'Record 20+ total hours of sessions on any single entry.',
+      current: maxSingleWorldHours,
+      goal: 20,
+      emblemKey: 'flame',
+    }),
+
+    // =========================================================================
+    // PHASE V · MYTHIC CURATOR (9 trophies — lifelong prestige)
+    // =========================================================================
+    makeAchievement({
+      id: 'centurion',
+      phase: 5,
+      category: 'Collection',
+      name: 'Centurion',
+      tier: 'Mythic',
+      requirement: 'Collect 100 titles in your library',
+      description: 'One hundred curated works forming a lifelong personal museum.',
+      hint: 'Grow your archive to 100 total titles.',
+      current: collected,
+      goal: 100,
+      emblemKey: 'constellation',
+    }),
+    makeAchievement({
+      id: 'century-completed',
+      phase: 5,
+      category: 'Completion',
+      name: 'Half-Century Finisher',
+      tier: 'Mythic',
+      requirement: 'Complete 50 titles',
+      description: 'Fifty worlds completed — an extraordinary record of devotion.',
+      hint: 'Reach Completed status on 50 titles.',
+      current: completed,
+      goal: 50,
+      emblemKey: 'crown',
+    }),
+    makeAchievement({
+      id: 'omnimedia',
+      phase: 5,
+      category: 'Exploration',
+      name: 'Omnimedia',
+      tier: 'Mythic',
+      requirement: 'Collect all 10 media types',
+      description: 'Every single medium in Vastbound represented under one roof.',
+      hint: 'Add at least 1 title in each of the 10 supported media types.',
+      current: distinctTypes,
+      goal: 10,
+      emblemKey: 'astrolabe',
+    }),
+    makeAchievement({
+      id: 'timeless',
+      phase: 5,
+      category: 'Time',
+      name: 'Timeless',
+      tier: 'Mythic',
+      requirement: 'Log 100 hours across sessions',
+      description: 'A full hundred hours of documented cultural life in your Chronicle.',
+      hint: 'Accumulate 100 explicitly logged hours.',
+      current: totalHours,
+      goal: 100,
+      emblemKey: 'abyss',
+    }),
+    makeAchievement({
+      id: 'odyssey',
+      phase: 5,
+      category: 'Time',
+      name: 'Odyssey',
+      tier: 'Legendary',
+      requirement: 'Log 50 hours on a single title',
+      description: 'An epic fifty-hour devotion to one singular masterpiece.',
+      hint: 'Record 50+ hours of sessions on one title.',
+      current: maxSingleWorldHours,
+      goal: 50,
+      emblemKey: 'flame',
+    }),
+    makeAchievement({
+      id: 'living-history',
+      phase: 5,
+      category: 'Time',
+      name: 'Living History',
+      tier: 'Legendary',
+      requirement: 'Log sessions on 30 distinct calendar days',
+      description: 'Thirty separate days marked with honest memory and attention.',
+      hint: 'Record sessions on 30 different calendar dates.',
+      current: distinctSessionDays,
+      goal: 30,
+      emblemKey: 'calendar',
+    }),
+    makeAchievement({
+      id: 'infinite-shelf',
+      phase: 5,
+      category: 'Curation',
+      name: 'Infinite Shelf',
+      tier: 'Legendary',
+      requirement: 'Create 10 distinct custom shelves',
+      description: 'Ten personal taxonomy wings organizing every mood and memory.',
+      hint: 'Create at least 10 unique custom shelves.',
+      current: shelvesCount,
+      goal: 10,
+      emblemKey: 'shelf',
+    }),
+    makeAchievement({
+      id: 'grand-constellation',
+      phase: 5,
+      category: 'Connection',
+      name: 'Grand Constellation',
+      tier: 'Mythic',
+      requirement: 'Create 25 Connected World links',
+      description: 'A sprawling star map connecting adaptations, universes, and echoes.',
+      hint: 'Create 25 explicit world connections across your archive.',
+      current: connectedCount,
+      goal: 25,
+      emblemKey: 'constellation',
+    }),
+    makeAchievement({
+      id: 'pantheon-voices',
+      phase: 5,
+      category: 'Exploration',
+      name: 'Pantheon of Voices',
+      tier: 'Legendary',
+      requirement: 'Collect works from 25 distinct creators',
+      description: 'Twenty-five directors, authors, studios, and composers under one dome.',
+      hint: 'Include 25 unique creator credits across your archive.',
+      current: distinctCreators,
+      goal: 25,
+      emblemKey: 'star',
+    }),
+    // Extra targeted bonus seals across formats & craft for completionists
+    makeAchievement({
+      id: 'cinema-vault',
+      phase: 3,
+      category: 'Cinema',
+      name: 'Cinema Wing',
+      tier: 'Rare',
+      requirement: 'Collect 5 Movies',
+      description: 'Five motion pictures ready for a quiet weekend double feature.',
+      hint: 'Add 5 Movie entries to your library.',
+      current: moviesCollected,
+      goal: 5,
+      emblemKey: 'reel',
+    }),
+    makeAchievement({
+      id: 'arcade-shelf',
+      phase: 3,
+      category: 'Gaming',
+      name: 'Arcade Shelf',
+      tier: 'Rare',
+      requirement: 'Collect 3 Games',
+      description: 'Three interactive worlds saved in your gaming rack.',
+      hint: 'Add 3 Game entries to your library.',
+      current: gamesCollected,
+      goal: 3,
+      emblemKey: 'flame',
+    }),
+    makeAchievement({
+      id: 'anime-pilgrim',
+      phase: 3,
+      category: 'Series',
+      name: 'Anime Pilgrim',
+      tier: 'Rare',
+      requirement: 'Complete 3 Anime series or films',
+      description: 'Three animated journeys carried to their ending themes.',
+      hint: 'Mark 3 Anime entries as Completed.',
+      current: animeCompleted,
+      goal: 3,
+      emblemKey: 'star',
+    }),
+    makeAchievement({
+      id: 'book-club-of-one',
+      phase: 4,
+      category: 'Reading',
+      name: 'Book Club of One',
+      tier: 'Epic',
+      requirement: 'Complete 5 Books',
+      description: 'Five standalone books read cleanly from prologue to epilogue.',
+      hint: 'Mark 5 Book entries as Completed.',
+      current: booksCompleted,
+      goal: 5,
+      emblemKey: 'book',
+    }),
+    makeAchievement({
+      id: 'checklist-habit',
+      phase: 2,
+      category: 'Completion',
+      name: 'One Chapter at a Time',
+      tier: 'Common',
+      requirement: 'Check off 5 episodes, chapters, or issues',
+      description: 'Track steady progress unit by unit instead of waiting for the end.',
+      hint: 'Tick 5 items inside any title unit checklist.',
+      current: checklistCount,
+      goal: 5,
+      emblemKey: 'calendar',
+    }),
+    makeAchievement({
+      id: 'tag-weaver',
+      phase: 2,
+      category: 'Curation',
+      name: 'Tag Weaver',
+      tier: 'Common',
+      requirement: 'Add 5 distinct personal tags',
+      description: 'Build subtle cross-cutting threads beyond broad genres.',
+      hint: 'Assign 5 unique personal tags across your entries.',
+      current: tagsCount,
+      goal: 5,
+      emblemKey: 'chain',
+    }),
+    makeAchievement({
+      id: 'goal-setter',
+      phase: 2,
+      category: 'Curation',
+      name: 'Intentional Year',
+      tier: 'Common',
+      requirement: 'Set 1 annual goal',
+      description: 'Give this year a gentle compass without turning taste into a chore.',
+      hint: 'Create an annual goal in Insights or Overview.',
+      current: goalsCount,
+      goal: 1,
+      emblemKey: 'compass',
+    }),
+    makeAchievement({
+      id: 'modern-classic',
+      phase: 3,
+      category: 'Reflection',
+      name: 'Standing Ovation',
+      tier: 'Rare',
+      requirement: 'Give 1 title a 9.5+ rating',
+      description: 'Reserve your highest praise for a work that truly moved you.',
+      hint: 'Rate any standout entry 9.5/10 or higher.',
+      current: perfectRatings,
+      goal: 1,
+      emblemKey: 'star',
+    }),
   ];
 
   const customResults: AchievementResult[] = (state.customRules || []).map((rule) => {
     let val = 0;
+    let reqText = `Reach ${rule.goal} (${rule.metric.replace(/_/g, ' ')})`;
     switch (rule.metric) {
       case 'total_collected':
         val = collected;
+        reqText = `Collect ${rule.goal} titles`;
         break;
       case 'total_completed':
         val = completed;
+        reqText = `Complete ${rule.goal} titles`;
         break;
       case 'logged_hours':
         val = totalHours;
+        reqText = `Log ${rule.goal} hours`;
         break;
       case 'media_types':
         val = distinctTypes;
+        reqText = `Collect ${rule.goal} distinct media types`;
         break;
       case 'favorites':
         val = favorites;
+        reqText = `Favorite ${rule.goal} titles`;
         break;
       case 'completed_by_type':
         val = items.filter((i) => i.status === 'Completed' && i.type === (rule.targetType || 'Movie')).length;
+        reqText = `Complete ${rule.goal} ${rule.targetType || 'Movie'} titles`;
         break;
     }
     return {
       id: rule.id,
       name: rule.name,
       tier: rule.tier,
+      phase: 0,
+      phaseLabel: 'Custom Seal',
+      category: 'Custom',
+      requirement: reqText,
       description: rule.description || 'Custom personal milestone.',
-      hint: `Reach ${rule.goal} (${rule.metric.replace(/_/g, ' ')}).`,
+      hint: `${reqText}.`,
       progress: Math.min(rule.goal, val),
       goal: rule.goal,
       unlocked: val >= rule.goal,
@@ -1618,6 +2756,22 @@ export function normalizeImportedState(raw: any): VastboundState {
         hallOfFame: Boolean(i.hallOfFame),
         withWho: String(i.withWho || '').slice(0, 120),
         eraId: String(i.eraId || '').slice(0, 60),
+        watchFormat: String(i.watchFormat || '').slice(0, 60),
+        versionTag: String(i.versionTag || '').slice(0, 60),
+        platform: String(i.platform || '').slice(0, 80),
+        availability: (['included', 'rent-buy', 'ad-supported', 'leaving-soon', 'owned'].includes(i.availability)
+          ? i.availability
+          : '') as WorldItem['availability'],
+        runtimeMinutes:
+          i.runtimeMinutes !== null && i.runtimeMinutes !== undefined && Number(i.runtimeMinutes) > 0
+            ? Math.min(10000, Math.round(Number(i.runtimeMinutes)))
+            : null,
+        watchContext: (['solo', 'group', 'date-night', 'family'].includes(i.watchContext)
+          ? i.watchContext
+          : '') as WorldItem['watchContext'],
+        dropReason: String(i.dropReason || '').slice(0, 240),
+        spoilerShield: Boolean(i.spoilerShield),
+        isPrivate: Boolean(i.isPrivate),
         revisits: Array.isArray(i.revisits)
           ? (i.revisits as RevisitEntry[])
               .filter((r) => r && typeof r.date === 'string')
@@ -1653,11 +2807,11 @@ export function normalizeImportedState(raw: any): VastboundState {
         description: String(i.description || '').slice(0, 1000),
         moods: Array.isArray(i.moods) ? i.moods.map(String).slice(0, 8) : [],
         memorableQuote: String(i.memorableQuote || '').slice(0, 300),
-        poster: String(i.poster || ''),
-        banner: String(i.banner || ''),
+        poster: isSafeMediaUrl(i.poster) ? String(i.poster) : '',
+        banner: isSafeMediaUrl(i.banner) ? String(i.banner) : '',
         provider: String(i.provider || 'manual'),
         providerId: String(i.providerId || ''),
-        externalUrl: String(i.externalUrl || ''),
+        externalUrl: isSafeExternalUrl(i.externalUrl) ? String(i.externalUrl) : '',
         connections: rawConns
           .filter((c: any) => c && typeof c.targetId === 'string' && c.kind in CONNECTION_KINDS)
           .map((c: any) => ({
@@ -1716,12 +2870,26 @@ export function normalizeImportedState(raw: any): VastboundState {
     settings: {
       ...baseSettings,
       ...rawSettings,
+      profilePreset: isValidPresetId(rawSettings.profilePreset)
+        ? rawSettings.profilePreset
+        : baseSettings.profilePreset,
+      enabledModules: sanitizeEnabledModules(rawSettings.enabledModules) ?? baseSettings.enabledModules,
+      setupDismissed:
+        typeof rawSettings.setupDismissed === 'boolean'
+          ? rawSettings.setupDismissed
+          : baseSettings.setupDismissed,
       homeOrder: Array.isArray(rawSettings.homeOrder) ? rawSettings.homeOrder : baseSettings.homeOrder,
       homeHidden: Array.isArray(rawSettings.homeHidden) ? rawSettings.homeHidden : baseSettings.homeHidden,
       insightOrder: Array.isArray(rawSettings.insightOrder) ? rawSettings.insightOrder : baseSettings.insightOrder,
       insightHidden: Array.isArray(rawSettings.insightHidden) ? rawSettings.insightHidden : baseSettings.insightHidden,
       trophyMedia:
-        rawSettings.trophyMedia && typeof rawSettings.trophyMedia === 'object' ? rawSettings.trophyMedia : {},
+        rawSettings.trophyMedia && typeof rawSettings.trophyMedia === 'object'
+          ? Object.fromEntries(
+              Object.entries(rawSettings.trophyMedia).filter(
+                ([, val]) => typeof val === 'string' && isSafeMediaUrl(val)
+              )
+            )
+          : {},
     },
   };
 }

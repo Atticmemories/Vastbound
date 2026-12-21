@@ -5,16 +5,20 @@ import {
   Calendar,
   Film,
   FolderKanban,
+  Frame,
   Gamepad2,
   LayoutGrid,
   Network,
   Palette,
+  PanelTop,
   Plus,
   Search,
   Sparkles,
+  Terminal,
   X,
 } from 'lucide-react';
 import { THEME_LIST } from '../lib/themes';
+import { getEnabledModules } from '../lib/modules';
 import type {
   AppearanceSettings,
   LayoutMode,
@@ -44,6 +48,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenVaultSwitcher,
 }) => {
   const [query, setQuery] = useState('');
+  const modules = useMemo(() => getEnabledModules(state.settings), [state.settings]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -69,8 +74,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   const layouts: Array<{ id: LayoutMode; label: string; desc: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'cinematic', label: 'Cinematic Stage', desc: 'Spotlight backdrop & theatrical posters', icon: Film },
-    { id: 'editorial', label: 'Editorial Journal', desc: 'Broadsheet rules & oversized numerals', icon: BookOpen },
-    { id: 'hub', label: 'Media Hub', desc: 'Horizontal carousels & living-room shelves', icon: LayoutGrid },
+    { id: 'editorial', label: 'Editorial Journal', desc: 'Broadsheet rules & serif masthead', icon: BookOpen },
+    { id: 'hub', label: 'Media Hub', desc: 'Icon rail & horizontal carousels', icon: LayoutGrid },
+    { id: 'topnav', label: 'Top Navigation', desc: 'Full-width bar, no left sidebar', icon: PanelTop },
+    { id: 'gallery', label: 'Museum Gallery', desc: 'Airy plates & exhibition captions', icon: Frame },
+    { id: 'command', label: 'Command Desk', desc: 'Dense KPI strip & split ledger', icon: Terminal },
   ];
 
   const matchingThemes = useMemo(
@@ -127,43 +135,49 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 <button
                   onClick={() => {
                     onClose();
-                    onNavigate('catalog');
+                    onNavigate('explore');
                   }}
                   className="flex items-center gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
                   style={{ borderRadius: '8px' }}
                 >
-                  <Sparkles className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Find live media
+                  <Sparkles className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Discover media
                 </button>
-                <button
-                  onClick={() => {
-                    onClose();
-                    onNavigate('constellation');
-                  }}
-                  className="flex items-center gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                  style={{ borderRadius: '8px' }}
-                >
-                  <Network className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Universe Constellation
-                </button>
-                <button
-                  onClick={() => {
-                    onClose();
-                    onNavigate('radar');
-                  }}
-                  className="flex items-center gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                  style={{ borderRadius: '8px' }}
-                >
-                  <Calendar className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Release Radar & Goals
-                </button>
-                <button
-                  onClick={() => {
-                    onClose();
-                    onNavigate('eras');
-                  }}
-                  className="flex items-center gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                  style={{ borderRadius: '8px' }}
-                >
-                  <BookMarked className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Life Eras & Chapters
-                </button>
+                {modules.constellation && (
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onNavigate('constellation');
+                    }}
+                    className="flex items-center gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <Network className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Constellation Map
+                  </button>
+                )}
+                {modules.radar && (
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onNavigate('radar');
+                    }}
+                    className="flex items-center gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <Calendar className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Release Radar
+                  </button>
+                )}
+                {modules.eras && (
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onNavigate('eras');
+                    }}
+                    className="flex items-center gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <BookMarked className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Life Eras
+                  </button>
+                )}
                 {onOpenVaultSwitcher && (
                   <button
                     onClick={() => {
@@ -178,20 +192,32 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 )}
                 <button
                   onClick={() => {
-                    onUpdateSettings({ couchMode: !state.settings.couchMode });
                     onClose();
+                    onNavigate('studio');
                   }}
-                  className="col-span-2 flex items-center justify-between gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                  className="flex items-center gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
                   style={{ borderRadius: '8px' }}
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <Gamepad2 className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
-                    Couch & Gamepad Focus Mode
-                  </span>
-                  <span className="font-mono-num text-[11px] text-[var(--vb-accent)]">
-                    {state.settings.couchMode ? 'Active' : 'Off'}
-                  </span>
+                  <Palette className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Settings & Setup
                 </button>
+                {modules.couchMode && (
+                  <button
+                    onClick={() => {
+                      onUpdateSettings({ couchMode: !state.settings.couchMode });
+                      onClose();
+                    }}
+                    className="col-span-2 flex items-center justify-between gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Gamepad2 className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
+                      Couch & Gamepad Focus Mode
+                    </span>
+                    <span className="font-mono-num text-[11px] text-[var(--vb-accent)]">
+                      {state.settings.couchMode ? 'Active' : 'Off'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           )}

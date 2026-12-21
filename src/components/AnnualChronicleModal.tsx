@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, Quote, Sparkles, X } from 'lucide-react';
-import { formatMinutes } from '../lib/core';
+import { estimateItemMinutes, formatMinutes } from '../lib/core';
 import { computePersonalAtlas } from '../lib/insights';
 import type { VastboundState } from '../types/vastbound';
 import { PosterArt } from './PosterArt';
@@ -30,21 +30,27 @@ export const AnnualChronicleModal: React.FC<AnnualChronicleModalProps> = ({ stat
         ? state.events.filter((e) => e.action === 'session')
         : state.events.filter((e) => e.action === 'session' && e.at.startsWith(String(year)));
 
-    const totalMinutes = filteredEvents.reduce((s, e) => s + (e.minutes || 0), 0);
-    const completedItems = filteredItems.filter((i) => i.status === 'Completed');
+    const sessionsByItem = new Map<string, number>();
+    for (const ev of filteredEvents) {
+      sessionsByItem.set(ev.itemId, (sessionsByItem.get(ev.itemId) || 0) + (ev.minutes || 0));
+    }
 
     const minutesByItem = new Map<string, number>();
     const minutesByType = new Map<string, number>();
     const itemById = new Map(state.items.map((i) => [i.id, i]));
+    let totalMinutes = 0;
 
-    for (const ev of filteredEvents) {
-      const m = ev.minutes || 0;
-      minutesByItem.set(ev.itemId, (minutesByItem.get(ev.itemId) || 0) + m);
-      const item = itemById.get(ev.itemId);
-      if (item) {
-        minutesByType.set(item.type, (minutesByType.get(item.type) || 0) + m);
+    for (const item of filteredItems) {
+      const manual = sessionsByItem.get(item.id) || 0;
+      const est = estimateItemMinutes(item, manual);
+      if (est.minutes > 0) {
+        minutesByItem.set(item.id, est.minutes);
+        minutesByType.set(item.type, (minutesByType.get(item.type) || 0) + est.minutes);
+        totalMinutes += est.minutes;
       }
     }
+
+    const completedItems = filteredItems.filter((i) => i.status === 'Completed');
 
     const topWorldEntry = [...minutesByItem.entries()].sort((a, b) => b[1] - a[1])[0];
     const topWorld = topWorldEntry ? itemById.get(topWorldEntry[0]) || null : filteredItems[0] || null;
@@ -143,7 +149,7 @@ export const AnnualChronicleModal: React.FC<AnnualChronicleModalProps> = ({ stat
     ctx.fillText(hoursStr, 96, 235);
     ctx.font = '400 34px Georgia, serif';
     ctx.fillStyle = muted;
-    ctx.fillText(`across ${summary.collectedCount} collected worlds · ${summary.completedCount} completed`, 96, 292);
+    ctx.fillText(`across ${summary.collectedCount} titles · ${summary.completedCount} completed`, 96, 292);
 
     // Divider
     ctx.strokeStyle = 'rgba(255,255,255,0.12)';
@@ -154,7 +160,7 @@ export const AnnualChronicleModal: React.FC<AnnualChronicleModalProps> = ({ stat
 
     // 4 Stat Blocks
     const stats = [
-      ['LOGGED SESSIONS', String(summary.sessionCount)],
+      ['COMPLETED', String(summary.completedCount)],
       ['TOP MEDIUM', summary.topType],
       ['PEAK RHYTHM', `${summary.peakDay} · ${summary.peakSlot}`],
       ['LONGEST STREAK', `${summary.longestStreak} days`],
@@ -204,7 +210,7 @@ export const AnnualChronicleModal: React.FC<AnnualChronicleModalProps> = ({ stat
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-4 backdrop-blur-md"
+      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/88 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label={`Annual Chronicle ${summary.label}`}
@@ -212,7 +218,7 @@ export const AnnualChronicleModal: React.FC<AnnualChronicleModalProps> = ({ stat
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative flex w-full max-w-2xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-[0_36px_110px_rgba(0,0,0,0.85)]"
+        className="vb-modal-enter relative flex w-full max-w-2xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-[0_36px_110px_rgba(0,0,0,0.85)]"
         style={{ borderRadius: 'calc(var(--vb-radius) + 6px)' }}
       >
         {/* Top Story Progress Bars */}
@@ -264,8 +270,7 @@ export const AnnualChronicleModal: React.FC<AnnualChronicleModalProps> = ({ stat
                 )}
               </h2>
               <p className="max-w-lg text-sm leading-relaxed text-[var(--vb-muted)]">
-                {summary.completedCount} completed · {summary.sessionCount} explicit sessions recorded. Every number
-                comes directly from your real archive—never inflated or guessed.
+                {summary.completedCount} completed · based on each title’s runtime, average watch/read/play duration, and any optional manual logs.
               </p>
             </div>
           )}
@@ -290,8 +295,8 @@ export const AnnualChronicleModal: React.FC<AnnualChronicleModalProps> = ({ stat
                     </h2>
                     <p className="text-sm text-[var(--vb-muted)]">
                       {summary.topWorldMinutes > 0
-                        ? `Your most-lived-in world with ${formatMinutes(summary.topWorldMinutes)} explicitly logged.`
-                        : `Standing at the heart of your ${summary.topType} collection.`}
+                        ? `Your most-lived-in title with ~${formatMinutes(summary.topWorldMinutes)} spent.`
+                        : `Standing at the heart of your ${summary.topType} library.`}
                     </p>
                     <p className="font-mono-num text-xs text-[var(--vb-text)]">
                       Dominant medium: <strong className="text-[var(--vb-accent)]">{summary.topType}</strong>
@@ -299,7 +304,7 @@ export const AnnualChronicleModal: React.FC<AnnualChronicleModalProps> = ({ stat
                   </div>
                 </>
               ) : (
-                <p className="text-sm text-[var(--vb-muted)]">Add worlds and log sessions to crown your top obsession.</p>
+                <p className="text-sm text-[var(--vb-muted)]">Add titles to your library to crown your top obsession.</p>
               )}
             </div>
           )}

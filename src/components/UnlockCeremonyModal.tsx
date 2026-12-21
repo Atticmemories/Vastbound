@@ -18,6 +18,7 @@ const TIER_ACCENT: Record<AchievementResult['tier'], string> = {
   Rare: '#7cc4ff',
   Epic: '#cca3ff',
   Legendary: '#f5cc6c',
+  Mythic: '#ff96bc',
 };
 
 export const UnlockCeremonyModal: React.FC<UnlockCeremonyModalProps> = ({
@@ -143,20 +144,19 @@ export const UnlockCeremonyModal: React.FC<UnlockCeremonyModalProps> = ({
           <div className="pointer-events-none absolute inset-[6px] z-20 rounded-[16px] border border-white/10" />
 
           {/* Upper Living Artwork / Attached Clip Stage */}
-          <div className="relative h-[300px] w-full overflow-hidden">
+          <div className="relative h-[290px] w-full overflow-hidden">
             <TrophyCardArt
               emblemKey={achievement.emblemKey}
               tier={achievement.tier}
               unlocked={achievement.unlocked}
+              phase={achievement.phase}
               customMediaUrl={customMediaUrl}
               large
             />
             {!achievement.unlocked && (
-              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-black/35">
-                <Lock className="h-6 w-6 text-white/65" />
-                <span className="font-mono-num text-[11px] tracking-[0.16em] text-white/75 uppercase">
-                  {pct}% progress
-                </span>
+              <div className="pointer-events-none absolute right-4 top-4 z-20 inline-flex items-center gap-1.5 rounded bg-black/60 px-2 py-1 font-mono-num text-[10px] tracking-[0.14em] text-white/85 uppercase backdrop-blur-sm">
+                <Lock className="h-3 w-3" />
+                {pct}%
               </div>
             )}
           </div>
@@ -166,8 +166,8 @@ export const UnlockCeremonyModal: React.FC<UnlockCeremonyModalProps> = ({
             <span
               className="border bg-[#0e1118] px-3.5 py-0.5 font-mono-num text-[10px] font-semibold tracking-[0.22em] uppercase"
               style={{
-                borderColor: achievement.unlocked ? `${tierColor}66` : 'rgba(255,255,255,0.14)',
-                color: achievement.unlocked ? tierColor : '#94a3b8',
+                borderColor: achievement.unlocked ? `${tierColor}77` : `${tierColor}44`,
+                color: tierColor,
                 borderRadius: '4px',
               }}
             >
@@ -176,19 +176,25 @@ export const UnlockCeremonyModal: React.FC<UnlockCeremonyModalProps> = ({
           </div>
 
           {/* Lower Editorial Card Metadata */}
-          <div className="relative z-20 flex flex-1 flex-col gap-4 px-6 pb-6 pt-5 text-left">
-            <div className="space-y-1.5">
+          <div className="relative z-20 flex flex-1 flex-col gap-3.5 px-6 pb-6 pt-5 text-left">
+            <div className="space-y-1">
+              <p className="font-mono-num text-[10px] tracking-[0.16em] text-[#8d96aa] uppercase">
+                {achievement.phaseLabel || 'Archive Seal'}
+                {achievement.category ? ` · ${achievement.category}` : ''}
+              </p>
               <h2 className="font-display text-2xl font-semibold tracking-tight text-[#f5f3ee]">
                 {achievement.name}
               </h2>
               <p className="text-sm leading-relaxed text-[#a6aebf]">{achievement.description}</p>
             </div>
 
-            <div className="space-y-1">
+            <div className="border-l-2 pl-3 space-y-0.5" style={{ borderColor: tierColor }}>
               <p className="font-mono-num text-[10px] tracking-[0.16em] text-[#6d768a] uppercase">
-                How to earn
+                {achievement.unlocked ? 'Unlocked by' : 'To unlock'}
               </p>
-              <p className="text-xs leading-relaxed text-[#d7dce6]">{achievement.hint}</p>
+              <p className="text-xs font-medium leading-relaxed text-[#e8ecf4]">
+                {achievement.requirement || achievement.hint}
+              </p>
             </div>
 
             {!achievement.unlocked && (

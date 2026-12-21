@@ -1,13 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { MediaType } from '../types/vastbound';
 
 interface PosterArtProps {
   src?: string;
+  fallbackSrc?: string;
   title: string;
   type: MediaType;
   year?: number | null;
   className?: string;
   compact?: boolean;
+  fit?: 'cover' | 'contain';
+  /** Render the artwork in its true intrinsic shape (landscape, portrait, square) instead of cropping to a fixed box. */
+  naturalAspect?: boolean;
+  /** Load visible above-the-fold artwork eagerly with high fetch priority. */
+  priority?: boolean;
 }
 
 const TYPE_GRADIENTS: Record<MediaType, [string, string]> = {
@@ -36,38 +42,122 @@ const TYPE_MONOS: Record<MediaType, string> = {
   Audiobook: 'SPOKEN',
 };
 
+function defaultPlaceholderAspect(type: MediaType): string {
+  if (type === 'Game') return 'aspect-[16/9]';
+  if (type === 'Music' || type === 'Podcast' || type === 'Audiobook') return 'aspect-square';
+  return 'aspect-[2/3]';
+}
+
+function isUsableImageUrl(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return trimmed.startsWith('https://') || trimmed.startsWith('http://') || trimmed.startsWith('data:image/');
+}
+
 export const PosterArt: React.FC<PosterArtProps> = ({
   src,
+  fallbackSrc,
   title,
   type,
   year,
   className = '',
   compact = false,
+  fit = 'cover',
+  naturalAspect = false,
+  priority = false,
 }) => {
-  const [failed, setFailed] = useState(false);
+  const candidates = useMemo(() => {
+    const out: string[] = [];
+    if (isUsableImageUrl(src)) out.push(src!.trim());
+    if (isUsableImageUrl(fallbackSrc) && fallbackSrc!.trim() !== src?.trim()) {
+      out.push(fallbackSrc!.trim());
+    }
+    return out;
+  }, [src, fallbackSrc]);
+
+  const [attemptIdx, setAttemptIdx] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [ratio, setRatio] = useState<number | null>(null);
   const [g1, g2] = TYPE_GRADIENTS[type] || ['#1c212c', '#11141c'];
 
-  const showImg = Boolean(src && src.startsWith('https://') && !failed);
+  useEffect(() => {
+    setAttemptIdx(0);
+    setLoaded(false);
+    setRatio(null);
+  }, [src, fallbackSrc]);
 
-  if (showImg) {
+  const activeUrl = attemptIdx < candidates.length ? candidates[attemptIdx] : null;
+
+  const advanceFallback = () => {
+    setLoaded(false);
+    setRatio(null);
+    setAttemptIdx((prev) => prev + 1);
+  };
+
+  // Bail out if a slow external image host stalls (>4.5s) instead of pulsing forever
+  useEffect(() => {
+    if (!activeUrl || loaded) return;
+    const timer = window.setTimeout(() => {
+      advanceFallback();
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [activeUrl, loaded, attemptIdx]);
+
+  const placeholderAspect = naturalAspect ? defaultPlaceholderAspect(type) : '';
+
+  if (activeUrl) {
+    // Clamp extreme outlier aspect ratios so no single strip/banner breaks column flow
+    const clampedRatio =
+      naturalAspect && ratio ? Math.max(0.58, Math.min(2.3, ratio)) : null;
+
     return (
       <div
-        className={`relative overflow-hidden bg-[var(--vb-surface-2)] ${className}`}
-        style={{ background: `linear-gradient(155deg, ${g1}, ${g2})` }}
+        className={`relative overflow-hidden bg-[var(--vb-surface-2)] ${
+          naturalAspect && !clampedRatio ? placeholderAspect : ''
+        } ${className}`}
+        style={{
+          background: `linear-gradient(155deg, ${g1}, ${g2})`,
+          ...(clampedRatio ? { aspectRatio: `${clampedRatio}` } : {}),
+        }}
       >
+        {!loaded && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 animate-pulse"
+            style={{ background: `linear-gradient(135deg, ${g1}, ${g2})` }}
+          />
+        )}
         <img
-          src={src}
+          src={activeUrl}
           alt={`${title} cover art`}
           referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          loading={priority ? 'eager' : 'lazy'}
+          decoding={priority ? 'sync' : 'async'}
+          fetchPriority={priority ? 'high' : 'auto'}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            // Reject 1x1 blank tracking/placeholder pixels (e.g., Open Library missing covers)
+            if (img.naturalWidth < 20 || img.naturalHeight < 20) {
+              advanceFallback();
+              return;
+            }
+            if (naturalAspect && img.naturalWidth > 0 && img.naturalHeight > 0) {
+              setRatio(img.naturalWidth / img.naturalHeight);
+            }
+            setLoaded(true);
+          }}
+          onError={advanceFallback}
+          className={`${
+            naturalAspect && !clampedRatio ? 'w-full h-auto block' : 'h-full w-full'
+          } ${fit === 'contain' ? 'object-contain' : 'object-cover'} transition-[opacity,transform] duration-500 ease-out group-hover:scale-[1.035] ${
+            loaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.03]'
+          }`}
         />
         <div
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(to top, rgba(8,10,14,0.62) 0%, rgba(8,10,14,0.08) 42%, transparent 100%)',
+              'linear-gradient(to top, rgba(8,10,14,0.58) 0%, rgba(8,10,14,0.06) 42%, transparent 100%)',
           }}
         />
       </div>
@@ -85,13 +175,12 @@ export const PosterArt: React.FC<PosterArtProps> = ({
   return (
     <div
       className={`relative flex flex-col justify-between overflow-hidden select-none ${
-        compact ? 'p-3' : 'p-4'
-      } ${className}`}
+        naturalAspect ? placeholderAspect : ''
+      } ${compact ? 'p-2.5' : 'p-4'} ${className}`}
       style={{
         background: `radial-gradient(circle at 82% 18%, rgba(255,255,255,0.08), transparent 55%), linear-gradient(155deg, ${g1}, ${g2})`,
       }}
     >
-      {/* Subtle geometric engraving lines */}
       <svg
         className="pointer-events-none absolute inset-0 h-full w-full opacity-20"
         viewBox="0 0 200 280"
@@ -107,24 +196,20 @@ export const PosterArt: React.FC<PosterArtProps> = ({
         {year ? <span>{year}</span> : null}
       </div>
 
-      <div className="relative z-10 my-auto py-2">
+      <div className="relative z-10 my-auto py-1">
         <span
           className="font-display block leading-none text-white/20"
-          style={{ fontSize: compact ? '2.25rem' : '3.25rem' }}
+          style={{ fontSize: compact ? '1.85rem' : '3.25rem' }}
         >
           {initials || 'V'}
         </span>
       </div>
 
-      <div className="relative z-10">
-        <p
-          className={`font-display leading-snug text-white/90 line-clamp-2 ${
-            compact ? 'text-xs' : 'text-sm'
-          }`}
-        >
-          {title}
-        </p>
-      </div>
+      {!compact && (
+        <div className="relative z-10">
+          <p className="font-display leading-snug text-white/90 line-clamp-2 text-sm">{title}</p>
+        </div>
+      )}
     </div>
   );
 };

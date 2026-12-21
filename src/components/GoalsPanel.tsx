@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Target, Trash2 } from 'lucide-react';
-import { uid } from '../lib/core';
+import { estimateItemMinutes, uid } from '../lib/core';
 import {
   MEDIA_TYPES,
   type AnnualGoal,
@@ -18,9 +18,23 @@ interface GoalsPanelProps {
 export function evaluateGoalProgress(state: VastboundState, goal: AnnualGoal): { current: number; pct: number; unit: string } {
   const yearPrefix = String(goal.year);
   if (goal.metric === 'logged_hours') {
-    const mins = state.events
-      .filter((e) => e.action === 'session' && e.at.startsWith(yearPrefix))
-      .reduce((s, e) => s + (e.minutes || 0), 0);
+    const manualByItem = new Map<string, number>();
+    for (const e of state.events) {
+      if (e.action === 'session' && e.at.startsWith(yearPrefix) && e.minutes) {
+        manualByItem.set(e.itemId, (manualByItem.get(e.itemId) || 0) + e.minutes);
+      }
+    }
+    let mins = 0;
+    for (const item of state.items) {
+      const manual = manualByItem.get(item.id) || 0;
+      const inYear =
+        manual > 0 ||
+        (item.completedAt || '').startsWith(yearPrefix) ||
+        (item.updatedAt || '').startsWith(yearPrefix);
+      if (inYear) {
+        mins += estimateItemMinutes(item, manual).minutes;
+      }
+    }
     const hrs = Number((mins / 60).toFixed(1));
     return {
       current: hrs,
@@ -34,7 +48,7 @@ export function evaluateGoalProgress(state: VastboundState, goal: AnnualGoal): {
     return {
       current: count,
       pct: Math.min(100, Math.round((count / Math.max(1, goal.target)) * 100)),
-      unit: 'worlds',
+      unit: 'titles',
     };
   }
 
@@ -84,9 +98,9 @@ export const GoalsPanel: React.FC<GoalsPanelProps> = ({ state, onAddGoal, onDele
       metric === 'completed_by_type'
         ? `Finish ${numTarget} ${targetType}s`
         : metric === 'logged_hours'
-          ? `Log ${numTarget} hours in ${year}`
+          ? `Spend ${numTarget} hours in ${year}`
           : metric === 'collected_total'
-            ? `Collect ${numTarget} worlds`
+            ? `Add ${numTarget} titles`
             : `Complete ${numTarget} stories`;
     onAddGoal({
       id: uid('goal'),
@@ -112,7 +126,7 @@ export const GoalsPanel: React.FC<GoalsPanelProps> = ({ state, onAddGoal, onDele
             <Target className="h-4 w-4 text-[var(--vb-accent)]" /> Personal Annual Goals & Challenges
           </h3>
           <p className="text-xs text-[var(--vb-muted)]">
-            Self-paced intentions computed automatically from your canonical library and logged sessions.
+            Self-paced goals computed automatically from your library, runtimes, and optional manual overrides.
           </p>
         </div>
         <button
@@ -151,8 +165,8 @@ export const GoalsPanel: React.FC<GoalsPanelProps> = ({ state, onAddGoal, onDele
             >
               <option value="completed_by_type">Completed by format</option>
               <option value="completed_total">Total completed</option>
-              <option value="logged_hours">Logged hours</option>
-              <option value="collected_total">Worlds collected</option>
+              <option value="logged_hours">Total hours</option>
+              <option value="collected_total">Titles added</option>
             </select>
           </label>
 

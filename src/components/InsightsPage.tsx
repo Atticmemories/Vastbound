@@ -49,6 +49,7 @@ const HEATMAP_OPACITY: Record<0 | 1 | 2 | 3 | 4, number> = {
 const STATUS_BAR_OPACITY: Record<MediaStatus, number> = {
   Completed: 1,
   'In progress': 0.72,
+  Backlog: 0.56,
   Planning: 0.42,
   Paused: 0.28,
   Dropped: 0.16,
@@ -127,35 +128,41 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
                 {leadStory}
               </h2>
               <p className="text-xs text-[var(--vb-muted)]">
-                Every minute shown below comes strictly from explicit sessions you logged—never estimated from runtimes.
+                Calculated from each title’s runtime (or average watch, read, play, and listen time). Optional manual logs override estimates for that title.
               </p>
             </div>
 
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
               <div className="border-t border-[var(--vb-border)] pt-3">
-                <p className="text-xs text-[var(--vb-muted)]">Logged time</p>
+                <p className="text-xs text-[var(--vb-muted)]">Total time</p>
                 <p className="mt-1 font-mono-num text-2xl font-semibold text-[var(--vb-text)]">
                   {formatMinutes(report.totalMinutes)}
                 </p>
-                {report.deltaPercent !== null && (
+                {report.deltaPercent !== null ? (
                   <p className="mt-0.5 font-mono-num text-xs text-[var(--vb-accent)]">
                     {report.deltaPercent >= 0 ? `+${report.deltaPercent}%` : `${report.deltaPercent}%`} vs prior {windowDays}d
+                  </p>
+                ) : (
+                  <p className="mt-0.5 font-mono-num text-[11px] text-[var(--vb-muted)]">
+                    {report.loggedMinutes > 0
+                      ? `${formatMinutes(report.loggedMinutes)} manual · ${formatMinutes(report.estimatedMinutes)} est.`
+                      : 'Runtimes & avg durations'}
                   </p>
                 )}
               </div>
 
               <div className="border-t border-[var(--vb-border)] pt-3">
-                <p className="text-xs text-[var(--vb-muted)]">Sessions</p>
+                <p className="text-xs text-[var(--vb-muted)]">Active days</p>
                 <p className="mt-1 font-mono-num text-2xl font-semibold text-[var(--vb-text)]">
-                  {report.sessionCount}
+                  {report.activeDays}
                 </p>
                 <p className="mt-0.5 font-mono-num text-xs text-[var(--vb-muted)]">
-                  Avg {report.avgSessionMinutes}m · {report.activeDays}d active
+                  Avg {report.avgSessionMinutes}m{report.sessionCount > 0 ? ` · ${report.sessionCount} logs` : ''}
                 </p>
               </div>
 
               <div className="border-t border-[var(--vb-border)] pt-3">
-                <p className="text-xs text-[var(--vb-muted)]">Worlds touched</p>
+                <p className="text-xs text-[var(--vb-muted)]">Titles active</p>
                 <p className="mt-1 font-mono-num text-2xl font-semibold text-[var(--vb-text)]">
                   {report.worldsTouched}
                 </p>
@@ -169,7 +176,7 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
                 <p className="mt-1 font-mono-num text-2xl font-semibold text-[var(--vb-text)]">
                   {report.completionRate}%
                 </p>
-                <p className="mt-0.5 text-xs text-[var(--vb-muted)]">Finished vs collected</p>
+                <p className="mt-0.5 text-xs text-[var(--vb-muted)]">Completed vs tracked</p>
               </div>
 
               <div className="border-t border-[var(--vb-border)] pt-3">
@@ -230,7 +237,7 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
                       24-Week Activity Heatmap
                     </h3>
                     <p className="text-xs text-[var(--vb-muted)]">
-                      Daily explicit session intensity across the last 168 days.
+                      Daily watch, read, play, and listen activity across the last 168 days.
                     </p>
                   </div>
                   <span className="font-mono-num text-[11px] text-[var(--vb-muted)]">UTC dates</span>
@@ -367,23 +374,23 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
           >
             <div>
               <h3 className="font-display text-lg font-semibold text-[var(--vb-text)]">
-                Format Breakdown — Collection vs. Logged Hours
+                Format Breakdown — Library vs. Time Spent
               </h3>
               <p className="text-xs text-[var(--vb-muted)]">
-                Compare how many worlds you collect in each format against where your real hours go.
+                Compare how many titles you track in each format against total runtime and average duration hours.
               </p>
             </div>
             {report.mediaCollectionMix.length === 0 ? (
-              <p className="text-xs text-[var(--vb-muted)]">Collect worlds or log sessions to populate this breakdown.</p>
+              <p className="text-xs text-[var(--vb-muted)]">Add titles to your library to populate this breakdown.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-[var(--vb-border)] text-[var(--vb-muted)]">
                       <th className="py-2 pr-3 font-medium">Format</th>
-                      <th className="py-2 px-3 font-medium text-right">Collected</th>
+                      <th className="py-2 px-3 font-medium text-right">Titles</th>
                       <th className="py-2 px-3 font-medium text-right">Completed</th>
-                      <th className="py-2 px-3 font-medium text-right">Logged time</th>
+                      <th className="py-2 px-3 font-medium text-right">Time spent</th>
                       <th className="py-2 pl-3 font-medium w-44">Time share</th>
                     </tr>
                   </thead>
@@ -434,7 +441,7 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
               <p className="text-xs text-[var(--vb-muted)]">Click any title to open its Living Dossier.</p>
             </div>
             {report.topWorlds.length === 0 ? (
-              <p className="text-xs text-[var(--vb-muted)]">No worlds have logged sessions in this window.</p>
+              <p className="text-xs text-[var(--vb-muted)]">Mark titles as In progress or Completed to rank them by time spent.</p>
             ) : (
               <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                 {report.topWorlds.map((row, idx) => (
@@ -451,11 +458,12 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-[var(--vb-text)]">{row.item.title}</p>
                         <p className="text-xs text-[var(--vb-muted)]">
-                          {row.item.type} · {row.sessions} {row.sessions === 1 ? 'session' : 'sessions'}
+                          {row.item.type} · {row.basis}
                         </p>
                       </div>
                     </div>
                     <span className="font-mono-num text-sm font-semibold text-[var(--vb-text)] shrink-0">
+                      {row.source === 'logged' ? '' : '~'}
                       {formatMinutes(row.minutes)}
                     </span>
                   </button>
@@ -564,7 +572,7 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
           >
             <div>
               <h3 className="font-display text-lg font-semibold text-[var(--vb-text)]">Annual Recap Archive</h3>
-              <p className="text-xs text-[var(--vb-muted)]">Year-by-year summary of collected worlds and logged hours.</p>
+              <p className="text-xs text-[var(--vb-muted)]">Year-by-year summary of titles added and total hours.</p>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {report.annualRecaps.map((y) => (
@@ -581,10 +589,10 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
                     </span>
                   </div>
                   <p className="text-xs text-[var(--vb-text)] font-mono-num">
-                    {y.collected} collected · {y.completed} completed
+                    {y.collected} added · {y.completed} completed
                   </p>
                   <p className="text-xs text-[var(--vb-muted)] font-mono-num">
-                    {formatMinutes(y.minutes)} logged · Top medium: {y.topType}
+                    {formatMinutes(y.minutes)} · Top medium: {y.topType}
                   </p>
                 </button>
               ))}
@@ -600,11 +608,11 @@ export const InsightsPage: React.FC<InsightsPageProps> = ({
             style={{ borderRadius: 'var(--vb-radius)' }}
           >
             <div>
-              <h3 className="font-display text-lg font-semibold text-[var(--vb-text)]">Recent Session Chronicle</h3>
-              <p className="text-xs text-[var(--vb-muted)]">Auditable log of your latest recorded sessions.</p>
+              <h3 className="font-display text-lg font-semibold text-[var(--vb-text)]">Manual Time Overrides (Optional)</h3>
+              <p className="text-xs text-[var(--vb-muted)]">Optional session logs you recorded. If none exist for a title, Vastbound uses its runtime or average duration automatically.</p>
             </div>
             {report.recentSessions.length === 0 ? (
-              <p className="text-xs text-[var(--vb-muted)]">No sessions recorded yet.</p>
+              <p className="text-xs text-[var(--vb-muted)]">No manual overrides recorded — all stats are calculated automatically from your library.</p>
             ) : (
               <div className="divide-y divide-[var(--vb-border)] text-xs">
                 {report.recentSessions.map((ev) => (

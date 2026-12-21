@@ -4,6 +4,8 @@ import {
   MEDIA_STATUSES,
   MEDIA_TYPES,
   PROGRESS_UNITS,
+  STATUS_LABELS,
+  WATCH_FORMATS,
   type MediaStatus,
   type MediaType,
   type ProgressUnit,
@@ -40,6 +42,9 @@ export const AddWorldModal: React.FC<AddWorldModalProps> = ({
   const [releaseDate, setReleaseDate] = useState('');
   const [note, setNote] = useState('');
   const [favorite, setFavorite] = useState(false);
+  const [watchFormat, setWatchFormat] = useState('');
+  const [platform, setPlatform] = useState('');
+  const [runtimeMinutes, setRuntimeMinutes] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,10 +57,13 @@ export const AddWorldModal: React.FC<AddWorldModalProps> = ({
       year: year.trim() ? Number(year) : null,
       genre,
       rating: rating.trim() ? Number(rating) : null,
-      progress: Number(progress) || 0,
+      progress: status === 'Completed' ? 100 : Number(progress) || 0,
       progressCurrent: progressCurrent.trim() ? Number(progressCurrent) : null,
       progressTotal: progressTotal.trim() ? Number(progressTotal) : null,
       progressUnit,
+      watchFormat,
+      platform,
+      runtimeMinutes: runtimeMinutes.trim() ? Number(runtimeMinutes) : null,
       shelves,
       tags,
       releaseDate,
@@ -67,21 +75,21 @@ export const AddWorldModal: React.FC<AddWorldModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Add world manually"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
+        className="vb-modal-enter flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
         style={{ borderRadius: 'var(--vb-radius)' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[var(--vb-border)] px-6 py-4">
           <div>
-            <p className="text-xs text-[var(--vb-muted)]">Your collection</p>
-            <h2 className="font-display text-2xl font-semibold text-[var(--vb-text)]">Add a world</h2>
+            <p className="text-xs text-[var(--vb-muted)]">Your library</p>
+            <h2 className="font-display text-2xl font-semibold text-[var(--vb-text)]">Add a title</h2>
           </div>
           <button onClick={onClose} aria-label="Close modal" className="p-2 text-[var(--vb-muted)] hover:text-[var(--vb-text)]">
             <X className="h-5 w-5" />
@@ -132,7 +140,7 @@ export const AddWorldModal: React.FC<AddWorldModalProps> = ({
             >
               {MEDIA_STATUSES.map((s) => (
                 <option key={s} value={s}>
-                  {s}
+                  {STATUS_LABELS[s]}
                 </option>
               ))}
             </select>
@@ -251,6 +259,47 @@ export const AddWorldModal: React.FC<AddWorldModalProps> = ({
               onChange={(e) => setShelves(e.target.value)}
               placeholder="Comfort Worlds, Weekend Queue"
               className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+              style={{ borderRadius: '8px' }}
+            />
+          </label>
+
+          <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+            <span>Format / ownership (optional)</span>
+            <select
+              value={watchFormat}
+              onChange={(e) => setWatchFormat(e.target.value)}
+              className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+              style={{ borderRadius: '8px' }}
+            >
+              <option value="">Unspecified</option>
+              {WATCH_FORMATS.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+            <span>Platform / provider (optional)</span>
+            <input
+              value={platform}
+              onChange={(e) => setPlatform(e.target.value)}
+              placeholder="Netflix, JioHotstar, Prime, Steam…"
+              className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-sm text-[var(--vb-text)]"
+              style={{ borderRadius: '8px' }}
+            />
+          </label>
+
+          <label className="space-y-1 text-xs text-[var(--vb-muted)]">
+            <span>Runtime in minutes (optional)</span>
+            <input
+              type="number"
+              min={1}
+              value={runtimeMinutes}
+              onChange={(e) => setRuntimeMinutes(e.target.value)}
+              placeholder="e.g. 42, 118"
+              className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 font-mono-num text-sm text-[var(--vb-text)]"
               style={{ borderRadius: '8px' }}
             />
           </label>

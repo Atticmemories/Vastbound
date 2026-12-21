@@ -7,8 +7,11 @@ interface TrophyCardArtProps {
   tier: RarityTier;
   unlocked: boolean;
   large?: boolean;
+  phase?: number;
   customMediaUrl?: string;
 }
+
+const PHASE_ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
 
 type SceneArchetype = 'cinema' | 'vinyl' | 'ink' | 'arcade' | 'horizon' | 'celestial';
 
@@ -96,10 +99,19 @@ const TIER_ATMOSPHERE: Record<
     skyTop: '#1c1509',
     skyMid: '#3a290f',
     horizon: '#7a541a',
-    glow: 'rgba(246, 200, 94, 0.44)',
+    glow: 'rgba(246, 200, 94, 0.46)',
     line: '#f7d584',
     peakFar: '#23190b',
     peakNear: '#120d06',
+  },
+  Mythic: {
+    skyTop: '#1f0d1b',
+    skyMid: '#451835',
+    horizon: '#8a2d5a',
+    glow: 'rgba(255, 130, 180, 0.48)',
+    line: '#ffbfd6',
+    peakFar: '#261021',
+    peakNear: '#120812',
   },
 };
 
@@ -108,6 +120,7 @@ export const TrophyCardArt: React.FC<TrophyCardArtProps> = ({
   tier,
   unlocked,
   large = false,
+  phase,
   customMediaUrl,
 }) => {
   const pal = TIER_ATMOSPHERE[tier];
@@ -179,7 +192,7 @@ export const TrophyCardArt: React.FC<TrophyCardArtProps> = ({
       <svg
         viewBox="0 0 300 340"
         preserveAspectRatio="xMidYMid slice"
-        className={`absolute inset-0 h-full w-full ${unlocked ? '' : 'blur-[5px] saturate-[0.35] opacity-65'}`}
+        className={`absolute inset-0 h-full w-full ${unlocked ? '' : 'saturate-[0.65] brightness-[0.82]'}`}
         aria-hidden="true"
       >
         <defs>
@@ -397,17 +410,35 @@ export const TrophyCardArt: React.FC<TrophyCardArtProps> = ({
         )}
       </svg>
 
+      {/* Subtle Architectural Engraved Frame + Phase Crest */}
+      <div
+        className="pointer-events-none absolute inset-2 z-10 border"
+        style={{
+          borderColor: unlocked ? `${pal.line}33` : `${pal.line}22`,
+          borderStyle: unlocked ? 'solid' : 'dashed',
+          borderRadius: '6px',
+        }}
+      />
+      {phase && phase >= 1 && phase <= 5 ? (
+        <div
+          className="pointer-events-none absolute left-3.5 top-3 z-20 font-display text-[11px] font-semibold tracking-[0.18em]"
+          style={{ color: unlocked ? pal.line : `${pal.line}b8` }}
+        >
+          {PHASE_ROMAN[phase]}
+        </div>
+      ) : null}
+
       {/* Floating Emblem Centerpiece */}
       <div
         className={`relative z-10 flex h-full w-full items-center justify-center pb-8 ${
-          unlocked ? 'vb-animate-drift' : 'opacity-45 blur-[1.5px]'
+          unlocked ? 'vb-animate-drift' : 'opacity-90'
         }`}
       >
         <TrophyEmblem
           emblemKey={emblemKey}
           tier={tier}
           unlocked={unlocked}
-          size={large ? 112 : 74}
+          size={large ? 112 : 76}
         />
       </div>
 

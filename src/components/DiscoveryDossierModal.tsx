@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Heart, Loader2, Plus, X } from 'lucide-react';
 import {
   MEDIA_STATUSES,
+  STATUS_LABELS,
   type CatalogResult,
   type MediaStatus,
   type WorldItem,
 } from '../types/vastbound';
+import { isSafeExternalUrl } from '../lib/core';
 import { PosterArt } from './PosterArt';
 
 interface DiscoveryDossierModalProps {
@@ -92,14 +94,14 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`Discovery dossier for ${result.title}`}
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
+        className="vb-modal-enter flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
         style={{ borderRadius: 'var(--vb-radius)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -129,11 +131,11 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
                 year={result.year}
                 className="aspect-[2/3] w-full overflow-hidden border border-[var(--vb-border)]"
               />
-              {result.externalUrl && (
+              {result.externalUrl && isSafeExternalUrl(result.externalUrl) && (
                 <a
                   href={result.externalUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex w-full items-center justify-center gap-1.5 border border-[var(--vb-border-strong)] py-2 text-xs text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
                   style={{ borderRadius: '8px' }}
                 >
@@ -190,7 +192,7 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
                       >
                         {MEDIA_STATUSES.map((s) => (
                           <option key={s} value={s}>
-                            {s}
+                            {STATUS_LABELS[s]}
                           </option>
                         ))}
                       </select>
@@ -256,7 +258,7 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
                       className="inline-flex items-center gap-1.5 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-90"
                       style={{ borderRadius: '8px' }}
                     >
-                      <Plus className="h-3.5 w-3.5" /> Save to my library
+                      <Plus className="h-3.5 w-3.5" /> Add to {STATUS_LABELS[status]}
                     </button>
                   </div>
                 </form>

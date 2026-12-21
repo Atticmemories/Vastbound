@@ -3,7 +3,6 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
-  BookOpen,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -11,19 +10,19 @@ import {
   Dices,
   Eye,
   EyeOff,
-  Film,
   Heart,
-  LayoutGrid,
   Plus,
   Quote,
   Shuffle,
   SlidersHorizontal,
   Sparkles,
   Timer,
+  X,
 } from 'lucide-react';
 import {
   HOME_WIDGET_META,
   computeHeadlineMetrics,
+  computeLibraryTimeMap,
   evaluateAchievements,
   formatMinutes,
   formatRatingCompact,
@@ -37,7 +36,6 @@ import {
   type AchievementResult,
   type AppearanceSettings,
   type HomeWidgetId,
-  type LayoutMode,
   type MediaType,
   type PageId,
   type VastboundState,
@@ -48,6 +46,7 @@ import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObj
 import { TrophyCardArt } from './TrophyCardArt';
 import { TonightPickPanel } from './TonightPickPanel';
 import { useChameleonPalette } from '../lib/colorAtmosphere';
+import { getEnabledModules, PRESET_META, PRESET_MODULES } from '../lib/modules';
 
 interface OverviewPageProps {
   state: VastboundState;
@@ -61,13 +60,9 @@ interface OverviewPageProps {
   onUpdateSettings: (patch: Partial<AppearanceSettings>) => void;
   onOpenAddManual: () => void;
   onInspectAchievement: (ach: AchievementResult) => void;
+  onStartCleanLibrary?: () => void;
+  onOpenImport?: () => void;
 }
-
-const LAYOUT_OPTIONS: Array<{ id: LayoutMode; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'cinematic', label: 'Cinematic Stage', icon: Film },
-  { id: 'editorial', label: 'Editorial Journal', icon: BookOpen },
-  { id: 'hub', label: 'Media Hub', icon: LayoutGrid },
-];
 
 const CarouselShelf: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -112,12 +107,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onUpdateSettings,
   onOpenAddManual,
   onInspectAchievement,
+  onStartCleanLibrary,
+  onOpenImport,
 }) => {
   const [editingLayout, setEditingLayout] = useState(false);
   const [dealerOpen, setDealerOpen] = useState(false);
   const [editingHall, setEditingHall] = useState(false);
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
   const [memoryIndex, setMemoryIndex] = useState(0);
   const { settings } = state;
+  const modules = useMemo(() => getEnabledModules(settings), [settings]);
   const layoutMode = settings.layoutMode || 'cinematic';
   const ratingScale = settings.ratingScale || 'decimal10';
 
@@ -218,18 +217,21 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const becauseMatch = useMemo(() => getBecauseYouLoved(state), [state]);
 
   const mostTimeWorlds = useMemo(() => {
-    const minutesById = new Map<string, number>();
-    for (const ev of state.events) {
-      if (ev.action === 'session' && ev.minutes) {
-        minutesById.set(ev.itemId, (minutesById.get(ev.itemId) || 0) + ev.minutes);
-      }
-    }
+    const timeMap = computeLibraryTimeMap(state);
     return focusedItems
-      .map((item) => ({ item, minutes: minutesById.get(item.id) || 0 }))
+      .map((item) => {
+        const est = timeMap.byItem.get(item.id);
+        return {
+          item,
+          minutes: est?.minutes || 0,
+          source: est?.source || 'none',
+          basis: est?.basis || '',
+        };
+      })
       .filter((x) => x.minutes > 0)
       .sort((a, b) => b.minutes - a.minutes)
       .slice(0, 4);
-  }, [focusedItems, state.events]);
+  }, [focusedItems, state]);
 
   const releaseItems = useMemo(
     () =>
@@ -315,15 +317,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             >
               <Clock className="h-3 w-3" /> Log
             </button>
-            <button
-              onClick={() => onStartTimer(world)}
-              title="Start live session timer"
-              aria-label={`Start live timer for ${world.title}`}
-              className="inline-flex items-center justify-center bg-white/15 p-1 text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] transition-colors"
-              style={{ borderRadius: '6px' }}
-            >
-              <Timer className="h-3 w-3" />
-            </button>
+            {modules.timer && (
+              <button
+                onClick={() => onStartTimer(world)}
+                title="Start live session timer"
+                aria-label={`Start live timer for ${world.title}`}
+                className="inline-flex items-center justify-center bg-white/15 p-1 text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] transition-colors"
+                style={{ borderRadius: '6px' }}
+              >
+                <Timer className="h-3 w-3" />
+              </button>
+            )}
           </div>
           {world.status !== 'Completed' && (
             <button
@@ -411,10 +415,34 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               </div>
             ) : layoutMode === 'hub' ? (
               <CarouselShelf>{continueItems.map((w) => renderTheatricalWorldCard(w, true))}</CarouselShelf>
-            ) : layoutMode === 'editorial' ? (
+            ) : layoutMode === 'gallery' ? (
+              <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3">
+                {continueItems.map((world) => (
+                  <button
+                    key={world.id}
+                    type="button"
+                    onClick={() => onOpenWorld(world)}
+                    className="group flex flex-col items-center border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5 text-center transition-colors hover:border-[var(--vb-border-strong)]"
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <div className="aspect-[2/3] w-full max-w-[240px] overflow-hidden shadow-md">
+                      <PosterArt src={world.poster} title={world.title} type={world.type} year={world.year} className="h-full w-full" />
+                    </div>
+                    <p className="mt-4 font-display text-lg font-medium text-[var(--vb-text)] group-hover:text-[var(--vb-accent)] transition-colors">
+                      {world.title}
+                    </p>
+                    <p className="mt-1 font-mono-num text-[11px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">
+                      {world.type}
+                      {world.year ? ` · ${world.year}` : ''}
+                      {world.progress > 0 ? ` · ${world.progress}%` : ''}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            ) : layoutMode === 'editorial' || layoutMode === 'command' ? (
               <div className="divide-y divide-[var(--vb-border)]">
                 {continueItems.map((world) => (
-                  <div key={world.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
+                  <div key={world.id} className={`flex flex-wrap items-center justify-between gap-4 ${layoutMode === 'command' ? 'py-2.5' : 'py-4'}`}>
                     <div className="flex items-center gap-4 min-w-0 flex-1">
                       <button onClick={() => onOpenWorld(world)} className="shrink-0">
                         <PosterArt
@@ -422,11 +450,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           title={world.title}
                           type={world.type}
                           year={world.year}
-                          className="h-20 w-14 overflow-hidden"
+                          className={layoutMode === 'command' ? 'h-12 w-9 overflow-hidden rounded' : 'h-20 w-14 overflow-hidden'}
                           compact
                         />
                       </button>
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 space-y-0.5">
                         <p className="text-xs text-[var(--vb-muted)]">
                           {world.type}
                           {world.creator ? ` · ${world.creator}` : ''}
@@ -434,7 +462,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         </p>
                         <button
                           onClick={() => onOpenWorld(world)}
-                          className="font-display block truncate text-left text-xl font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                          className={`block truncate text-left font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] ${
+                            layoutMode === 'command' ? 'text-sm' : 'font-display text-xl'
+                          }`}
                         >
                           {world.title}
                         </button>
@@ -451,14 +481,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         className="border border-[var(--vb-border-strong)] px-3 py-1.5 font-mono-num text-xs text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
                         style={{ borderRadius: '6px' }}
                       >
-                        {world.progressTotal ? '+1 unit' : '+10%'}
+                        {world.progressTotal ? '+1' : '+10%'}
                       </button>
                       <button
                         onClick={() => onLogSession(world)}
                         className="bg-[var(--vb-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
                         style={{ borderRadius: '6px' }}
                       >
-                        Log session
+                        Log
                       </button>
                     </div>
                   </div>
@@ -613,7 +643,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   Most time spent with
                 </h2>
                 <p className="text-xs text-[var(--vb-muted)]">
-                  Ranked strictly by explicit session minutes—never estimated.
+                  Estimated from runtimes and average watch, read, and play times (manual logs override).
                 </p>
               </div>
               <button
@@ -626,11 +656,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
             {mostTimeWorlds.length === 0 ? (
               <p className="text-xs text-[var(--vb-muted)]">
-                No sessions logged yet. Open any world to record real time spent.
+                Mark any title as In progress or Completed to see time estimates automatically.
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {mostTimeWorlds.map(({ item, minutes }, idx) => {
+                {mostTimeWorlds.map(({ item, minutes, source, basis }, idx) => {
                   const maxMins = mostTimeWorlds[0].minutes || 1;
                   const widthPct = Math.max(8, Math.round((minutes / maxMins) * 100));
                   return (
@@ -648,11 +678,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold text-[var(--vb-text)]">{item.title}</p>
                             <p className="text-xs text-[var(--vb-muted)]">
-                              {item.type} · {item.status}
+                              {item.type} · {basis || item.status}
                             </p>
                           </div>
                         </div>
                         <span className="font-mono-num text-sm font-semibold text-[var(--vb-text)] shrink-0">
+                          {source === 'logged' ? '' : '~'}
                           {formatMinutes(minutes)}
                         </span>
                       </div>
@@ -694,9 +725,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <div className="flex items-end justify-between gap-4 border-b border-[var(--vb-border)] pb-2.5">
               <div>
                 <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
-                  Recently collected
+                  Recently added
                 </h2>
-                <p className="text-xs text-[var(--vb-muted)]">Latest additions to your canonical universe.</p>
+                <p className="text-xs text-[var(--vb-muted)]">Latest additions to your library.</p>
               </div>
               <button
                 onClick={onOpenAddManual}
@@ -716,6 +747,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         );
 
       case 'vault-preview':
+        if (!modules.vault) return null;
         return (
           <section key={id} className="space-y-4">
             <div className="flex items-end justify-between gap-4 border-b border-[var(--vb-border)] pb-2.5">
@@ -767,35 +799,126 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Playful One-Click Layout Mode Switcher + Customize Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Explicit Sample / Demo Data Notice (so users never mistake saved starter data for a mock backend) */}
+      {settings.demo && state.items.length > 0 && (
         <div
-          className="flex items-center gap-1 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-1"
+          className="flex flex-wrap items-center justify-between gap-3 border border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] px-4 py-2.5 text-xs"
           style={{ borderRadius: '10px' }}
-          role="group"
-          aria-label="Choose layout architecture"
         >
-          {LAYOUT_OPTIONS.map(({ id, label, icon: Icon }) => {
-            const active = layoutMode === id;
-            return (
+          <span className="text-[var(--vb-text)]">
+            Showing the <strong>{state.items.length}-item sample library</strong> saved in your local vault.
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {onStartCleanLibrary && !confirmClearDemo && (
               <button
-                key={id}
-                onClick={() => onUpdateSettings({ layoutMode: id })}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)]'
-                    : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                }`}
-                style={{ borderRadius: '7px' }}
+                type="button"
+                onClick={() => setConfirmClearDemo(true)}
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1 font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)] whitespace-nowrap"
+                style={{ borderRadius: '6px' }}
               >
-                <Icon className="h-3.5 w-3.5" />
-                {label}
+                Clear & start empty
               </button>
-            );
-          })}
+            )}
+            {onStartCleanLibrary && confirmClearDemo && (
+              <span className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStartCleanLibrary();
+                    setConfirmClearDemo(false);
+                  }}
+                  className="bg-red-600 px-2.5 py-1 font-semibold text-white whitespace-nowrap"
+                  style={{ borderRadius: '6px' }}
+                >
+                  Confirm clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearDemo(false)}
+                  className="px-1.5 py-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                >
+                  Cancel
+                </button>
+              </span>
+            )}
+            {onOpenImport && (
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="px-2 py-1 font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+              >
+                Import library
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ demo: false })}
+              className="px-2 py-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)] whitespace-nowrap"
+            >
+              Keep as mine
+            </button>
+          </div>
         </div>
+      )}
 
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Gentle Dismissible Adaptive Setup Banner */}
+      {!settings.setupDismissed && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-4 py-3 text-xs"
+          style={{ borderRadius: '10px' }}
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="font-semibold text-[var(--vb-text)]">Tailor Vastbound to you:</span>
+            <span className="text-[var(--vb-muted)]">Keep everything quiet or unlock every collector tool.</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {PRESET_META.filter((p) => p.id !== 'selfhost').map((preset) => {
+              const active = settings.profilePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      profilePreset: preset.id,
+                      enabledModules: { ...PRESET_MODULES[preset.id] },
+                      setupDismissed: true,
+                    })
+                  }
+                  className={`border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    active
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                      : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-text)] hover:border-[var(--vb-accent)]'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                  title={preset.description}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => onNavigate('studio')}
+              className="px-2 py-1 text-xs font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+            >
+              Customize…
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ setupDismissed: true })}
+              aria-label="Dismiss setup banner"
+              className="p-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Quiet Overview Actions Row (Layout Architecture lives strictly in Settings → Appearance & ⌘K) */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {modules.tonightsPick && (
           <button
             onClick={() => setDealerOpen((v) => !v)}
             className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
@@ -808,20 +931,20 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <Dices className="h-3.5 w-3.5" />
             Tonight’s pick
           </button>
+        )}
 
-          <button
-            onClick={() => setEditingLayout((v) => !v)}
-            className="inline-flex items-center gap-1.5 border border-[var(--vb-border)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)] transition-colors whitespace-nowrap"
-            style={{ borderRadius: '8px' }}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {editingLayout ? 'Done arranging' : 'Arrange sections'}
-          </button>
-        </div>
+        <button
+          onClick={() => setEditingLayout((v) => !v)}
+          className="inline-flex items-center gap-1.5 border border-[var(--vb-border)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)] transition-colors whitespace-nowrap"
+          style={{ borderRadius: '8px' }}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          {editingLayout ? 'Done arranging' : 'Arrange sections'}
+        </button>
       </div>
 
       {/* Tonight's Pick Backlog Dealer */}
-      {dealerOpen && (
+      {modules.tonightsPick && dealerOpen && (
         <TonightPickPanel
           items={state.items}
           onOpenWorld={onOpenWorld}
@@ -856,8 +979,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             className="pointer-events-none absolute inset-0"
             style={{
               background: chameleonEnabled
-                ? `radial-gradient(ellipse at 82% 24%, ${heroChameleon.glow} 0%, transparent 56%), linear-gradient(105deg, var(--vb-hero-b) 18%, rgba(12,15,21,0.72) 55%, var(--vb-hero-a) 100%)`
-                : 'linear-gradient(105deg, var(--vb-hero-b) 18%, rgba(12,15,21,0.72) 55%, var(--vb-hero-a) 100%)',
+                ? `radial-gradient(ellipse at 82% 24%, ${heroChameleon.glow} 0%, transparent 56%), linear-gradient(105deg, var(--vb-hero-b) 18%, color-mix(in srgb, var(--vb-bg) 78%, transparent) 55%, var(--vb-hero-a) 100%)`
+                : 'linear-gradient(105deg, var(--vb-hero-b) 18%, color-mix(in srgb, var(--vb-bg) 78%, transparent) 55%, var(--vb-hero-a) 100%)',
             }}
           />
 
@@ -893,22 +1016,25 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     </button>
                     <button
                       onClick={() => onLogSession(spotlightWorld)}
-                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-4 py-2.5 text-xs font-medium text-[var(--vb-text)] backdrop-blur-sm hover:border-[var(--vb-accent)] whitespace-nowrap"
+                      title="Optional: manually override time spent"
+                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-4 py-2.5 text-xs font-medium text-[var(--vb-muted)] backdrop-blur-sm hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)] whitespace-nowrap"
                       style={{ borderRadius: '8px' }}
                     >
-                      <Clock className="h-3.5 w-3.5" /> Log session
+                      <Clock className="h-3.5 w-3.5" /> Time (opt.)
                     </button>
-                    <button
-                      onClick={() => onStartTimer(spotlightWorld)}
-                      className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-3.5 py-2.5 text-xs font-medium text-[var(--vb-text)] backdrop-blur-sm hover:border-[var(--vb-accent)] whitespace-nowrap"
-                      style={{ borderRadius: '8px' }}
-                    >
-                      <Timer className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Live timer
-                    </button>
+                    {modules.timer && (
+                      <button
+                        onClick={() => onStartTimer(spotlightWorld)}
+                        className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-3.5 py-2.5 text-xs font-medium text-[var(--vb-text)] backdrop-blur-sm hover:border-[var(--vb-accent)] whitespace-nowrap"
+                        style={{ borderRadius: '8px' }}
+                      >
+                        <Timer className="h-3.5 w-3.5 text-[var(--vb-accent)]" /> Live timer
+                      </button>
+                    )}
                   </>
                 ) : (
                   <button
-                    onClick={() => onNavigate('catalog')}
+                    onClick={() => onNavigate('explore')}
                     className="inline-flex items-center gap-2 bg-[var(--vb-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
                     style={{ borderRadius: '8px' }}
                   >
@@ -923,15 +1049,26 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 onClick={() => onOpenWorld(spotlightWorld)}
                 className="group hidden md:block text-left transition-transform hover:scale-[1.02] focus-visible:outline-none"
               >
-                <PhysicalMediaObject
-                  title={spotlightWorld.title}
-                  type={spotlightWorld.type}
-                  poster={spotlightWorld.poster}
-                  year={spotlightWorld.year}
-                  status={spotlightWorld.status}
-                  progress={spotlightWorld.progress}
-                  size="lg"
-                />
+                {modules.physicalShelf ? (
+                  <PhysicalMediaObject
+                    title={spotlightWorld.title}
+                    type={spotlightWorld.type}
+                    poster={spotlightWorld.poster}
+                    year={spotlightWorld.year}
+                    status={spotlightWorld.status}
+                    progress={spotlightWorld.progress}
+                    size="lg"
+                  />
+                ) : (
+                  <div className="aspect-[2/3] w-full overflow-hidden shadow-2xl" style={{ borderRadius: 'var(--vb-radius)' }}>
+                    <PosterArt
+                      title={spotlightWorld.title}
+                      type={spotlightWorld.type}
+                      src={spotlightWorld.poster}
+                      year={spotlightWorld.year}
+                    />
+                  </div>
+                )}
               </button>
             )}
           </div>
@@ -972,6 +1109,197 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
           </div>
         </section>
+      ) : layoutMode === 'topnav' ? (
+        /* WIDESCREEN TOP-NAV THEATER STRIP */
+        <section
+          className="relative overflow-hidden border border-[var(--vb-border)]"
+          style={{ borderRadius: 'calc(var(--vb-radius) + 4px)' }}
+        >
+          {(settings.customHeroImage || spotlightWorld?.banner || spotlightWorld?.poster) ? (
+            <img
+              src={settings.customHeroImage || spotlightWorld?.banner || spotlightWorld?.poster}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-35"
+            />
+          ) : null}
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background: 'linear-gradient(to right, var(--vb-bg) 18%, color-mix(in srgb, var(--vb-bg) 72%, transparent) 62%, transparent 100%)',
+            }}
+          />
+          <div className="relative z-10 flex flex-col justify-between gap-6 px-7 py-9 md:flex-row md:items-end md:px-10 md:py-11">
+            <div className="max-w-2xl space-y-3">
+              <p className="font-mono-num text-[11px] uppercase tracking-[0.18em] text-[var(--vb-accent)]">
+                Widescreen Showcase
+              </p>
+              <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)] md:text-5xl">
+                {narrative.headline}
+              </h1>
+              {narrative.body && <p className="text-sm text-[var(--vb-muted)]">{narrative.body}</p>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {spotlightWorld && (
+                <button
+                  onClick={() => onOpenWorld(spotlightWorld)}
+                  className="bg-[var(--vb-accent)] px-5 py-2.5 text-xs font-semibold text-[var(--vb-accent-fg)] whitespace-nowrap"
+                  style={{ borderRadius: '8px' }}
+                >
+                  Resume “{spotlightWorld.title}”
+                </button>
+              )}
+              <button
+                onClick={() => onNavigate('explore')}
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/80 px-4 py-2.5 text-xs font-medium text-[var(--vb-text)] backdrop-blur-sm hover:border-[var(--vb-accent)] whitespace-nowrap"
+                style={{ borderRadius: '8px' }}
+              >
+                Discover
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : layoutMode === 'gallery' ? (
+        /* MUSEUM GALLERY EXHIBITION HEADER */
+        <section className="mx-auto max-w-2xl space-y-4 py-8 text-center">
+          <p className="font-mono-num text-[11px] uppercase tracking-[0.28em] text-[var(--vb-accent)]">
+            {settings.curatorName ? `${settings.curatorName} Permanent Collection` : 'Permanent Collection'}
+          </p>
+          <h1 className="font-display text-4xl font-medium tracking-tight text-[var(--vb-text)] md:text-5xl">
+            {narrative.headline}
+          </h1>
+          {(settings.curatorMotto || narrative.body) && (
+            <p className="font-display text-base italic text-[var(--vb-muted)]">
+              {settings.curatorMotto ? `“${settings.curatorMotto}”` : narrative.body}
+            </p>
+          )}
+          <div className="mx-auto flex items-center justify-center gap-3 pt-2">
+            <button
+              onClick={() => onNavigate('library')}
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+              style={{ borderRadius: '4px' }}
+            >
+              Enter archive
+            </button>
+            <button
+              onClick={() => onNavigate('explore')}
+              className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
+              style={{ borderRadius: '4px' }}
+            >
+              Acquire new work
+            </button>
+          </div>
+        </section>
+      ) : layoutMode === 'command' ? (
+        /* COMMAND DESK — ZERO GIANT HERO, COMPACT SPLIT QUEUE & ACTIVITY LEDGER */
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--vb-border)] pb-3">
+            <div>
+              <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--vb-text)]">
+                {settings.curatorName ? `${settings.curatorName}’s Desk` : 'Command Desk'}
+              </h1>
+              <p className="text-xs text-[var(--vb-muted)]">
+                Dense operational view · {metrics.collected} titles · {metrics.completed} completed · {formatMinutes(metrics.totalMinutes)} total
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => onNavigate('explore')}
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                style={{ borderRadius: '6px' }}
+              >
+                Discover
+              </button>
+              <button
+                onClick={onOpenAddManual}
+                className="bg-[var(--vb-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--vb-accent-fg)]"
+                style={{ borderRadius: '6px' }}
+              >
+                + Log title
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div
+              className="border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+              style={{ borderRadius: '8px' }}
+            >
+              <div className="flex items-center justify-between border-b border-[var(--vb-border)] px-4 py-2.5 text-xs">
+                <span className="font-mono-num uppercase tracking-[0.12em] text-[var(--vb-muted)]">Active queue</span>
+                <span className="font-mono-num text-[var(--vb-accent)]">{continueItems.length}</span>
+              </div>
+              <div className="divide-y divide-[var(--vb-border)]">
+                {continueItems.length === 0 ? (
+                  <p className="px-4 py-6 text-xs text-[var(--vb-muted)]">No titles currently in progress.</p>
+                ) : (
+                  continueItems.slice(0, 5).map((item) => (
+                    <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorld(item)}
+                        className="truncate text-left font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                      >
+                        {item.title}
+                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono-num text-[var(--vb-muted)]">{item.progress}%</span>
+                        <button
+                          type="button"
+                          onClick={() => onQuickStepProgress(item)}
+                          className="border border-[var(--vb-border-strong)] px-2 py-0.5 font-mono-num text-[11px] hover:border-[var(--vb-accent)]"
+                          style={{ borderRadius: '4px' }}
+                        >
+                          {item.progressTotal ? '+1' : '+10%'}
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div
+              className="border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+              style={{ borderRadius: '8px' }}
+            >
+              <div className="flex items-center justify-between border-b border-[var(--vb-border)] px-4 py-2.5 text-xs">
+                <span className="font-mono-num uppercase tracking-[0.12em] text-[var(--vb-muted)]">Recent ledger</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('insights')}
+                  className="text-[var(--vb-accent)] hover:underline"
+                >
+                  Full insights
+                </button>
+              </div>
+              <div className="divide-y divide-[var(--vb-border)]">
+                {state.events.length === 0 ? (
+                  <p className="px-4 py-6 text-xs text-[var(--vb-muted)]">No activity events recorded yet.</p>
+                ) : (
+                  state.events
+                    .slice(0, 5)
+                    .map((ev) => {
+                      const target = state.items.find((i) => i.id === ev.itemId);
+                      return (
+                        <div key={ev.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                          <span className="truncate text-[var(--vb-text)]">
+                            <span className="capitalize text-[var(--vb-muted)]">{ev.action}</span>{' '}
+                            <strong>{target?.title || 'Deleted title'}</strong>
+                            {ev.minutes ? ` · ${formatMinutes(ev.minutes)}` : ''}
+                          </span>
+                          <span className="font-mono-num text-[11px] text-[var(--vb-muted)] shrink-0">
+                            {ev.at.slice(0, 10)}
+                          </span>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
       ) : (
         /* MEDIA HUB HERO */
         <section
@@ -993,7 +1321,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               className="bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] whitespace-nowrap"
               style={{ borderRadius: '8px' }}
             >
-              Browse Atlas
+              Discover
             </button>
             <button
               onClick={onOpenAddManual}
@@ -1114,7 +1442,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       >
         {[
           {
-            label: 'Titles collected',
+            label: 'Titles tracked',
             value: String(metrics.collected),
             sub: `Across ${metrics.mediaTypeCount} ${metrics.mediaTypeCount === 1 ? 'format' : 'formats'}`,
           },
@@ -1123,13 +1451,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             value: String(metrics.completed),
             sub:
               metrics.collected > 0
-                ? `${Math.round((metrics.completed / metrics.collected) * 100)}% of archive`
+                ? `${Math.round((metrics.completed / metrics.collected) * 100)}% of library`
                 : 'Ready when you are',
           },
           {
-            label: 'Time logged',
-            value: formatMinutes(metrics.loggedMinutes),
-            sub: 'Explicit sessions only',
+            label: 'Time spent',
+            value: formatMinutes(metrics.totalMinutes),
+            sub:
+              metrics.loggedMinutes > 0
+                ? `${formatMinutes(metrics.loggedMinutes)} manual · ${formatMinutes(metrics.estimatedMinutes)} est.`
+                : 'Runtimes & avg durations',
           },
           {
             label: 'Average rating',
@@ -1262,22 +1593,28 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     className="pointer-events-none absolute inset-x-[-6px] bottom-0 h-[10px] border-t border-[var(--vb-border-strong)] bg-gradient-to-b from-[var(--vb-surface-2)] to-transparent opacity-90"
                   />
                   <div className="relative z-10">
-                    <PhysicalMediaObject
-                      title={world.title}
-                      type={world.type}
-                      poster={world.poster}
-                      year={world.year}
-                      status={world.status}
-                      progress={world.progress}
-                      indexLabel={`0${idx + 1}`}
-                    />
+                    {modules.physicalShelf ? (
+                      <PhysicalMediaObject
+                        title={world.title}
+                        type={world.type}
+                        poster={world.poster}
+                        year={world.year}
+                        status={world.status}
+                        progress={world.progress}
+                        indexLabel={`0${idx + 1}`}
+                      />
+                    ) : (
+                      <div className="aspect-[2/3] w-full overflow-hidden shadow-lg" style={{ borderRadius: 'var(--vb-radius)' }}>
+                        <PosterArt title={world.title} type={world.type} src={world.poster} year={world.year} />
+                      </div>
+                    )}
                   </div>
                 </div>
                 <p className="mt-2.5 truncate text-sm font-semibold text-[var(--vb-text)] group-hover:text-[var(--vb-accent)] transition-colors">
                   {world.title}
                 </p>
                 <p className="truncate text-xs text-[var(--vb-muted)] font-mono-num">
-                  {getPhysicalEditionLabel(world.type)}
+                  {modules.physicalShelf ? getPhysicalEditionLabel(world.type) : world.type}
                   {world.rating !== null ? ` · ${formatRatingCompact(world.rating, ratingScale)}` : ''}
                   {world.withWho ? ` · ${world.withWho}` : ''}
                 </p>
