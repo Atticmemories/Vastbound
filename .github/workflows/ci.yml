@@ -1,0 +1,87 @@
+name: Build & Verify
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke-test:
+    name: Typecheck, Build & Health Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck (tsc --noEmit)
+        run: npm run lint
+
+      - name: Build production frontend
+        run: npm run build
+
+      - name: Smoke-test production server
+        env:
+          PORT: 3000
+          VASTBOUND_DATA_DIR: /tmp/vastbound-ci-data
+        run: |
+          npm start > /tmp/vastbound-ci.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf /tmp/vastbound-ci-data' EXIT
+
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:3000/api/health > /tmp/health.json; then
+              echo "Healthcheck passed:"
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "Server failed to become healthy. Logs:"
+          cat /tmp/vastbound-ci.log
+          exit 1
+
+      - name: Upload built frontend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vastbound-dist
+          path: dist
+          retention-days: 7
+
+  docker-build:
+    name: Verify Docker Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: build-and-smoke-test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: false
+          tags: vastbound:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
