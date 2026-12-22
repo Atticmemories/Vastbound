@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -36,12 +36,14 @@ import {
   type AchievementResult,
   type AppearanceSettings,
   type HomeWidgetId,
+  type MediaStatus,
   type MediaType,
   type PageId,
   type VastboundState,
   type WorldItem,
 } from '../types/vastbound';
 import { PosterArt } from './PosterArt';
+import { AddStatusMenu } from './AddStatusMenu';
 import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
 import { TrophyCardArt } from './TrophyCardArt';
 import { TonightPickPanel } from './TonightPickPanel';
@@ -55,7 +57,7 @@ interface OverviewPageProps {
   onStartTimer: (world: WorldItem) => void;
   onQuickStepProgress: (world: WorldItem) => void;
   onQuickUpdateWorld?: (world: WorldItem, patch: Partial<WorldItem>) => void;
-  onAddIdea: (idea: IdeaSuggestion) => void;
+  onAddIdea: (idea: IdeaSuggestion, status?: MediaStatus, poster?: string) => void;
   onNavigate: (page: PageId) => void;
   onUpdateSettings: (patch: Partial<AppearanceSettings>) => void;
   onOpenAddManual: () => void;
@@ -215,6 +217,82 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     [state, settings.homeCards, layoutMode]
   );
   const becauseMatch = useMemo(() => getBecauseYouLoved(state), [state]);
+
+  const [recPosters, setRecPosters] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const targets: IdeaSuggestion[] = [...pickedIdeas];
+    if (becauseMatch?.match && !targets.some((t) => t.id === becauseMatch.match.id)) {
+      targets.push(becauseMatch.match);
+    }
+    if (targets.length === 0) return;
+
+    let cancelled = false;
+    const seeded: Record<string, string> = {};
+    const toFetch: IdeaSuggestion[] = [];
+
+    for (const idea of targets) {
+      if (recPosters[idea.id]) continue;
+      const cacheKey = `vb-rec-poster:${idea.type}:${idea.title.toLowerCase()}`;
+      try {
+        const hit = sessionStorage.getItem(cacheKey);
+        if (hit) {
+          seeded[idea.id] = hit;
+          continue;
+        }
+      } catch {}
+      toFetch.push(idea);
+    }
+
+    if (Object.keys(seeded).length > 0) {
+      setRecPosters((prev) => ({ ...prev, ...seeded }));
+    }
+
+    if (toFetch.length === 0) return;
+
+    Promise.allSettled(
+      toFetch.map(async (idea) => {
+        const params = new URLSearchParams({
+          type: idea.type,
+          q: idea.title,
+          mode: 'search',
+          limit: '4',
+          coversOnly: '1',
+        });
+        const res = await fetch(`/api/catalog/search?${params.toString()}`);
+        if (!res.ok) return null;
+        const json = await res.json();
+        const list: Array<{ title?: string; poster?: string; banner?: string }> = Array.isArray(json?.results)
+          ? json.results
+          : [];
+        const needle = idea.title.toLowerCase();
+        const match =
+          list.find((r) => String(r.title || '').toLowerCase() === needle && (r.poster || r.banner)) ||
+          list.find((r) => r.poster || r.banner);
+        const url = match?.poster || match?.banner || '';
+        if (!url) return null;
+        try {
+          sessionStorage.setItem(`vb-rec-poster:${idea.type}:${needle}`, url);
+        } catch {}
+        return [idea.id, url] as const;
+      })
+    ).then((settled) => {
+      if (cancelled) return;
+      const found: Record<string, string> = {};
+      for (const s of settled) {
+        if (s.status === 'fulfilled' && s.value) {
+          found[s.value[0]] = s.value[1];
+        }
+      }
+      if (Object.keys(found).length > 0) {
+        setRecPosters((prev) => ({ ...prev, ...found }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pickedIdeas, becauseMatch]);
 
   const mostTimeWorlds = useMemo(() => {
     const timeMap = computeLibraryTimeMap(state);
@@ -524,57 +602,80 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
             {layoutMode === 'hub' ? (
               <CarouselShelf>
-                {pickedIdeas.map((idea) => (
-                  <article
-                    key={idea.id}
-                    className="flex w-[240px] shrink-0 snap-start flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
-                    style={{ borderRadius: 'var(--vb-radius)' }}
-                  >
-                    <PosterArt title={idea.title} type={idea.type} year={idea.year} className="h-32 w-full" compact />
-                    <div className="flex flex-1 flex-col gap-2 p-3.5">
-                      <p className="text-[11px] text-[var(--vb-muted)]">
-                        {idea.type} · {idea.year}
-                      </p>
-                      <h3 className="truncate font-display text-base font-semibold text-[var(--vb-text)]">{idea.title}</h3>
-                      <p className="text-[11px] text-[var(--vb-accent)]">{idea.reason}</p>
-                      <button
-                        onClick={() => onAddIdea(idea)}
-                        className="mt-auto inline-flex items-center gap-1 self-start text-xs font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
-                      >
-                        <Plus className="h-3.5 w-3.5" /> Add to planning
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                {pickedIdeas.map((idea) => {
+                  const posterUrl = recPosters[idea.id] || '';
+                  return (
+                    <article
+                      key={idea.id}
+                      className="vb-card-hover flex w-[235px] shrink-0 snap-start flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                      style={{ borderRadius: 'var(--vb-radius)' }}
+                    >
+                      <div className="relative aspect-[2/3] w-full overflow-hidden bg-[var(--vb-surface-2)]">
+                        <PosterArt src={posterUrl} title={idea.title} type={idea.type} year={idea.year} className="h-full w-full" />
+                        <span className="pointer-events-none absolute right-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono-num text-[10px] font-medium text-white/90">
+                          {idea.year}
+                        </span>
+                      </div>
+                      <div className="flex flex-1 flex-col gap-2 p-3.5">
+                        <p className="text-[11px] text-[var(--vb-muted)]">
+                          {idea.type} · {idea.creator}
+                        </p>
+                        <h3 className="truncate font-display text-base font-semibold text-[var(--vb-text)]">{idea.title}</h3>
+                        <p className="text-[11px] text-[var(--vb-accent)] line-clamp-1">{idea.reason}</p>
+                        <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--vb-border)]/70 pt-2.5">
+                          <span className="truncate text-[10px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
+                            {idea.genre}
+                          </span>
+                          <AddStatusMenu
+                            compact
+                            mediaType={idea.type}
+                            onSelect={(status) => onAddIdea(idea, status, posterUrl)}
+                          />
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
               </CarouselShelf>
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {pickedIdeas.map((idea) => (
-                  <article
-                    key={idea.id}
-                    className="flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
-                    style={{ borderRadius: 'var(--vb-radius)' }}
-                  >
-                    <PosterArt title={idea.title} type={idea.type} year={idea.year} className="h-32 w-full" compact />
-                    <div className="flex flex-1 flex-col gap-2 p-4">
-                      <p className="text-xs text-[var(--vb-muted)]">
-                        {idea.type} · {idea.year} · {idea.creator}
-                      </p>
-                      <h3 className="truncate font-display text-base font-semibold text-[var(--vb-text)]">
-                        {idea.title}
-                      </h3>
-                      <p className="text-xs text-[var(--vb-accent)]">{idea.reason}</p>
-                      <p className="text-xs leading-relaxed text-[var(--vb-muted)] line-clamp-2">{idea.description}</p>
-                      <button
-                        onClick={() => onAddIdea(idea)}
-                        className="mt-auto inline-flex items-center gap-1.5 self-start border border-[var(--vb-border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-accent)]"
-                        style={{ borderRadius: '6px' }}
-                      >
-                        <Plus className="h-3.5 w-3.5" /> Add to planning
-                      </button>
-                    </div>
-                  </article>
-                ))}
+                {pickedIdeas.map((idea) => {
+                  const posterUrl = recPosters[idea.id] || '';
+                  return (
+                    <article
+                      key={idea.id}
+                      className="vb-card-hover flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                      style={{ borderRadius: 'var(--vb-radius)' }}
+                    >
+                      <div className="relative aspect-[2/3] w-full overflow-hidden bg-[var(--vb-surface-2)]">
+                        <PosterArt src={posterUrl} title={idea.title} type={idea.type} year={idea.year} className="h-full w-full" />
+                        <span className="pointer-events-none absolute right-2.5 bottom-2.5 rounded bg-black/70 px-1.5 py-0.5 font-mono-num text-[10px] font-medium text-white/90">
+                          {idea.year}
+                        </span>
+                      </div>
+                      <div className="flex flex-1 flex-col gap-2 p-4">
+                        <p className="text-xs text-[var(--vb-muted)]">
+                          {idea.type} · {idea.creator}
+                        </p>
+                        <h3 className="truncate font-display text-base font-semibold text-[var(--vb-text)]">
+                          {idea.title}
+                        </h3>
+                        <p className="text-xs text-[var(--vb-accent)]">{idea.reason}</p>
+                        <p className="text-xs leading-relaxed text-[var(--vb-muted)] line-clamp-2">{idea.description}</p>
+                        <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--vb-border)]/70 pt-3">
+                          <span className="truncate text-[10px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
+                            {idea.genre}
+                          </span>
+                          <AddStatusMenu
+                            compact
+                            mediaType={idea.type}
+                            onSelect={(status) => onAddIdea(idea, status, posterUrl)}
+                          />
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </section>
@@ -582,53 +683,86 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
       case 'because':
         if (!becauseMatch) return null;
+        const matchPoster = recPosters[becauseMatch.match.id] || '';
         return (
           <section key={id} className="space-y-4">
             <h2 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)]">
               Because you loved…
             </h2>
             <div
-              className="grid grid-cols-1 items-center gap-6 border border-[var(--vb-border)] p-6 md:grid-cols-[1fr_auto_1fr]"
+              className="vb-card-hover grid grid-cols-1 items-center gap-6 border border-[var(--vb-border)] p-6 md:grid-cols-[1fr_auto_1.2fr]"
               style={{
                 borderRadius: 'var(--vb-radius)',
                 background: 'linear-gradient(125deg, var(--vb-hero-a), var(--vb-surface) 55%, var(--vb-hero-b))',
               }}
             >
-              <div className="space-y-1.5">
-                <p className="text-xs font-medium text-[var(--vb-accent)]">
-                  From your favorites · {becauseMatch.anchor.type}
-                </p>
+              <div className="flex items-center gap-4 min-w-0">
                 <button
+                  type="button"
                   onClick={() => onOpenWorld(becauseMatch.anchor)}
-                  className="font-display text-2xl font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] text-left"
+                  className="h-24 w-16 shrink-0 overflow-hidden bg-[var(--vb-surface-2)] shadow-md"
+                  style={{ borderRadius: '8px' }}
                 >
-                  {becauseMatch.anchor.title}
+                  <PosterArt
+                    src={becauseMatch.anchor.poster}
+                    title={becauseMatch.anchor.title}
+                    type={becauseMatch.anchor.type}
+                    year={becauseMatch.anchor.year}
+                    className="h-full w-full"
+                    compact
+                  />
                 </button>
-                <p className="text-sm text-[var(--vb-muted)]">
-                  {becauseMatch.anchor.genre || becauseMatch.anchor.creator}
-                  {becauseMatch.anchor.rating !== null ? ` · Rated ${becauseMatch.anchor.rating.toFixed(1)}/10` : ''}
-                </p>
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-medium text-[var(--vb-accent)]">
+                    From your favorites · {becauseMatch.anchor.type}
+                  </p>
+                  <button
+                    onClick={() => onOpenWorld(becauseMatch.anchor)}
+                    className="block truncate font-display text-2xl font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] text-left"
+                  >
+                    {becauseMatch.anchor.title}
+                  </button>
+                  <p className="truncate text-sm text-[var(--vb-muted)]">
+                    {becauseMatch.anchor.genre || becauseMatch.anchor.creator}
+                    {becauseMatch.anchor.rating !== null ? ` · Rated ${becauseMatch.anchor.rating.toFixed(1)}/10` : ''}
+                  </p>
+                </div>
               </div>
 
               <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--vb-border-strong)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]">
                 <ArrowRight className="h-4 w-4" />
               </div>
 
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-[var(--vb-muted)]">
-                  Companion pick · {becauseMatch.match.type} · {becauseMatch.match.year}
-                </p>
-                <h3 className="font-display text-2xl font-semibold text-[var(--vb-text)]">
-                  {becauseMatch.match.title}
-                </h3>
-                <p className="text-sm text-[var(--vb-muted)]">{becauseMatch.reason}</p>
-                <button
-                  onClick={() => onAddIdea(becauseMatch.match)}
-                  className="inline-flex items-center gap-1.5 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
-                  style={{ borderRadius: '6px' }}
+              <div className="flex items-center gap-4 min-w-0">
+                <div
+                  className="h-28 w-20 shrink-0 overflow-hidden bg-[var(--vb-surface-2)] shadow-lg"
+                  style={{ borderRadius: '8px' }}
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add to universe
-                </button>
+                  <PosterArt
+                    src={matchPoster}
+                    title={becauseMatch.match.title}
+                    type={becauseMatch.match.type}
+                    year={becauseMatch.match.year}
+                    className="h-full w-full"
+                    compact
+                  />
+                </div>
+                <div className="min-w-0 space-y-2">
+                  <p className="text-xs font-medium text-[var(--vb-muted)]">
+                    Companion pick · {becauseMatch.match.type} · {becauseMatch.match.year}
+                  </p>
+                  <h3 className="truncate font-display text-2xl font-semibold text-[var(--vb-text)]">
+                    {becauseMatch.match.title}
+                  </h3>
+                  <p className="text-sm text-[var(--vb-muted)] line-clamp-2">{becauseMatch.reason}</p>
+                  <div className="pt-0.5">
+                    <AddStatusMenu
+                      primary
+                      mediaType={becauseMatch.match.type}
+                      onSelect={(status) => onAddIdea(becauseMatch.match, status, matchPoster)}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
           </section>

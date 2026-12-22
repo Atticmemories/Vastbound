@@ -11,6 +11,7 @@ import {
   List,
   Plus,
   Search,
+  SlidersHorizontal,
   Square,
   Table2,
   Trash2,
@@ -32,7 +33,9 @@ import {
 } from '../types/vastbound';
 import { formatRatingCompact, splitList, uid } from '../lib/core';
 import { getEnabledModules } from '../lib/modules';
+import { scoreSmartMatch } from '../lib/smartSearch';
 import { PosterArt } from './PosterArt';
+import { HoverPreviewCard } from './HoverPreviewCard';
 import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
 
 interface LibraryPageProps {
@@ -82,6 +85,27 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const [presetLabel, setPresetLabel] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('updated');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [genreFilter, setGenreFilter] = useState('');
+  const [studioFilter, setStudioFilter] = useState('');
+  const [castFilter, setCastFilter] = useState('');
+  const [languageFilter, setLanguageFilter] = useState('');
+  const [platformFilter, setPlatformFilter] = useState('');
+  const [externalMinRating, setExternalMinRating] = useState('');
+  const [detectedRatios, setDetectedRatios] = useState<Record<string, number>>({});
+
+  // Layout & hover style are driven centrally from Settings -> Appearance
+  const gridStyle: 'mixed' | 'uniform' =
+    (state.settings.posterLayout ?? 'adaptive-bento') === 'uniform-grid' ? 'uniform' : 'mixed';
+  const hoverStyle = state.settings.hoverStyle ?? 'spotlight';
+
+  const recordAspect = (id: string, ratio: number) => {
+    setDetectedRatios((prev) => {
+      const existing = prev[id];
+      if (existing && Math.abs(existing - ratio) < 0.05) return prev;
+      return { ...prev, [id]: ratio };
+    });
+  };
 
   const activeSubs = useMemo(
     () => new Set((state.settings.activeSubscriptions || []).map((s) => s.toLowerCase())),
@@ -143,14 +167,30 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     if (activePresetId === id) setActivePresetId(null);
   };
 
+  const activeExtraFilterCount = [
+    genreFilter,
+    studioFilter,
+    castFilter,
+    languageFilter,
+    platformFilter,
+    externalMinRating,
+  ].filter((v) => v.trim().length > 0).length;
+
   const filtered = useMemo(() => {
-    return state.items
+    const gNeedle = genreFilter.trim().toLowerCase();
+    const sNeedle = studioFilter.trim().toLowerCase();
+    const cNeedle = castFilter.trim().toLowerCase();
+    const lNeedle = languageFilter.trim().toLowerCase();
+    const pNeedle = platformFilter.trim().toLowerCase();
+    const extMin = externalMinRating.trim() ? Number(externalMinRating) : null;
+
+    const scored = state.items
       .filter((item) => {
         if (typeFilter !== 'All' && item.type !== typeFilter) return false;
         if (statusFilter !== 'All' && item.status !== statusFilter) return false;
         if (favoritesOnly && !item.favorite) return false;
         if (onMyServicesOnly && activeSubs.size > 0) {
-          const p = (item.platform || '').toLowerCase();
+          const p = (item.trackingSource || item.platform || '').toLowerCase();
           if (!p || !Array.from(activeSubs).some((sub) => p.includes(sub))) return false;
         }
         if (contextFilter !== 'All' && item.watchContext !== contextFilter) return false;
@@ -163,26 +203,45 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           if (timeBudget === 'over120' && rt <= 120) return false;
         }
         if (minRating !== null && (item.rating === null || item.rating < minRating)) return false;
-        if (effectiveQuery) {
-          const hay = `${item.title} ${item.creator} ${item.genre} ${item.tags} ${item.shelves} ${item.note} ${item.withWho || ''} ${item.platform || ''} ${item.watchFormat || ''}`.toLowerCase();
-          if (!hay.includes(effectiveQuery)) return false;
+        if (gNeedle && !(item.genre || '').toLowerCase().includes(gNeedle)) return false;
+        if (sNeedle && !`${item.studio || ''} ${item.creator || ''}`.toLowerCase().includes(sNeedle)) return false;
+        if (cNeedle && !`${item.cast || ''} ${item.creator || ''}`.toLowerCase().includes(cNeedle)) return false;
+        if (lNeedle && !(item.language || '').toLowerCase().includes(lNeedle)) return false;
+        if (pNeedle && !`${item.trackingSource || ''} ${item.platform || ''}`.toLowerCase().includes(pNeedle)) return false;
+        if (extMin !== null && Number.isFinite(extMin)) {
+          const best = Math.max(
+            item.rating ?? 0,
+            item.imdbRating ?? 0,
+            item.tmdbRating ?? 0,
+            item.rottenTomatoes ? item.rottenTomatoes / 10 : 0
+          );
+          if (best < extMin) return false;
         }
         return true;
       })
-      .sort((a, b) => {
-        switch (sortBy) {
-          case 'title':
-            return a.title.localeCompare(b.title);
-          case 'rating':
-            return (b.rating ?? -1) - (a.rating ?? -1);
-          case 'progress':
-            return b.progress - a.progress;
-          case 'added':
-            return b.createdAt.localeCompare(a.createdAt);
-          default:
-            return b.updatedAt.localeCompare(a.updatedAt);
-        }
-      });
+      .map((item) => ({
+        item,
+        score: effectiveQuery ? scoreSmartMatch(effectiveQuery, item) : 1,
+      }))
+      .filter((entry) => entry.score > 0);
+
+    scored.sort((a, b) => {
+      if (effectiveQuery && b.score !== a.score) return b.score - a.score;
+      switch (sortBy) {
+        case 'title':
+          return a.item.title.localeCompare(b.item.title);
+        case 'rating':
+          return (b.item.rating ?? -1) - (a.item.rating ?? -1);
+        case 'progress':
+          return b.item.progress - a.item.progress;
+        case 'added':
+          return b.item.createdAt.localeCompare(a.item.createdAt);
+        default:
+          return b.item.updatedAt.localeCompare(a.item.updatedAt);
+      }
+    });
+
+    return scored.map((e) => e.item);
   }, [
     state.items,
     typeFilter,
@@ -193,6 +252,12 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     contextFilter,
     timeBudget,
     minRating,
+    genreFilter,
+    studioFilter,
+    castFilter,
+    languageFilter,
+    platformFilter,
+    externalMinRating,
     effectiveQuery,
     sortBy,
   ]);
@@ -464,7 +529,93 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((v) => !v)}
+            aria-expanded={filtersOpen}
+            className={`inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              filtersOpen || activeExtraFilterCount > 0
+                ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+            }`}
+            style={{ borderRadius: '8px' }}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Filters{activeExtraFilterCount > 0 ? ` (${activeExtraFilterCount})` : ''}
+          </button>
         </div>
+
+        {filtersOpen && (
+          <div className="grid grid-cols-1 gap-2.5 pt-2 sm:grid-cols-2 lg:grid-cols-6">
+            <input
+              value={genreFilter}
+              onChange={(e) => setGenreFilter(e.target.value)}
+              placeholder="Genre…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <input
+              value={studioFilter}
+              onChange={(e) => setStudioFilter(e.target.value)}
+              placeholder="Studio / Creator…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <input
+              value={castFilter}
+              onChange={(e) => setCastFilter(e.target.value)}
+              placeholder="Actor / Cast…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <input
+              value={languageFilter}
+              onChange={(e) => setLanguageFilter(e.target.value)}
+              placeholder="Language…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <input
+              value={platformFilter}
+              onChange={(e) => setPlatformFilter(e.target.value)}
+              placeholder="Platform (Netflix, Steam)…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Minimum rating"
+                value={externalMinRating}
+                onChange={(e) => setExternalMinRating(e.target.value)}
+                className="flex-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-1.5 text-xs text-[var(--vb-text)] focus:border-[var(--vb-accent)] focus:outline-none"
+                style={{ borderRadius: '6px' }}
+              >
+                <option value="">Any rating</option>
+                <option value="9">9.0+ / 90%+</option>
+                <option value="8">8.0+ / 80%+</option>
+                <option value="7">7.0+ / 70%+</option>
+                <option value="6">6.0+ / 60%+</option>
+              </select>
+              {activeExtraFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGenreFilter('');
+                    setStudioFilter('');
+                    setCastFilter('');
+                    setLanguageFilter('');
+                    setPlatformFilter('');
+                    setExternalMinRating('');
+                  }}
+                  className="text-xs text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Media Format Strip */}
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -654,36 +805,98 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           </div>
         </div>
       ) : viewMode === 'grid' ? (
-        /* HORIZONTAL ROW-BY-ROW GRID (natural aspect ratio by default, uniform optional) */
-        <div className={`grid gap-x-5 gap-y-7 ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`}>
+        /* MIXED LANDSCAPE & PORTRAIT BENTO (default) OR UNIFORM ROW-BY-ROW GRID */
+        <div
+          className={
+            gridStyle === 'mixed'
+              ? 'grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 grid-flow-dense items-start gap-x-4 gap-y-6'
+              : `grid gap-x-5 gap-y-7 ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`
+          }
+        >
           {filtered.map((world, idx) => {
             const checked = selectedIds.has(world.id);
-            const staggerMs = Math.min(idx, 12) * 28;
+            const staggerMs = Math.min(idx, 12) * 24;
+            const isSquareItem = world.type === 'Music' || world.type === 'Podcast' || world.type === 'Audiobook';
+            const detected = detectedRatios[world.id];
+            const primaryUrl = world.poster || world.banner;
+            const fallbackUrl = world.banner && world.banner !== primaryUrl ? world.banner : undefined;
+            const inferredWide =
+              gridStyle === 'mixed' &&
+              world.type === 'Game' &&
+              primaryUrl &&
+              !primaryUrl.includes('library_600x900');
+            const isLandscape =
+              gridStyle === 'mixed' && (detected ? detected >= 1.25 : Boolean(inferredWide));
+            const clampedAspect =
+              gridStyle === 'mixed'
+                ? detected
+                  ? isLandscape
+                    ? Math.max(1.33, Math.min(2.15, detected))
+                    : detected >= 0.85
+                      ? 1
+                      : Math.max(0.62, Math.min(0.85, detected))
+                  : isLandscape
+                    ? 16 / 9
+                    : isSquareItem
+                      ? 1
+                      : 2 / 3
+                : undefined;
+            const useNatural = gridStyle === 'uniform' && isNaturalFit;
+            const liveEpLabel =
+              world.currentSeason && world.currentEpisode
+                ? `S${world.currentSeason}E${world.currentEpisode}${world.episodeProgressPct ? ` · ${world.episodeProgressPct}%` : ''}`
+                : world.hoursPlayed
+                  ? `${world.hoursPlayed}h`
+                  : '';
+
             return (
-              <article
+              <HoverPreviewCard
                 key={world.id}
-                className="vb-card-enter group flex flex-col min-w-0"
+                hoverStyle={hoverStyle}
+                reducedMotion={state.settings.reducedMotion}
+                data={{
+                  id: world.providerId || world.id,
+                  provider: world.provider,
+                  title: world.title,
+                  type: world.type,
+                  year: world.year,
+                  score: world.rating ?? world.imdbRating ?? world.tmdbRating,
+                  genre: world.genre,
+                  creator: world.creator,
+                  studio: world.studio,
+                  language: world.language,
+                  description: world.description,
+                  poster: world.poster,
+                  banner: world.banner,
+                  badgeText: liveEpLabel || world.trackingSource || world.platform || world.status,
+                }}
+                onInspect={() => onOpenWorld(world)}
+                className={`vb-card-enter flex flex-col min-w-0 ${
+                  isLandscape ? 'col-span-2' : 'col-span-1'
+                }`}
                 style={{ ['--vb-delay' as string]: `${staggerMs}ms` }}
               >
                 <div
-                  className={`relative w-full overflow-hidden bg-[var(--vb-surface)] transition-[transform,box-shadow] duration-250 group-hover:-translate-y-1 group-hover:shadow-2xl ${
-                    isNaturalFit ? '' : 'aspect-[2/3]'
+                  className={`relative w-full overflow-hidden bg-[var(--vb-surface)] ${
+                    gridStyle === 'uniform' && !isNaturalFit ? 'aspect-[2/3]' : ''
                   } ${checked ? 'ring-2 ring-[var(--vb-accent)]' : ''}`}
                   style={{
                     borderRadius: 'var(--vb-radius)',
                     boxShadow: '0 10px 26px rgba(0,0,0,0.28)',
+                    ...(clampedAspect ? { aspectRatio: `${clampedAspect}` } : {}),
                   }}
                 >
-                  <button onClick={() => onOpenWorld(world)} className={`block w-full text-left ${isNaturalFit ? '' : 'h-full'}`}>
+                  <button onClick={() => onOpenWorld(world)} className={`block w-full text-left ${useNatural ? '' : 'h-full'}`}>
                     <PosterArt
-                      src={world.poster}
-                      fallbackSrc={world.banner}
+                      src={primaryUrl}
+                      fallbackSrc={fallbackUrl}
                       title={world.title}
                       type={world.type}
                       year={world.year}
-                      naturalAspect={isNaturalFit}
+                      naturalAspect={useNatural}
                       priority={idx < 10}
-                      className={isNaturalFit ? 'w-full' : 'h-full w-full'}
+                      onAspectDetected={(r) => recordAspect(world.id, r)}
+                      className={useNatural ? 'w-full' : 'h-full w-full'}
                     />
                   </button>
 
@@ -748,11 +961,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     {world.title}
                   </button>
                   <p className="truncate text-xs text-[var(--vb-muted)] font-mono-num">
-                    {world.type} · {world.status}
+                    {world.type} · {liveEpLabel || world.status}
                     {world.rating !== null ? ` · ${formatRatingCompact(world.rating, ratingScale)}` : ''}
                   </p>
                 </div>
-              </article>
+              </HoverPreviewCard>
             );
           })}
         </div>

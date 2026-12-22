@@ -55,7 +55,9 @@ import { listSnapshots, restoreSnapshotById, type VaultSnapshotMeta } from '../l
 import {
   MEDIA_TYPES,
   REGIONAL_PROVIDERS,
+  TRACKING_PLATFORM_GROUPS,
   type AppearanceSettings,
+  type CardHoverStyle,
   type CardShape,
   type DensityMode,
   type FontStyle,
@@ -63,6 +65,7 @@ import {
   type MediaType,
   type NarrativeTone,
   type PageId,
+  type PosterLayoutStyle,
   type PosterSize,
   type RatingScale,
   type RubricCriterion,
@@ -169,6 +172,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   const [jfServerUrl, setJfServerUrl] = useState('http://host.docker.internal:8096');
   const [jfApiKey, setJfApiKey] = useState('');
   const [pullingJellyfin, setPullingJellyfin] = useState(false);
+  const [sourceStatus, setSourceStatus] = useState<{
+    keylessSources: Array<{ name: string; formats: string[] }>;
+    optionalEnvKeys: Array<{ envVar: string; label: string; formats: string; active: boolean; configured: boolean }>;
+  } | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreviewReport | null>(null);
   const [draggingImport, setDraggingImport] = useState(false);
   const [newMoodInput, setNewMoodInput] = useState('');
@@ -217,6 +224,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.jellyfinWebhookUrl) setWebhookUrl(d.jellyfinWebhookUrl);
+      })
+      .catch(() => {});
+    fetch('/api/integrations/sources')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.keylessSources) setSourceStatus(d);
       })
       .catch(() => {});
   }, []);
@@ -1539,6 +1552,102 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Card Layout & Natural Hover Experience (moved here so pages stay clean & uncluttered) */}
+      <section
+        className="space-y-6 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div>
+          <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">
+            Poster Layout & Hover Experience
+          </h2>
+          <p className="text-xs text-[var(--vb-muted)]">
+            Applies cleanly across both Discover and My Library — keeps browsing toolbars minimal and uncluttered.
+          </p>
+        </div>
+
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-[var(--vb-text)]">Default Poster Layout Style</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(
+              [
+                ['adaptive-bento', 'Adaptive Mixed', 'Automatically adapts each card to its real poster shape (landscape, square, or portrait) with zero cropping.'],
+                ['uniform-grid', 'Uniform Grid', 'Crisp row-by-row grid with consistent column rhythm.'],
+                ['list', 'Details List', 'Editorial rows with poster, creator, synopsis, and quick actions.'],
+                ['table', 'Compact Table', 'Sortable high-density spreadsheet view for fast scanning.'],
+              ] as Array<[PosterLayoutStyle, string, string]>
+            ).map(([val, label, desc]) => {
+              const active = (settings.posterLayout ?? 'adaptive-bento') === val;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onUpdateSettings({ posterLayout: val })}
+                  className={`flex flex-col gap-1.5 border p-4 text-left transition-colors ${
+                    active
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)]'
+                      : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)]/60 hover:border-[var(--vb-border-strong)]'
+                  }`}
+                  style={{ borderRadius: 'var(--vb-radius)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[var(--vb-text)]">{label}</span>
+                    {active && (
+                      <span className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-accent)]">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--vb-muted)]">{desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-3 border-t border-[var(--vb-border)] pt-5">
+          <h3 className="text-sm font-semibold text-[var(--vb-text)]">Card Hover Animation</h3>
+          <p className="text-xs text-[var(--vb-muted)]">
+            Zero forced poster zooming — choose how cards respond when you rest your pointer on them.
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(
+              [
+                ['spotlight', 'Spotlight Pane', 'Calm upward glide plus a wide floating preview pane showing synopsis, rating, and quick actions.'],
+                ['trailer', 'Trailer Preview', 'Wide floating preview pane that plays direct game trailers (muted) or links cleanly to official trailers.'],
+                ['sheen', 'Warm Sheen', 'Gentle lift, warm accent rim, and a smooth diagonal light sweep across the poster surface.'],
+                ['quiet', 'Quiet & Still', 'Zero hover movement — crisp border focus only for ultra-calm browsing.'],
+              ] as Array<[CardHoverStyle, string, string]>
+            ).map(([val, label, desc]) => {
+              const active = (settings.hoverStyle ?? 'spotlight') === val;
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onUpdateSettings({ hoverStyle: val })}
+                  className={`flex flex-col gap-1.5 border p-4 text-left transition-colors ${
+                    active
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)]'
+                      : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)]/60 hover:border-[var(--vb-border-strong)]'
+                  }`}
+                  style={{ borderRadius: 'var(--vb-radius)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[var(--vb-text)]">{label}</span>
+                    {active && (
+                      <span className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-accent)]">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--vb-muted)]">{desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
         </div>
       )}
 
@@ -1554,10 +1663,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             <FileUp className="h-5 w-5 text-[var(--vb-accent)]" /> Zero-Friction Smart Importers
           </h2>
           <p className="mt-1 text-xs text-[var(--vb-muted)]">
-            Drop an export from <strong>Letterboxd CSV</strong>, <strong>Goodreads CSV</strong>,{' '}
-            <strong>Backloggd CSV</strong>, <strong>MyAnimeList XML</strong>, <strong>AniList JSON</strong>, or{' '}
-            <strong>Yamtrack JSON</strong>. Vastbound auto-detects the format, scales 5-star scores to 10, and merges
-            cleanly with zero duplicates.
+            Drop an export from <strong>Letterboxd</strong>, <strong>IMDb</strong>, <strong>Trakt</strong>,{' '}
+            <strong>Simkl</strong>, <strong>Goodreads</strong>, <strong>The StoryGraph</strong>,{' '}
+            <strong>Backloggd / HLTB</strong>, <strong>Steam JSON/CSV</strong>, <strong>Playnite JSON</strong>,{' '}
+            <strong>MyAnimeList XML</strong>, <strong>AniList JSON</strong>, <strong>Tachiyomi / Mihon Backup</strong>,{' '}
+            <strong>Comic CSV</strong>, <strong>Spotify / Last.fm CSV</strong>, <strong>Yamtrack JSON</strong>, or a{' '}
+            <strong>plain-text / Markdown list</strong>. Vastbound auto-detects the format and merges cleanly with zero duplicates.
           </p>
         </div>
 
@@ -1586,12 +1697,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             Drop your export file here, or click to choose
           </p>
           <p className="text-xs text-[var(--vb-muted)]">
-            Accepts .csv, .xml, and .json exports · Parsed 100% locally in your browser
+            Accepts .csv, .xml, .json, .txt, and .md exports · Parsed 100% locally in your browser
           </p>
           <input
             ref={smartImportRef}
             type="file"
-            accept=".csv,.xml,.json,text/csv,application/xml,text/xml,application/json"
+            accept=".csv,.xml,.json,.txt,.md,text/csv,application/xml,text/xml,application/json,text/plain"
             hidden
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -1798,6 +1909,83 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           </div>
         </form>
       </section>
+
+      {/* Universal Live Playback & Playtime Tracking Hub */}
+      <section
+        className="space-y-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+        style={{ borderRadius: 'var(--vb-radius)' }}
+      >
+        <div className="space-y-1">
+          <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
+            <Radio className="h-5 w-5 text-[var(--vb-accent)]" /> Live Playback & Playtime Tracking
+          </h2>
+          <p className="text-xs text-[var(--vb-muted)]">
+            Track exact watch progress (e.g. Season 1 watched, S2E1 at 42%) and game playtime hours across every platform.
+            Local media servers (Plex, Jellyfin, Kodi) and launcher scripts can push live events directly to the webhook below,
+            while streaming services without open personal APIs can be logged directly on any card or imported from exports.
+          </p>
+        </div>
+
+        <div className="space-y-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4" style={{ borderRadius: '8px' }}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[var(--vb-text)]">Universal Scrobble Webhook Endpoint</span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopy(
+                    JSON.stringify(
+                      {
+                        title: 'Stranger Things',
+                        type: 'TV',
+                        source: 'Netflix',
+                        state: 'watching',
+                        season: 2,
+                        episode: 1,
+                        episodeProgressPct: 42,
+                        markPreviousSeasonsWatched: true,
+                      },
+                      null,
+                      2
+                    ),
+                    'Scrobble JSON example'
+                  )
+                }
+                className="inline-flex items-center gap-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+              >
+                <Copy className="h-3 w-3" /> Example payload
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCopy(`${window.location.origin}/api/tracking/scrobble?vault=${activeVaultId}`, 'Scrobble webhook URL')}
+                className="inline-flex items-center gap-1 text-[var(--vb-accent)] hover:underline"
+              >
+                <Copy className="h-3 w-3" /> Copy URL
+              </button>
+            </div>
+          </div>
+          <code className="block break-all font-mono-num text-[11px] text-[var(--vb-muted)]">
+            POST {window.location.origin}/api/tracking/scrobble?vault={activeVaultId}
+          </code>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {TRACKING_PLATFORM_GROUPS.map((group) => (
+            <div
+              key={group.category}
+              className="space-y-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/40 p-3.5"
+              style={{ borderRadius: '8px' }}
+            >
+              <h3 className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--vb-accent)]">
+                {group.category}
+              </h3>
+              <p className="text-[11px] leading-relaxed text-[var(--vb-muted)]">
+                {group.platforms.join(' · ')}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
       </div>
       )}
 
@@ -1953,12 +2141,82 @@ export const StudioPage: React.FC<StudioPageProps> = ({
       )}
 
       {activeTab === 'extensions' && (
-        <LayeredCustomizationPanel
-          settings={settings}
-          activeVaultId={activeVaultId}
-          onUpdateSettings={onUpdateSettings}
-          onNotify={(ok, text) => setStatusMessage({ ok, text })}
-        />
+        <div className="space-y-6">
+          <section
+            className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+            style={{ borderRadius: 'var(--vb-radius)' }}
+          >
+            <div>
+              <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">
+                Live Metadata Sources & Optional .env Keys
+              </h2>
+              <p className="mt-1 text-xs text-[var(--vb-muted)]">
+                All built-in sources below work keyless out of the box. For security, optional API keys are configured
+                only in your server-side <code>.env</code> file (or Docker Compose environment) — never entered or stored in the browser.
+              </p>
+            </div>
+
+            {sourceStatus ? (
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <div className="space-y-2">
+                  <h3 className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
+                    Active Keyless Sources ({sourceStatus.keylessSources.length})
+                  </h3>
+                  <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50" style={{ borderRadius: '8px' }}>
+                    {sourceStatus.keylessSources.map((src) => (
+                      <div key={src.name} className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs">
+                        <span className="font-medium text-[var(--vb-text)]">{src.name}</span>
+                        <span className="truncate text-right text-[11px] text-[var(--vb-muted)]">
+                          {src.formats.join(' · ')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
+                    Optional Server-Side .env Keys
+                  </h3>
+                  <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50" style={{ borderRadius: '8px' }}>
+                    {sourceStatus.optionalEnvKeys.map((k) => (
+                      <div key={k.envVar} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[var(--vb-text)]">
+                            {k.label}{' '}
+                            <code className="font-mono-num text-[11px] font-normal text-[var(--vb-muted)]">
+                              {k.envVar}
+                            </code>
+                          </p>
+                          <p className="text-[11px] text-[var(--vb-muted)]">{k.formats}</p>
+                        </div>
+                        <span
+                          className={`shrink-0 border px-2 py-0.5 font-mono-num text-[10px] font-semibold ${
+                            k.configured
+                              ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                              : 'border-[var(--vb-border-strong)] text-[var(--vb-muted)]'
+                          }`}
+                          style={{ borderRadius: '5px' }}
+                        >
+                          {k.configured ? 'Configured' : 'Not set'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--vb-muted)]">Loading source status…</p>
+            )}
+          </section>
+
+          <LayeredCustomizationPanel
+            settings={settings}
+            activeVaultId={activeVaultId}
+            onUpdateSettings={onUpdateSettings}
+            onNotify={(ok, text) => setStatusMessage({ ok, text })}
+          />
+        </div>
       )}
     </div>
   );

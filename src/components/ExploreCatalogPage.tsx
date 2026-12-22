@@ -5,14 +5,11 @@ import {
   Check,
   Compass,
   ExternalLink,
-  Image as ImageIcon,
-  LayoutGrid,
-  List,
   Loader2,
   Plus,
   Search,
+  SlidersHorizontal,
   Star,
-  Table2,
   X,
 } from 'lucide-react';
 import {
@@ -20,10 +17,13 @@ import {
   type CatalogResult,
   type MediaStatus,
   type MediaType,
+  type PosterLayoutStyle,
   type VastboundState,
 } from '../types/vastbound';
 import { PosterArt } from './PosterArt';
 import { AddStatusMenu } from './AddStatusMenu';
+import { HoverPreviewCard } from './HoverPreviewCard';
+import { scoreSmartMatch } from '../lib/smartSearch';
 
 interface ExploreCatalogPageProps {
   mode: 'explore' | 'catalog';
@@ -34,24 +34,46 @@ interface ExploreCatalogPageProps {
 }
 
 type BrowseSortMode = 'popular' | 'trending' | 'new';
-type ResultLayout = 'grid' | 'list' | 'table';
 type BatchRows = 2 | 3 | 4 | 6;
 type TableSortKey = 'rank' | 'title' | 'year' | 'score' | 'source';
+
+type GamePlatformFilter =
+  | 'all'
+  | 'pc'
+  | 'playstation'
+  | 'nintendo'
+  | 'gameboy'
+  | 'xbox'
+  | 'android'
+  | 'ios'
+  | 'retro';
+
+const GAME_PLATFORMS: Array<[GamePlatformFilter, string]> = [
+  ['all', 'All Platforms'],
+  ['pc', 'PC / Steam'],
+  ['playstation', 'PlayStation'],
+  ['nintendo', 'Nintendo'],
+  ['gameboy', 'Game Boy'],
+  ['xbox', 'Xbox'],
+  ['android', 'Android'],
+  ['ios', 'iOS'],
+  ['retro', 'Retro'],
+];
 
 const GRID_COLUMNS_BASELINE = 5;
 const SQUARE_TYPES = new Set<MediaType>(['Music', 'Podcast', 'Audiobook']);
 
 const PROVIDER_HINTS: Record<MediaType, string> = {
-  Movie: 'Apple Top Movies · Apple Rentals · IMDb',
-  TV: 'TVmaze Shows · Web & US Schedules',
+  Movie: 'TMDB (opt.) · Apple Top Movies · IMDb',
+  TV: 'TMDB (opt.) · TVmaze · Apple TV',
   Anime: 'AniList · Kitsu',
-  Manga: 'AniList · Kitsu',
-  Game: 'CheapShark · Steam · FreeToGame',
-  Book: 'Apple Top Books · Project Gutenberg · Open Library',
+  Manga: 'AniList · Kitsu · MangaDex',
+  Game: 'Steam · CheapShark · FreeToGame · App Store · Wikidata · Archive · RAWG (opt.)',
+  Book: 'Apple Books · Project Gutenberg · Open Library · Google Books (opt.)',
   Comic: 'Apple Books Comics · Graphic Novels',
   Music: 'Apple Most-Played · iTunes Top · Deezer',
   Podcast: 'Apple Top Podcasts · iTunes Charts',
-  Audiobook: 'Apple Top Audiobooks · iTunes Charts',
+  Audiobook: 'Apple Top Audiobooks · LibriVox',
 };
 
 const SEARCH_PLACEHOLDERS: Record<MediaType, string> = {
@@ -181,12 +203,42 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
-  const [layout, setLayout] = useState<ResultLayout>('grid');
+  const [gamePlatform, setGamePlatform] = useState<GamePlatformFilter>('all');
   const [batchRows, setBatchRows] = useState<BatchRows>(3);
-  const [coversOnly, setCoversOnly] = useState(true);
   const [hideOwned, setHideOwned] = useState(false);
   const [sortKey, setSortKey] = useState<TableSortKey>('rank');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [genreFilter, setGenreFilter] = useState('');
+  const [studioFilter, setStudioFilter] = useState('');
+  const [castFilter, setCastFilter] = useState('');
+  const [languageFilter, setLanguageFilter] = useState('');
+  const [minScoreFilter, setMinScoreFilter] = useState('');
+  const [expandedFrom, setExpandedFrom] = useState('');
+  // Detected intrinsic image aspect ratios keyed by provider:id so bento cards never crop posters
+  const [detectedRatios, setDetectedRatios] = useState<Record<string, number>>({});
+
+  // Layout & hover style are controlled centrally from Settings -> Appearance
+  const posterLayout: PosterLayoutStyle = state.settings.posterLayout ?? 'adaptive-bento';
+  const hoverStyle = state.settings.hoverStyle ?? 'spotlight';
+  const layout =
+    posterLayout === 'adaptive-bento'
+      ? 'bento'
+      : posterLayout === 'uniform-grid'
+        ? 'grid'
+        : posterLayout;
+
+  // Always prefer cover art automatically (only relax automatically on console/retro/android archives that rarely carry covers)
+  const autoCoversOnly =
+    activeType !== 'Game' || gamePlatform === 'all' || gamePlatform === 'pc' || gamePlatform === 'ios';
+
+  const recordAspect = useCallback((key: string, ratio: number) => {
+    setDetectedRatios((prev) => {
+      const existing = prev[key];
+      if (existing && Math.abs(existing - ratio) < 0.05) return prev;
+      return { ...prev, [key]: ratio };
+    });
+  }, []);
 
   const requestSeqRef = useRef(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -217,6 +269,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       targetOffset: number;
       limit: number;
       onlyCovers: boolean;
+      platform?: GamePlatformFilter;
       append: boolean;
     }) => {
       const seq = ++requestSeqRef.current;
@@ -233,6 +286,9 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           limit: String(opts.limit),
           coversOnly: opts.onlyCovers ? '1' : '0',
         });
+        if (opts.type === 'Game' && opts.platform && opts.platform !== 'all') {
+          params.set('platform', opts.platform);
+        }
         const res = await fetch(`/api/catalog/search?${params.toString()}`);
         const json = await res.json();
         if (seq !== requestSeqRef.current) return;
@@ -258,6 +314,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         setLoadedTotal(typeof json.loadedTotal === 'number' ? json.loadedTotal : incoming.length);
         setOffset(typeof json.nextOffset === 'number' ? json.nextOffset : opts.targetOffset + incoming.length);
         setHasMore(Boolean(json.hasMore));
+        setExpandedFrom(typeof json.expandedFrom === 'string' ? json.expandedFrom : '');
       } catch {
         if (seq !== requestSeqRef.current) return;
         setError('Could not reach live catalog sources. You can still add any title manually.');
@@ -271,21 +328,23 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     []
   );
 
-  // Refetch whenever category, feed mode, search, cover filter, or batch size changes
+  // Refetch whenever category, platform, feed mode, search, or batch size changes
   useEffect(() => {
     setResults([]);
     setOffset(0);
     setHasMore(false);
+    setExpandedFrom('');
     fetchCatalog({
       type: activeType,
       q: submittedQuery,
       bMode: browseMode,
       targetOffset: 0,
       limit: batchLimit,
-      onlyCovers: coversOnly,
+      onlyCovers: autoCoversOnly,
+      platform: gamePlatform,
       append: false,
     });
-  }, [activeType, browseMode, submittedQuery, coversOnly, batchLimit, fetchCatalog]);
+  }, [activeType, gamePlatform, browseMode, submittedQuery, autoCoversOnly, batchLimit, fetchCatalog]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -297,7 +356,8 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         bMode: browseMode,
         targetOffset: 0,
         limit: batchLimit,
-        onlyCovers: coversOnly,
+        onlyCovers: autoCoversOnly,
+        platform: gamePlatform,
         append: false,
       });
     } else {
@@ -308,6 +368,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   const handleClearSearch = () => {
     setQuery('');
     setSubmittedQuery('');
+    setExpandedFrom('');
   };
 
   const handleLoadMore = useCallback(() => {
@@ -318,10 +379,11 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       bMode: browseMode,
       targetOffset: offset,
       limit: batchLimit,
-      onlyCovers: coversOnly,
+      onlyCovers: autoCoversOnly,
+      platform: gamePlatform,
       append: true,
     });
-  }, [loadingMore, loading, hasMore, fetchCatalog, activeType, submittedQuery, browseMode, offset, batchLimit, coversOnly]);
+  }, [loadingMore, loading, hasMore, fetchCatalog, activeType, gamePlatform, submittedQuery, browseMode, offset, batchLimit, autoCoversOnly]);
 
   // Smooth automatic infinite scroll as user approaches the bottom of the feed
   useEffect(() => {
@@ -349,8 +411,39 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     }
   };
 
+  const activeAdvancedFilterCount = [genreFilter, studioFilter, castFilter, languageFilter, minScoreFilter].filter(
+    (v) => v.trim().length > 0
+  ).length;
+
   const displayedResults = useMemo(() => {
-    const filtered = hideOwned ? results.filter((item) => !isOwned(item)) : results;
+    const gNeedle = genreFilter.trim().toLowerCase();
+    const sNeedle = studioFilter.trim().toLowerCase();
+    const cNeedle = castFilter.trim().toLowerCase();
+    const lNeedle = languageFilter.trim().toLowerCase();
+    const minScoreNum = minScoreFilter.trim() ? Number(minScoreFilter) : null;
+
+    const filtered = results.filter((item) => {
+      if (hideOwned && isOwned(item)) return false;
+      if (gNeedle && !(item.genre || '').toLowerCase().includes(gNeedle)) return false;
+      if (sNeedle && !`${item.studio || ''} ${item.creator || ''}`.toLowerCase().includes(sNeedle)) return false;
+      if (cNeedle && !`${item.cast || ''} ${item.creator || ''} ${item.description || ''}`.toLowerCase().includes(cNeedle)) return false;
+      if (lNeedle && !`${item.language || ''} ${item.description || ''}`.toLowerCase().includes(lNeedle)) return false;
+      if (minScoreNum !== null && Number.isFinite(minScoreNum)) {
+        const bestRating = Math.max(
+          item.imdbRating ?? 0,
+          item.tmdbRating ?? 0,
+          item.rottenTomatoes ? item.rottenTomatoes / 10 : 0,
+          item.score !== null ? (item.score > 10 ? item.score / 10 : item.score) : 0
+        );
+        if (bestRating < minScoreNum) return false;
+      }
+      return true;
+    });
+
+    if (submittedQuery.trim() && (layout !== 'table' || sortKey === 'rank')) {
+      return [...filtered].sort((a, b) => scoreSmartMatch(submittedQuery, b) - scoreSmartMatch(submittedQuery, a));
+    }
+
     if (layout !== 'table' || sortKey === 'rank') return filtered;
 
     return [...filtered].sort((a, b) => {
@@ -371,7 +464,20 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           return 0;
       }
     });
-  }, [results, hideOwned, isOwned, layout, sortKey, sortDir]);
+  }, [
+    results,
+    hideOwned,
+    isOwned,
+    layout,
+    sortKey,
+    sortDir,
+    genreFilter,
+    studioFilter,
+    castFilter,
+    languageFilter,
+    minScoreFilter,
+    submittedQuery,
+  ]);
 
   const skeletonCount = loadingMore ? Math.min(batchLimit, 15) : batchLimit;
   const listSkeletonCount = loadingMore ? Math.min(batchRows * 2, 8) : Math.min(batchRows * 2, 10);
@@ -435,6 +541,30 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
             );
           })}
         </div>
+
+        {/* Game Console & Mobile Platform Strip */}
+        {activeType === 'Game' && (
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {GAME_PLATFORMS.map(([platKey, platLabel]) => {
+              const active = gamePlatform === platKey;
+              return (
+                <button
+                  key={platKey}
+                  type="button"
+                  onClick={() => setGamePlatform(platKey)}
+                  className={`border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                      : 'border-[var(--vb-border)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                  }`}
+                  style={{ borderRadius: '6px' }}
+                >
+                  {platLabel}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2.5">
           <form onSubmit={handleSearchSubmit} className="flex flex-1 min-w-[240px] gap-2">
@@ -504,86 +634,120 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
             </div>
           )}
 
-          {/* Result View Mode */}
-          <div className="flex items-center gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
-            {(
-              [
-                ['grid', LayoutGrid, 'Poster grid'],
-                ['list', List, 'Details list'],
-                ['table', Table2, 'Table view'],
-              ] as const
-            ).map(([m, Icon, label]) => {
-              const isActive = layout === m;
-              return (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setLayout(m)}
-                  aria-label={label}
-                  title={label}
-                  className={`relative p-1.5 transition-colors ${
-                    isActive ? 'text-[var(--vb-accent)]' : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-                  }`}
-                  style={{ borderRadius: '6px' }}
-                >
-                  {isActive && (
-                    <motion.span
-                      layoutId="vb-discover-layout-pill"
-                      transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                      className="absolute inset-0 bg-[var(--vb-surface)] shadow-sm"
-                      style={{ borderRadius: '6px' }}
-                    />
-                  )}
-                  <Icon className="relative z-10 h-4 w-4" />
-                </button>
-              );
-            })}
-          </div>
+          {/* Collapsible Rich Filters Trigger */}
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((v) => !v)}
+            aria-expanded={filtersOpen}
+            className={`inline-flex items-center gap-1.5 border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+              filtersOpen || activeAdvancedFilterCount > 0
+                ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+            }`}
+            style={{ borderRadius: '8px' }}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ''}
+          </button>
         </div>
 
-        {/* Filter & Batch Row Controls + Multi-Source Readout */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCoversOnly((v) => !v)}
-              aria-pressed={coversOnly}
-              className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                coversOnly
-                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                  : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-              }`}
+        {/* Collapsible Genre, Studio, Actor, Language & Rating Filters */}
+        {filtersOpen && (
+          <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--vb-border)] pt-3 sm:grid-cols-2 lg:grid-cols-6">
+            <input
+              value={genreFilter}
+              onChange={(e) => setGenreFilter(e.target.value)}
+              placeholder="Genre (e.g. Sci-Fi, RPG)…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <input
+              value={studioFilter}
+              onChange={(e) => setStudioFilter(e.target.value)}
+              placeholder="Studio / Creator…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <input
+              value={castFilter}
+              onChange={(e) => setCastFilter(e.target.value)}
+              placeholder="Actor / Cast…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <input
+              value={languageFilter}
+              onChange={(e) => setLanguageFilter(e.target.value)}
+              placeholder="Language (e.g. Japanese)…"
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+              style={{ borderRadius: '6px' }}
+            />
+            <select
+              aria-label="Minimum IMDb/TMDB/RT rating"
+              value={minScoreFilter}
+              onChange={(e) => setMinScoreFilter(e.target.value)}
+              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] focus:border-[var(--vb-accent)] focus:outline-none"
               style={{ borderRadius: '6px' }}
             >
-              <ImageIcon className="h-3.5 w-3.5" /> With cover art
-            </button>
+              <option value="">Any rating (IMDb/TMDB/RT)</option>
+              <option value="9">9.0+ / 90%+</option>
+              <option value="8">8.0+ / 80%+</option>
+              <option value="7">7.0+ / 70%+</option>
+              <option value="6">6.0+ / 60%+</option>
+            </select>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setHideOwned((v) => !v)}
+                aria-pressed={hideOwned}
+                className={`flex-1 inline-flex items-center justify-center gap-1 border px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  hideOwned
+                    ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                    : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                }`}
+                style={{ borderRadius: '6px' }}
+              >
+                <Check className="h-3 w-3" /> Hide saved
+              </button>
+              {activeAdvancedFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGenreFilter('');
+                    setStudioFilter('');
+                    setCastFilter('');
+                    setLanguageFilter('');
+                    setMinScoreFilter('');
+                  }}
+                  className="px-2 py-1.5 text-xs text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
-            <button
-              type="button"
-              onClick={() => setHideOwned((v) => !v)}
-              aria-pressed={hideOwned}
-              className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-medium transition-colors whitespace-nowrap ${
-                hideOwned
-                  ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                  : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
-              }`}
-              style={{ borderRadius: '6px' }}
-            >
-              <Check className="h-3.5 w-3.5" /> Hide in library
-            </button>
-
-            <label className="inline-flex items-center gap-2 pl-1 text-[var(--vb-muted)] whitespace-nowrap">
-              <span>Batch size</span>
+        {/* Quiet Metadata Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-[var(--vb-muted)]">
+            {expandedFrom && (
+              <span>
+                Smart match for “{submittedQuery}” → <strong className="text-[var(--vb-text)]">{expandedFrom}</strong>
+              </span>
+            )}
+            <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span>Batch</span>
               <select
                 value={batchRows}
                 onChange={(e) => setBatchRows(Number(e.target.value) as BatchRows)}
-                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-1 font-mono-num text-xs text-[var(--vb-text)] focus:border-[var(--vb-accent)] focus:outline-none"
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-0.5 font-mono-num text-[11px] text-[var(--vb-text)] focus:border-[var(--vb-accent)] focus:outline-none"
                 style={{ borderRadius: '6px' }}
               >
-                <option value={2}>2 rows ({2 * colsBaseline})</option>
-                <option value={3}>3 rows ({3 * colsBaseline})</option>
-                <option value={4}>4 rows ({4 * colsBaseline})</option>
-                <option value={6}>6 rows ({6 * colsBaseline})</option>
+                <option value={2}>2 rows</option>
+                <option value={3}>3 rows</option>
+                <option value={4}>4 rows</option>
+                <option value={6}>6 rows</option>
               </select>
             </label>
           </div>
@@ -623,7 +787,18 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
 
       {/* Results Area */}
       {loading && results.length === 0 ? (
-        layout === 'grid' ? (
+        layout === 'bento' ? (
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 grid-flow-dense items-start gap-4">
+            {Array.from({ length: Math.min(skeletonCount, 12) }).map((_, idx) => {
+              const isWide = idx % 3 === 1;
+              return (
+                <div key={`bs-${idx}`} className={isWide ? 'col-span-2' : 'col-span-1'}>
+                  <GridSkeletonCard square={isSquare && !isWide} wide={isWide} />
+                </div>
+              );
+            })}
+          </div>
+        ) : layout === 'grid' ? (
           <div
             className={
               activeType === 'Game'
@@ -679,20 +854,26 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           <p className="font-display text-xl text-[var(--vb-text)]">No matching entries found</p>
           <p className="max-w-md text-sm text-[var(--vb-muted)]">
             {hideOwned && results.length > 0
-              ? 'Everything on this page is already in your library. Turn off “Hide in library” or load more rows.'
-              : coversOnly
-                ? 'Try turning off “With cover art” or searching a different title.'
+              ? 'Everything on this page is already in your library. Turn off “Hide saved” or load more rows.'
+              : activeAdvancedFilterCount > 0
+                ? 'Try clearing one or more filters to broaden results.'
                 : `Try another search phrase or add “${query || activeType}” directly to your archive manually.`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            {coversOnly && (
+            {activeAdvancedFilterCount > 0 && (
               <button
                 type="button"
-                onClick={() => setCoversOnly(false)}
+                onClick={() => {
+                  setGenreFilter('');
+                  setStudioFilter('');
+                  setCastFilter('');
+                  setLanguageFilter('');
+                  setMinScoreFilter('');
+                }}
                 className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
                 style={{ borderRadius: '8px' }}
               >
-                Include entries without covers
+                Clear filters
               </button>
             )}
             <button
@@ -704,6 +885,144 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               Add manually
             </button>
           </div>
+        </div>
+      ) : layout === 'bento' ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 grid-flow-dense items-start gap-4">
+          {displayedResults.map((item, idx) => {
+            const saved = isOwned(item);
+            const scoreText = formatScore(item.score);
+            const staggerMs = Math.min(idx % 12, 10) * 24;
+            const itemKey = `${item.provider}-${item.id}`;
+            const detected = detectedRatios[itemKey];
+            const isItemSquare = SQUARE_TYPES.has(item.type);
+
+            // True natural-ratio Adaptive Mixed Bento: NEVER crop portraits into landscape or vice versa.
+            // Media whose actual loaded image is landscape (>= 1.25) spans 2 columns cleanly; portrait/square span 1.
+            const primaryUrl = item.poster || item.banner;
+            const fallbackUrl = item.banner && item.banner !== primaryUrl ? item.banner : undefined;
+            const inferredLandscape =
+              item.type === 'Game' && primaryUrl && !primaryUrl.includes('library_600x900');
+            const isLandscape = detected ? detected >= 1.25 : Boolean(inferredLandscape);
+            const clampedAspect = detected
+              ? isLandscape
+                ? Math.max(1.33, Math.min(2.15, detected))
+                : detected >= 0.85
+                  ? 1
+                  : Math.max(0.62, Math.min(0.85, detected))
+              : isLandscape
+                ? 16 / 9
+                : isItemSquare
+                  ? 1
+                  : 2 / 3;
+
+            return (
+              <HoverPreviewCard
+                key={itemKey}
+                hoverStyle={hoverStyle}
+                reducedMotion={state.settings.reducedMotion}
+                data={{
+                  id: item.id,
+                  provider: item.provider,
+                  title: item.title,
+                  type: item.type,
+                  year: item.year,
+                  score: item.score,
+                  genre: item.genre,
+                  creator: item.creator,
+                  studio: item.studio,
+                  language: item.language,
+                  description: item.description,
+                  poster: item.poster,
+                  banner: item.banner,
+                  badgeText: item.providerLabel,
+                }}
+                onInspect={() => onInspectResult(item)}
+                actionSlot={
+                  saved ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)]">
+                      <Check className="h-3.5 w-3.5" /> Saved
+                    </span>
+                  ) : (
+                    <AddStatusMenu
+                      compact
+                      mediaType={item.type}
+                      onSelect={(status) => onQuickSaveResult(item, status)}
+                    />
+                  )
+                }
+                className={`vb-card-enter flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] ${
+                  isLandscape ? 'col-span-2' : 'col-span-1'
+                }`}
+                style={{
+                  borderRadius: 'var(--vb-radius)',
+                  ['--vb-delay' as string]: `${staggerMs}ms`,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onInspectResult(item)}
+                  className="relative block w-full text-left overflow-hidden bg-[var(--vb-surface-2)]"
+                  style={{ aspectRatio: `${clampedAspect}` }}
+                >
+                  <PosterArt
+                    src={primaryUrl}
+                    fallbackSrc={fallbackUrl}
+                    title={item.title}
+                    type={item.type}
+                    year={item.year}
+                    priority={idx < 10}
+                    onAspectDetected={(r) => recordAspect(itemKey, r)}
+                    className="h-full w-full"
+                  />
+                  {scoreText && (
+                    <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded bg-black/75 px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-white">
+                      <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
+                      {scoreText}
+                    </span>
+                  )}
+                  {item.year && (
+                    <span className="pointer-events-none absolute right-2 bottom-2 rounded bg-black/70 px-1.5 py-0.5 font-mono-num text-[10px] font-medium text-white/90">
+                      {item.year}
+                    </span>
+                  )}
+                </button>
+                <div className="flex flex-1 flex-col gap-1.5 p-3">
+                  <button
+                    type="button"
+                    onClick={() => onInspectResult(item)}
+                    className="line-clamp-2 text-left text-sm font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                  >
+                    {item.title}
+                  </button>
+                  <p className="truncate text-xs text-[var(--vb-muted)]">
+                    {item.studio || item.creator || item.genre || item.providerLabel}
+                  </p>
+                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--vb-border)]/70 pt-2">
+                    <span className="truncate text-[10px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
+                      {item.providerLabel}
+                    </span>
+                    {saved ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] shrink-0">
+                        <Check className="h-3.5 w-3.5" /> Saved
+                      </span>
+                    ) : (
+                      <AddStatusMenu
+                        compact
+                        mediaType={item.type}
+                        onSelect={(status) => onQuickSaveResult(item, status)}
+                      />
+                    )}
+                  </div>
+                </div>
+              </HoverPreviewCard>
+            );
+          })}
+          {loadingMore &&
+            Array.from({ length: Math.min(skeletonCount, 8) }).map((_, idx) => (
+              <div key={`bm-${idx}`} className={idx % 3 === 1 ? 'col-span-2' : 'col-span-1'}>
+                <GridSkeletonCard square={isSquare && idx % 3 !== 1} wide={idx % 3 === 1} />
+              </div>
+            ))}
         </div>
       ) : layout === 'grid' ? (
         (() => {

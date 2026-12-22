@@ -475,19 +475,23 @@ export default function App() {
     commitState(next, { toastMessage: 'Removed world connection.', checkUnlocks: false });
   };
 
-  const handleAddIdea = (idea: IdeaSuggestion) => {
+  const handleAddIdea = (idea: IdeaSuggestion, status: MediaStatus = 'Planning', poster?: string) => {
+    const label = getStatusLabel(status, idea.type);
     const { state: next } = upsertWorld(state, {
       title: idea.title,
       type: idea.type,
-      status: 'Planning',
+      status,
+      progress: status === 'Completed' ? 100 : 0,
       genre: idea.genre,
       year: idea.year,
       creator: idea.creator,
       description: idea.description,
+      poster: poster || '',
+      banner: poster || '',
       provider: 'curated',
       providerId: idea.id,
     });
-    commitState(next, { toastMessage: `Added “${idea.title}” to Planning.`, snapshot: true });
+    commitState(next, { toastMessage: `Added “${idea.title}” to ${label}.`, snapshot: true });
   };
 
   const handleQuickSaveCatalog = (result: CatalogResult, status: MediaStatus = 'Planning') => {

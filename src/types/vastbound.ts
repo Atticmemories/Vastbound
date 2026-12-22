@@ -360,6 +360,29 @@ export interface WorldItem {
   watchFormat?: string; // Streaming, Theatrical, 4K UHD, Blu-ray, DVD, Library App, etc.
   versionTag?: string; // Director's Cut, Extended Cut, Subbed, Dubbed, etc.
   platform?: string; // Netflix, Prime Video, JioHotstar, MUBI, Crunchyroll, Plex/Jellyfin, etc.
+  trackingSource?: string; // Primary playback/launcher/reader/listener platform
+  playbackState?: 'idle' | 'watching' | 'paused' | 'playing' | 'reading' | 'listening';
+  currentSeason?: number | null; // Live TV/Anime season number (e.g. 2)
+  currentEpisode?: number | null; // Live TV/Anime episode number (e.g. 1)
+  episodeProgressPct?: number | null; // % watched inside the current episode (0-100)
+  seasonsWatched?: number[]; // Seasons marked fully watched (e.g. [1])
+  hoursPlayed?: number | null; // Game hours played (e.g. 42.5)
+  lastSyncedAt?: string; // ISO timestamp of last webhook/manual sync
+  studio?: string; // Production studio / developer / publisher / label
+  cast?: string; // Comma-separated actors / voice cast / key people
+  language?: string; // Primary language (e.g. English, Japanese, Hindi)
+  imdbRating?: number | null; // 0-10
+  rottenTomatoes?: number | null; // 0-100
+  tmdbRating?: number | null; // 0-10
+  externalIds?: {
+    imdb?: string;
+    tmdb?: string;
+    tvdb?: string;
+    anilist?: string;
+    kitsu?: string;
+    steam?: string;
+    openlibrary?: string;
+  };
   availability?: AvailabilityKind; // included, rent-buy, ad-supported, leaving-soon, owned
   runtimeMinutes?: number | null; // Optional runtime for time-budget filters (<45m, 90m, 2h+)
   watchContext?: WatchContext; // solo, group, date-night, family
@@ -458,6 +481,8 @@ export type DensityMode = 'compact' | 'cozy' | 'spacious';
 export type CardShape = 'sharp' | 'soft' | 'rounded';
 export type FontStyle = 'editorial' | 'modern' | 'archival';
 export type PosterSize = 'small' | 'medium' | 'large';
+export type PosterLayoutStyle = 'adaptive-bento' | 'uniform-grid' | 'list' | 'table';
+export type CardHoverStyle = 'spotlight' | 'trailer' | 'sheen' | 'quiet';
 export type LibraryViewMode = 'grid' | 'physical' | 'list' | 'table' | 'shelf';
 export type HomeWidgetId =
   | 'continue'
@@ -563,6 +588,8 @@ export interface AppearanceSettings {
   backdropOpacity?: number; // 0-60 hero ambient intensity
   fontStyle: FontStyle;
   posterSize: PosterSize;
+  posterLayout?: PosterLayoutStyle;
+  hoverStyle?: CardHoverStyle;
   posterFit?: 'natural' | 'uniform';
   reducedMotion: boolean;
   couchMode?: boolean;
@@ -607,7 +634,61 @@ export interface CatalogResult {
   releaseDate: string;
   externalUrl: string;
   score: number | null;
+  studio?: string;
+  cast?: string;
+  language?: string;
+  imdbRating?: number | null;
+  rottenTomatoes?: number | null;
+  tmdbRating?: number | null;
+  externalIds?: WorldItem['externalIds'];
 }
+
+export const TRACKING_PLATFORM_GROUPS: Array<{ category: string; platforms: string[] }> = [
+  {
+    category: 'Streaming Video & Media Servers',
+    platforms: ['Netflix', 'Prime Video', 'JioStar', 'JioHotstar', 'Hulu', 'HBO Max', 'Peacock', 'Disney+', 'Apple TV+', 'MUBI', 'Plex', 'Kodi', 'Jellyfin', 'YouTube'],
+  },
+  {
+    category: 'Anime & Manga',
+    platforms: ['Crunchyroll', 'Netflix', 'Prime Video', 'HiDive', 'Bilibili', 'Manga Plus', 'Mihon / Tachiyomi', 'Plex', 'Jellyfin'],
+  },
+  {
+    category: 'Games & Launchers',
+    platforms: ['Steam', 'Epic Games', 'Heroic', 'Xbox', 'PS5', 'PlayStation', 'Nintendo Switch', 'itch.io', 'Battle.net', 'Rockstar Games Launcher', 'GOG Games', 'Android', 'iOS'],
+  },
+  {
+    category: 'Books & Audiobooks',
+    platforms: ['Kindle', 'Rakuten Kobo', 'Google Play Books', 'Audible', 'Libby', 'Apple Books', 'Storytel', 'Hoopla'],
+  },
+  {
+    category: 'Podcasts',
+    platforms: ['Spotify', 'Apple Podcasts', 'YouTube Music', 'Amazon Music', 'Kindle', 'Pocket Casts', 'Overcast'],
+  },
+  {
+    category: 'Music, Indie & Radio',
+    platforms: [
+      'Spotify',
+      'Apple Music',
+      'YouTube Music',
+      'JioSaavn',
+      'Gaana',
+      'Wynk',
+      'Amazon Music',
+      'Tidal',
+      'Qobuz',
+      'Deezer',
+      'SoundCloud',
+      'Bandcamp',
+      'All India Radio',
+      'TuneIn',
+      'Radio Garden',
+      'iTunes',
+      '7digital',
+      'Hoopla',
+      'Freegal',
+    ],
+  },
+];
 
 export type PageId =
   | 'home'

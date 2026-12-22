@@ -16,8 +16,10 @@ import {
   Network,
   Pencil,
   Quote,
+  Radio,
   Repeat,
   Scale,
+  Sparkles,
   Timer,
   Trash2,
   Unlink,
@@ -31,6 +33,7 @@ import {
   MEDIA_TYPES,
   PROGRESS_UNITS,
   REGIONAL_PROVIDERS,
+  TRACKING_PLATFORM_GROUPS,
   getStatusLabel,
   VERSION_TAGS,
   WATCH_CONTEXTS,
@@ -68,6 +71,7 @@ import { useChameleonPalette } from '../lib/colorAtmosphere';
 import { getEnabledModules } from '../lib/modules';
 import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
 import { RubricRadarChart } from './RubricRadarChart';
+import { IdentifyModal } from './IdentifyModal';
 
 interface LivingDossierModalProps {
   world: WorldItem;
@@ -119,6 +123,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
   // Custom poster override & destructive confirmation state
   const modules = useMemo(() => getEnabledModules(state.settings), [state.settings]);
   const [editingPoster, setEditingPoster] = useState(false);
+  const [identifyOpen, setIdentifyOpen] = useState(false);
   const [posterUrlDraft, setPosterUrlDraft] = useState(world.poster || '');
   const [posterError, setPosterError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -592,17 +597,28 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   progress={world.progress}
                   size="lg"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPosterUrlDraft(world.poster || '');
-                    setEditingPoster((v) => !v);
-                  }}
-                  className="inline-flex w-full items-center justify-center gap-1.5 py-1 text-[11px] font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)]"
-                >
-                  <ImagePlus className="h-3 w-3" style={{ color: chameleon.accent }} />
-                  {editingPoster ? 'Close cover editor' : 'Custom cover art'}
-                </button>
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setIdentifyOpen(true)}
+                    className="inline-flex w-full items-center justify-center gap-1.5 border border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] py-1.5 text-[11px] font-semibold text-[var(--vb-accent)] transition-colors hover:border-[var(--vb-accent)]"
+                    style={{ borderRadius: '6px' }}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    Identify & search posters
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPosterUrlDraft(world.poster || '');
+                      setEditingPoster((v) => !v);
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-1.5 py-1 text-[11px] font-medium text-[var(--vb-muted)] transition-colors hover:text-[var(--vb-text)]"
+                  >
+                    <ImagePlus className="h-3 w-3" style={{ color: chameleon.accent }} />
+                    {editingPoster ? 'Close cover editor' : 'Custom URL / upload'}
+                  </button>
+                </div>
 
                 {editingPoster && (
                   <div
@@ -956,6 +972,279 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                           </span>
                         )}
                       </div>
+                    )}
+                    {/* Live Platform Playback / Season-Episode / Playtime Tracker */}
+                    <div
+                      className="mb-3 space-y-3 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)]/50 p-3.5"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-mono-num text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--vb-accent)]">
+                          <Radio className="h-3 w-3" /> Live Tracking & Platform
+                        </span>
+                        <select
+                          aria-label="Tracking platform"
+                          value={world.trackingSource || world.platform || ''}
+                          onChange={(e) =>
+                            onSaveWorld({
+                              id: world.id,
+                              title: world.title,
+                              type: world.type,
+                              trackingSource: e.target.value,
+                              platform: e.target.value || world.platform,
+                              lastSyncedAt: new Date().toISOString(),
+                            })
+                          }
+                          className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-1 text-[11px] text-[var(--vb-text)]"
+                          style={{ borderRadius: '6px' }}
+                        >
+                          <option value="">Select platform…</option>
+                          {TRACKING_PLATFORM_GROUPS.map((grp) => (
+                            <optgroup key={grp.category} label={grp.category}>
+                              {grp.platforms.map((p) => (
+                                <option key={`${grp.category}-${p}`} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                      </div>
+
+                      {(world.type === 'TV' || world.type === 'Anime') && (() => {
+                        const curS = world.currentSeason || 1;
+                        const curE = world.currentEpisode || 1;
+                        const epPct = world.episodeProgressPct ?? 0;
+                        const watchedSeasons = Array.isArray(world.seasonsWatched) ? world.seasonsWatched : [];
+                        return (
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <label className="inline-flex items-center gap-1 text-[var(--vb-muted)]">
+                                <span>Season</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={99}
+                                  value={curS}
+                                  onChange={(e) =>
+                                    onSaveWorld({
+                                      id: world.id,
+                                      title: world.title,
+                                      type: world.type,
+                                      currentSeason: Math.max(1, Number(e.target.value) || 1),
+                                      playbackState: 'watching',
+                                      status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
+                                      lastSyncedAt: new Date().toISOString(),
+                                    })
+                                  }
+                                  className="w-12 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-1.5 py-0.5 font-mono-num text-[var(--vb-text)]"
+                                  style={{ borderRadius: '5px' }}
+                                />
+                              </label>
+                              <label className="inline-flex items-center gap-1 text-[var(--vb-muted)]">
+                                <span>Ep</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={9999}
+                                  value={curE}
+                                  onChange={(e) =>
+                                    onSaveWorld({
+                                      id: world.id,
+                                      title: world.title,
+                                      type: world.type,
+                                      currentEpisode: Math.max(1, Number(e.target.value) || 1),
+                                      playbackState: 'watching',
+                                      status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
+                                      lastSyncedAt: new Date().toISOString(),
+                                    })
+                                  }
+                                  className="w-14 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-1.5 py-0.5 font-mono-num text-[var(--vb-text)]"
+                                  style={{ borderRadius: '5px' }}
+                                />
+                              </label>
+                              <span className="font-mono-num font-semibold text-[var(--vb-text)]">
+                                S{curS} E{curE} · {epPct}% watched
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="range"
+                                min={0}
+                                max={100}
+                                value={epPct}
+                                onChange={(e) =>
+                                  onSaveWorld({
+                                    id: world.id,
+                                    title: world.title,
+                                    type: world.type,
+                                    currentSeason: curS,
+                                    currentEpisode: curE,
+                                    episodeProgressPct: Number(e.target.value),
+                                    playbackState: Number(e.target.value) >= 100 ? 'idle' : 'watching',
+                                    status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
+                                    lastSyncedAt: new Date().toISOString(),
+                                  })
+                                }
+                                className="flex-1 accent-[var(--vb-accent)]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSaveWorld({
+                                    id: world.id,
+                                    title: world.title,
+                                    type: world.type,
+                                    currentSeason: curS,
+                                    currentEpisode: curE + 1,
+                                    episodeProgressPct: 0,
+                                    playbackState: 'watching',
+                                    status: 'In progress',
+                                    lastSyncedAt: new Date().toISOString(),
+                                  })
+                                }
+                                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)] whitespace-nowrap"
+                                style={{ borderRadius: '5px' }}
+                              >
+                                Next Ep
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextSet = new Set(watchedSeasons);
+                                  nextSet.add(curS);
+                                  onSaveWorld({
+                                    id: world.id,
+                                    title: world.title,
+                                    type: world.type,
+                                    seasonsWatched: Array.from(nextSet).sort((a, b) => a - b),
+                                    currentSeason: curS + 1,
+                                    currentEpisode: 1,
+                                    episodeProgressPct: 0,
+                                    lastSyncedAt: new Date().toISOString(),
+                                  });
+                                }}
+                                className="border border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--vb-accent)] whitespace-nowrap"
+                                style={{ borderRadius: '5px' }}
+                              >
+                                Mark S{curS} watched
+                              </button>
+                            </div>
+
+                            {watchedSeasons.length > 0 && (
+                              <p className="text-[11px] text-[var(--vb-muted)]">
+                                Seasons watched:{' '}
+                                <span className="font-mono-num text-[var(--vb-text)]">
+                                  {watchedSeasons.map((s) => `S${s}`).join(', ')}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {world.type === 'Game' && (() => {
+                        const hrs = world.hoursPlayed ?? (world.progressUnit === 'hours' ? world.progressCurrent || 0 : 0);
+                        const targetHrs =
+                          world.progressUnit === 'hours' && world.progressTotal
+                            ? world.progressTotal
+                            : world.runtimeMinutes
+                              ? Math.round((world.runtimeMinutes / 60) * 10) / 10
+                              : null;
+                        const pct = targetHrs ? Math.min(100, Math.round((hrs / targetHrs) * 100)) : world.progress;
+                        return (
+                          <div className="space-y-2 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-mono-num font-semibold text-[var(--vb-text)]">
+                                {hrs}h played{targetHrs ? ` / ${targetHrs}h avg (${pct}%)` : ''}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextH = Math.round((hrs + 1) * 10) / 10;
+                                    const nextPct = targetHrs ? Math.min(100, Math.round((nextH / targetHrs) * 100)) : world.progress;
+                                    onSaveWorld({
+                                      id: world.id,
+                                      title: world.title,
+                                      type: world.type,
+                                      hoursPlayed: nextH,
+                                      progressCurrent: world.progressUnit === 'hours' ? nextH : world.progressCurrent,
+                                      progress: nextPct,
+                                      playbackState: 'playing',
+                                      status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
+                                      lastSyncedAt: new Date().toISOString(),
+                                    });
+                                  }}
+                                  className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                                  style={{ borderRadius: '5px' }}
+                                >
+                                  +1h
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextH = Math.round((hrs + 5) * 10) / 10;
+                                    const nextPct = targetHrs ? Math.min(100, Math.round((nextH / targetHrs) * 100)) : world.progress;
+                                    onSaveWorld({
+                                      id: world.id,
+                                      title: world.title,
+                                      type: world.type,
+                                      hoursPlayed: nextH,
+                                      progressCurrent: world.progressUnit === 'hours' ? nextH : world.progressCurrent,
+                                      progress: nextPct,
+                                      playbackState: 'playing',
+                                      status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
+                                      lastSyncedAt: new Date().toISOString(),
+                                    });
+                                  }}
+                                  className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                                  style={{ borderRadius: '5px' }}
+                                >
+                                  +5h
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {(world.imdbRating || world.rottenTomatoes || world.tmdbRating) && (
+                      <div className="flex flex-wrap items-center gap-2 pb-1">
+                        {world.imdbRating ? (
+                          <span className="border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-amber-300" style={{ borderRadius: '5px' }}>
+                            IMDb {world.imdbRating.toFixed(1)}
+                          </span>
+                        ) : null}
+                        {world.rottenTomatoes ? (
+                          <span className="border border-red-500/35 bg-red-500/10 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-red-300" style={{ borderRadius: '5px' }}>
+                            RT {world.rottenTomatoes}%
+                          </span>
+                        ) : null}
+                        {world.tmdbRating ? (
+                          <span className="border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-sky-300" style={{ borderRadius: '5px' }}>
+                            TMDB {world.tmdbRating.toFixed(1)}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+
+                    {world.studio && (
+                      <p>
+                        Studio · <span className="text-[var(--vb-text)]">{world.studio}</span>
+                      </p>
+                    )}
+                    {world.cast && (
+                      <p>
+                        Cast · <span className="text-[var(--vb-text)]">{world.cast}</span>
+                      </p>
+                    )}
+                    {world.language && (
+                      <p>
+                        Language · <span className="text-[var(--vb-text)]">{world.language}</span>
+                      </p>
                     )}
                     {world.runtimeMinutes && (
                       <p>
@@ -2458,6 +2747,20 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
               )}
             </div>
           </div>
+        )}
+        {identifyOpen && (
+          <IdentifyModal
+            world={world}
+            onClose={() => setIdentifyOpen(false)}
+            onApplyMatch={(patch) => {
+              onSaveWorld({
+                id: world.id,
+                title: world.title,
+                type: world.type,
+                ...patch,
+              });
+            }}
+          />
         )}
       </div>
     </div>

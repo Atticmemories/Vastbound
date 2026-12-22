@@ -5,6 +5,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { expandSearchQuery, scoreSmartMatch } from './src/lib/smartSearch.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,6 +36,21 @@ interface CatalogResult {
   releaseDate: string;
   externalUrl: string;
   score: number | null;
+  studio?: string;
+  cast?: string;
+  language?: string;
+  imdbRating?: number | null;
+  rottenTomatoes?: number | null;
+  tmdbRating?: number | null;
+  externalIds?: {
+    imdb?: string;
+    tmdb?: string;
+    tvdb?: string;
+    anilist?: string;
+    kitsu?: string;
+    steam?: string;
+    openlibrary?: string;
+  };
 }
 
 // Bounded in-memory public metadata cache (never stores private user data)
@@ -362,17 +378,72 @@ const MOVIE_SEARCH_WAVES = [
   '1999 classic', '1994 classic', '1980s classic', '1970s cinema', 'documentary nature',
 ];
 
+async function fetchTmdbBatch(
+  mediaType: 'Movie' | 'TV',
+  query: string,
+  mode: string,
+  page = 1
+): Promise<ProviderBatch> {
+  const apiKey = (process.env.TMDB_API_KEY || '').trim();
+  if (!apiKey) return { source: 'TMDB', results: [], hasMore: false };
+  try {
+    const kind = mediaType === 'TV' ? 'tv' : 'movie';
+    const endpoint = query.trim()
+      ? `https://api.themoviedb.org/3/search/${kind}?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(query.trim())}&page=${page}&include_adult=false`
+      : mode === 'trending'
+        ? `https://api.themoviedb.org/3/trending/${kind}/week?api_key=${encodeURIComponent(apiKey)}&page=${page}`
+        : mode === 'new'
+          ? `https://api.themoviedb.org/3/${kind}/${kind === 'tv' ? 'on_the_air' : 'now_playing'}?api_key=${encodeURIComponent(apiKey)}&page=${page}`
+          : `https://api.themoviedb.org/3/${kind}/popular?api_key=${encodeURIComponent(apiKey)}&page=${page}`;
+    const json = await fetchJson(endpoint, undefined, 9000);
+    const rows = asArray<any>(json?.results);
+    const results: CatalogResult[] = rows
+      .filter((r) => r?.id && (r?.title || r?.name))
+      .map((r) => {
+        const rel = String(r.release_date || r.first_air_date || '');
+        const year = rel ? Number(rel.slice(0, 4)) || null : null;
+        return {
+          id: String(r.id),
+          provider: 'tmdb',
+          providerLabel: 'TMDB',
+          type: mediaType,
+          title: String(r.title || r.name),
+          creator: '',
+          year,
+          genre: mediaType,
+          description: String(r.overview || '').slice(0, 360),
+          poster: r.poster_path ? `https://image.tmdb.org/t/p/w500${r.poster_path}` : '',
+          banner: r.backdrop_path ? `https://image.tmdb.org/t/p/w1280${r.backdrop_path}` : '',
+          totalUnits: null,
+          progressUnit: mediaType === 'TV' ? 'episodes' : 'minutes',
+          releaseDate: rel ? rel.slice(0, 10) : '',
+          externalUrl: `https://www.themoviedb.org/${kind}/${r.id}`,
+          score: typeof r.vote_average === 'number' && r.vote_average > 0 ? Number(r.vote_average.toFixed(1)) : null,
+        };
+      });
+    const totalPages = Number(json?.total_pages) || 1;
+    return { source: 'TMDB', results, hasMore: page < totalPages };
+  } catch {
+    return { source: 'TMDB', results: [], hasMore: false };
+  }
+}
+
 async function fetchMoviesWave(
   query: string,
   mode: string,
   wave: number
 ): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
+  const hasTmdb = Boolean((process.env.TMDB_API_KEY || '').trim());
   if (q) {
     if (wave === 0) {
-      const batches = await Promise.all([fetchImdbMovies(q), fetchItunesMovieSearch(q, 50)]);
+      const batches = await Promise.all([
+        hasTmdb ? fetchTmdbBatch('Movie', q, mode, 1) : Promise.resolve<ProviderBatch>({ source: 'TMDB', results: [], hasMore: false }),
+        fetchImdbMovies(q),
+        fetchItunesMovieSearch(q, 50),
+      ]);
       const merged = interleaveAndDedupe(batches, 'search');
-      return { ...merged, exhausted: false, hasEndlessPages: false };
+      return { ...merged, exhausted: false, hasEndlessPages: hasTmdb };
     }
     // Expand narrow queries with genre/related suffixes once on wave 1
     if (wave === 1) {
@@ -403,11 +474,12 @@ async function fetchMoviesWave(
       ]);
       return { ...interleaveAndDedupe([usTop, ukTop, rentals], 'new'), exhausted: false, hasEndlessPages: true };
     }
-    const [usTop, caTop] = await Promise.all([
+    const [tmdbTop, usTop, caTop] = await Promise.all([
+      hasTmdb ? fetchTmdbBatch('Movie', '', 'popular', 1) : Promise.resolve<ProviderBatch>({ source: 'TMDB', results: [], hasMore: false }),
       fetchItunesMovieRss('topmovies', 'Apple US Top Movies', 'us'),
       fetchItunesMovieRss('topmovies', 'Apple CA Top Movies', 'ca'),
     ]);
-    return { ...interleaveAndDedupe([usTop, caTop], 'popular'), exhausted: false, hasEndlessPages: true };
+    return { ...interleaveAndDedupe([tmdbTop, usTop, caTop], 'popular'), exhausted: false, hasEndlessPages: true };
   }
 
   // Subsequent waves pull pairs of RSS genre/region feeds, then curated film search waves
@@ -490,8 +562,10 @@ async function fetchTVWave(
             score: null,
           };
         });
+      const tmdbTv = process.env.TMDB_API_KEY ? await fetchTmdbBatch('TV', q, mode, 1) : { source: 'TMDB', results: [] };
       const merged = interleaveAndDedupe(
         [
+          tmdbTv,
           { source: 'TVmaze', results: tvmResults },
           { source: 'Apple TV', results: appleResults },
         ],
@@ -709,16 +783,74 @@ async function fetchKitsuBatch(
   }
 }
 
+async function fetchMangaDexBatch(query: string, mode: string, offset = 0): Promise<ProviderBatch> {
+  try {
+    const orderParam =
+      mode === 'new'
+        ? 'order[latestUploadedChapter]=desc'
+        : mode === 'trending'
+          ? 'order[rating]=desc'
+          : 'order[followedCount]=desc';
+    const titleFilter = query.trim() ? `&title=${encodeURIComponent(query.trim())}` : '';
+    const url = `https://api.mangadex.org/manga?limit=24&offset=${offset}&includes[]=cover_art&includes[]=author&contentRating[]=safe&contentRating[]=suggestive&${orderParam}${titleFilter}`;
+    const json = await fetchJson(url, undefined, 9000);
+    const rows = asArray<any>(json?.data);
+    const results: CatalogResult[] = rows
+      .filter((m) => m?.id && m?.attributes?.title)
+      .map((m) => {
+        const attr = m.attributes;
+        const title = String(attr.title?.en || Object.values(attr.title || {})[0] || '').trim();
+        const coverRel = asArray<any>(m.relationships).find((r) => r?.type === 'cover_art');
+        const fileName = coverRel?.attributes?.fileName;
+        const authorRel = asArray<any>(m.relationships).find((r) => r?.type === 'author');
+        const year = Number(attr.year) || null;
+        const desc = String(attr.description?.en || Object.values(attr.description || {})[0] || '');
+        const tags = asArray<any>(attr.tags)
+          .map((t) => t?.attributes?.name?.en)
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(', ');
+        return {
+          id: String(m.id),
+          provider: 'mangadex',
+          providerLabel: 'MangaDex',
+          type: 'Manga',
+          title,
+          creator: String(authorRel?.attributes?.name || ''),
+          year,
+          genre: tags || 'Manga',
+          description: stripHtml(desc).slice(0, 320),
+          poster: fileName ? `https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg` : '',
+          banner: fileName ? `https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg` : '',
+          totalUnits: Number(attr.lastChapter) || null,
+          progressUnit: 'chapters',
+          releaseDate: year ? `${year}-01-01` : '',
+          externalUrl: `https://mangadex.org/title/${m.id}`,
+          score: null,
+        };
+      })
+      .filter((x) => Boolean(x.title));
+    const total = Number(json?.total) || 0;
+    return { source: 'MangaDex', results, hasMore: offset + rows.length < total };
+  } catch {
+    return { source: 'MangaDex', results: [], hasMore: false };
+  }
+}
+
 async function fetchAniMangaWave(
   kind: 'ANIME' | 'MANGA',
   query: string,
   mode: string,
   wave: number
 ): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
-  const batches = await Promise.all([
+  const tasks: Promise<ProviderBatch>[] = [
     fetchAniListBatch(kind, query, mode, wave + 1),
     fetchKitsuBatch(kind === 'ANIME' ? 'anime' : 'manga', query, mode, wave * 20),
-  ]);
+  ];
+  if (kind === 'MANGA') {
+    tasks.push(fetchMangaDexBatch(query, mode, wave * 24));
+  }
+  const batches = await Promise.all(tasks);
   const anyMore = batches.some((b) => Boolean(b.hasMore));
   return {
     ...interleaveAndDedupe(batches, mode),
@@ -888,17 +1020,355 @@ async function fetchFreeToGameBatch(query: string, mode: string, wave = 0): Prom
   }
 }
 
+type GamePlatformKey =
+  | 'all'
+  | 'pc'
+  | 'playstation'
+  | 'nintendo'
+  | 'gameboy'
+  | 'xbox'
+  | 'android'
+  | 'ios'
+  | 'retro';
+
+const GAME_PLATFORM_CONFIG: Record<
+  GamePlatformKey,
+  {
+    label: string;
+    rawgPlatforms: string;
+    wikidataIds: string[];
+    archiveCollection: string;
+    searchHint: string;
+  }
+> = {
+  all: {
+    label: 'All Platforms',
+    rawgPlatforms: '',
+    wikidataIds: ['Q10683', 'Q1406', 'Q19610114', 'Q132020', 'Q13361286', 'Q1410467', 'Q94', 'Q48493'],
+    archiveCollection: 'softwarelibrary_msdos_games OR consolelivingroom',
+    searchHint: '',
+  },
+  pc: {
+    label: 'PC / Steam',
+    rawgPlatforms: '4',
+    wikidataIds: ['Q1406'],
+    archiveCollection: 'softwarelibrary_msdos_games',
+    searchHint: 'PC',
+  },
+  playstation: {
+    label: 'PlayStation',
+    rawgPlatforms: '187,18,16,15,27,17,19',
+    wikidataIds: ['Q10683', 'Q10680', 'Q10677', 'Q10681', 'Q63184502', 'Q170325', 'Q188808'],
+    archiveCollection: 'softwarelibrary_ps1 OR consolelivingroom',
+    searchHint: 'PlayStation',
+  },
+  nintendo: {
+    label: 'Nintendo',
+    rawgPlatforms: '7,8,9,10,11,13,83,105,79,49',
+    wikidataIds: ['Q19610114', 'Q133585', 'Q8079', 'Q182172', 'Q184839', 'Q183259', 'Q172742', 'Q170323', 'Q203597'],
+    archiveCollection: 'softwarelibrary_snes OR consolelivingroom',
+    searchHint: 'Nintendo',
+  },
+  gameboy: {
+    label: 'Game Boy',
+    rawgPlatforms: '24,43,26',
+    wikidataIds: ['Q186437', 'Q203992', 'Q188642'],
+    archiveCollection: 'softwarelibrary_gb OR consolelivingroom',
+    searchHint: 'Game Boy',
+  },
+  xbox: {
+    label: 'Xbox',
+    rawgPlatforms: '186,1,14,80',
+    wikidataIds: ['Q13361286', 'Q132020', 'Q1410467', 'Q64513817'],
+    archiveCollection: 'consolelivingroom',
+    searchHint: 'Xbox',
+  },
+  android: {
+    label: 'Android',
+    rawgPlatforms: '21',
+    wikidataIds: ['Q94'],
+    archiveCollection: 'softwarelibrary_android',
+    searchHint: 'Android',
+  },
+  ios: {
+    label: 'iOS',
+    rawgPlatforms: '3',
+    wikidataIds: ['Q48493'],
+    archiveCollection: 'consolelivingroom',
+    searchHint: 'iOS',
+  },
+  retro: {
+    label: 'Retro',
+    rawgPlatforms: '107,119,167,106,74,166,77,12,55,49,79,83,26,43,24',
+    wikidataIds: ['Q172742', 'Q183259', 'Q184839', 'Q186437', 'Q188642', 'Q10677', 'Q10680', 'Q206261'],
+    archiveCollection: 'consolelivingroom OR internetarcade',
+    searchHint: 'retro',
+  },
+};
+
+function normalizeGamePlatform(raw: string): GamePlatformKey {
+  const key = raw.trim().toLowerCase();
+  if (key in GAME_PLATFORM_CONFIG) return key as GamePlatformKey;
+  if (key === 'ps' || key.startsWith('ps')) return 'playstation';
+  if (key === 'switch' || key === 'wii' || key === 'ds' || key === '3ds' || key === 'n64' || key === 'snes' || key === 'nes') return 'nintendo';
+  if (key === 'gb' || key === 'gbc' || key === 'gba') return 'gameboy';
+  if (key === 'mobile') return 'ios';
+  if (key === 'steam') return 'pc';
+  return 'all';
+}
+
+async function fetchRawgGames(
+  query: string,
+  mode: string,
+  platform: GamePlatformKey,
+  page = 1
+): Promise<ProviderBatch> {
+  const apiKey = (process.env.RAWG_API_KEY || '').trim();
+  if (!apiKey) return { source: 'RAWG', results: [], hasMore: false };
+  try {
+    const cfg = GAME_PLATFORM_CONFIG[platform];
+    const params = new URLSearchParams({
+      key: apiKey,
+      page: String(page),
+      page_size: '30',
+    });
+    if (query.trim()) params.set('search', query.trim());
+    else if (mode === 'new') params.set('ordering', '-released');
+    else if (mode === 'trending') params.set('ordering', '-added');
+    else params.set('ordering', '-rating');
+    if (cfg.rawgPlatforms) params.set('platforms', cfg.rawgPlatforms);
+    const json = await fetchJson(`https://api.rawg.io/api/games?${params.toString()}`, undefined, 10000);
+    const rows = asArray<any>(json?.results);
+    const results: CatalogResult[] = rows
+      .filter((g) => g?.id && g?.name)
+      .map((g) => {
+        const rel = String(g.released || '');
+        const year = rel ? Number(rel.slice(0, 4)) || null : null;
+        const platforms = asArray<any>(g.platforms)
+          .map((p) => p?.platform?.name)
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(', ');
+        const genres = asArray<any>(g.genres)
+          .map((x) => x?.name)
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(', ');
+        return {
+          id: String(g.id),
+          provider: 'rawg',
+          providerLabel: `RAWG · ${cfg.label}`,
+          type: 'Game',
+          title: String(g.name),
+          creator: platforms || cfg.label,
+          year,
+          genre: genres || cfg.label,
+          description: platforms ? `Platforms: ${platforms}.` : `${cfg.label} game catalog entry.`,
+          poster: safeHttps(g.background_image || ''),
+          banner: safeHttps(g.background_image || ''),
+          totalUnits: Number(g.playtime) > 0 ? Number(g.playtime) : null,
+          progressUnit: 'hours',
+          releaseDate: rel ? rel.slice(0, 10) : '',
+          externalUrl: g.slug ? `https://rawg.io/games/${g.slug}` : '',
+          score: typeof g.metacritic === 'number' && g.metacritic > 0
+            ? Number((g.metacritic / 10).toFixed(1))
+            : typeof g.rating === 'number' && g.rating > 0
+              ? Number((g.rating * 2).toFixed(1))
+              : null,
+        };
+      });
+    return { source: `RAWG (${cfg.label})`, results, hasMore: Boolean(json?.next) };
+  } catch {
+    return { source: 'RAWG', results: [], hasMore: false };
+  }
+}
+
+async function fetchAppleIosGames(query: string, limit = 40): Promise<ProviderBatch> {
+  try {
+    const term = query.trim() || 'game';
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=software&entity=software&genreId=6014&country=US&limit=${limit}`;
+    const json = await fetchJson(url, undefined, 9000);
+    const rows = asArray<any>(json?.results);
+    const results: CatalogResult[] = rows
+      .filter((r) => r?.trackId && r?.trackName && (r.artworkUrl512 || r.artworkUrl100))
+      .map((r) => {
+        const rel = String(r.releaseDate || '');
+        const year = rel ? Number(rel.slice(0, 4)) || null : null;
+        const art = upgradeAppleArt(r.artworkUrl512 || r.artworkUrl100, '600x600');
+        return {
+          id: String(r.trackId),
+          provider: 'apple-ios-games',
+          providerLabel: 'App Store (iOS)',
+          type: 'Game',
+          title: String(r.trackName),
+          creator: String(r.sellerName || r.artistName || 'iOS'),
+          year,
+          genre: asArray<string>(r.genres).filter((g) => g && g !== 'Games').slice(0, 2).join(', ') || 'iOS Game',
+          description: stripHtml(r.description || '').slice(0, 320),
+          poster: art,
+          banner: art,
+          totalUnits: null,
+          progressUnit: 'hours',
+          releaseDate: rel ? rel.slice(0, 10) : '',
+          externalUrl: safeHttps(r.trackViewUrl || ''),
+          score: typeof r.averageUserRating === 'number' && r.averageUserRating > 0
+            ? Number((r.averageUserRating * 2).toFixed(1))
+            : null,
+        };
+      });
+    return { source: 'App Store (iOS)', results, hasMore: false };
+  } catch {
+    return { source: 'App Store (iOS)', results: [], hasMore: false };
+  }
+}
+
+async function fetchWikidataConsoleGames(
+  platform: GamePlatformKey,
+  query: string,
+  offset = 0
+): Promise<ProviderBatch> {
+  try {
+    const cfg = GAME_PLATFORM_CONFIG[platform];
+    const values = cfg.wikidataIds.map((id) => `wd:${id}`).join(' ');
+    const safeQ = query.trim().replace(/["\\\n\r]/g, ' ').slice(0, 60);
+    const filterClause = safeQ ? `FILTER(CONTAINS(LCASE(STR(?gameLabel)), "${safeQ.toLowerCase()}"))` : '';
+    const sparql = `
+SELECT DISTINCT ?game ?gameLabel (SAMPLE(?platLabel) AS ?platformName) (MIN(YEAR(?date)) AS ?releaseYear) (SAMPLE(?img) AS ?image) WHERE {
+  VALUES ?plat { ${values} }
+  ?game wdt:P31 wd:Q7889; wdt:P400 ?plat.
+  ?plat rdfs:label ?platLabel. FILTER(LANG(?platLabel) = "en")
+  ?game rdfs:label ?gameLabel. FILTER(LANG(?gameLabel) = "en")
+  OPTIONAL { ?game wdt:P577 ?date. }
+  OPTIONAL { ?game wdt:P18 ?img. }
+  ${filterClause}
+}
+GROUP BY ?game ?gameLabel
+ORDER BY DESC(?releaseYear)
+LIMIT 30 OFFSET ${offset}`.trim();
+    const url = `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`;
+    const json = await fetchJson(
+      url,
+      { headers: { Accept: 'application/sparql-results+json', 'User-Agent': 'Vastbound/1.0' } },
+      10000
+    );
+    const bindings = asArray<any>(json?.results?.bindings);
+    const results: CatalogResult[] = bindings
+      .filter((b) => b?.game?.value && b?.gameLabel?.value)
+      .map((b) => {
+        const uri = String(b.game.value);
+        const qid = uri.split('/').pop() || uri;
+        const year = Number(b.releaseYear?.value) || null;
+        const rawImg = b.image?.value ? String(b.image.value) : '';
+        const poster = rawImg && rawImg.startsWith('http') ? safeHttps(rawImg) : '';
+        const platName = String(b.platformName?.value || cfg.label);
+        return {
+          id: qid,
+          provider: 'wikidata',
+          providerLabel: `Wikidata · ${platName}`,
+          type: 'Game',
+          title: String(b.gameLabel.value),
+          creator: platName,
+          year,
+          genre: cfg.label,
+          description: `${platName} game entry from Wikidata.`,
+          poster,
+          banner: poster,
+          totalUnits: null,
+          progressUnit: 'hours',
+          releaseDate: year ? `${year}-01-01` : '',
+          externalUrl: `https://www.wikidata.org/wiki/${qid}`,
+          score: null,
+        };
+      });
+    return { source: `Wikidata (${cfg.label})`, results, hasMore: bindings.length >= 30 };
+  } catch {
+    return { source: 'Wikidata Games', results: [], hasMore: false };
+  }
+}
+
+async function fetchArchiveRetroGames(
+  platform: GamePlatformKey,
+  query: string,
+  page = 1
+): Promise<ProviderBatch> {
+  try {
+    const cfg = GAME_PLATFORM_CONFIG[platform];
+    const qParts = [`(${cfg.archiveCollection})`, 'mediatype:software'];
+    if (query.trim()) qParts.push(`title:(${query.trim().replace(/[^\w\s-]/g, ' ')})`);
+    else if (cfg.searchHint && platform !== 'pc' && platform !== 'retro') {
+      qParts.push(`(${cfg.searchHint})`);
+    }
+    const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(qParts.join(' AND '))}&fl[]=identifier,title,year,creator,description&rows=24&page=${page}&output=json&sort[]=downloads+desc`;
+    const json = await fetchJson(url, undefined, 9000);
+    const docs = asArray<any>(json?.response?.docs);
+    const results: CatalogResult[] = docs
+      .filter((d) => d?.identifier && d?.title)
+      .map((d) => {
+        const id = String(d.identifier);
+        const year = Number(d.year) || null;
+        return {
+          id,
+          provider: 'internet-archive',
+          providerLabel: `Internet Archive · ${cfg.label}`,
+          type: 'Game',
+          title: String(d.title),
+          creator: Array.isArray(d.creator) ? d.creator.slice(0, 2).join(', ') : String(d.creator || cfg.label),
+          year,
+          genre: cfg.label,
+          description: stripHtml(Array.isArray(d.description) ? d.description[0] : String(d.description || '')).slice(0, 300),
+          poster: `https://archive.org/services/img/${encodeURIComponent(id)}`,
+          banner: `https://archive.org/services/img/${encodeURIComponent(id)}`,
+          totalUnits: null,
+          progressUnit: 'hours',
+          releaseDate: year ? `${year}-01-01` : '',
+          externalUrl: `https://archive.org/details/${encodeURIComponent(id)}`,
+          score: null,
+        };
+      });
+    return { source: 'Internet Archive', results, hasMore: docs.length >= 24 };
+  } catch {
+    return { source: 'Internet Archive', results: [], hasMore: false };
+  }
+}
+
 async function fetchGamesWave(
   query: string,
   mode: string,
-  wave: number
+  wave: number,
+  platformRaw = 'all'
 ): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
+  const platform = normalizeGamePlatform(platformRaw);
+  const hasRawg = Boolean((process.env.RAWG_API_KEY || '').trim());
+
+  // Platform-specific console & mobile discovery
+  if (platform === 'ios') {
+    const batches = await Promise.all([
+      hasRawg ? fetchRawgGames(q, mode, 'ios', wave + 1) : Promise.resolve<ProviderBatch>({ source: 'RAWG', results: [], hasMore: false }),
+      wave === 0 ? fetchAppleIosGames(q, 50) : Promise.resolve<ProviderBatch>({ source: 'App Store (iOS)', results: [], hasMore: false }),
+      fetchWikidataConsoleGames('ios', q, wave * 30),
+    ]);
+    const anyMore = batches.some((b) => Boolean(b.hasMore));
+    return { ...interleaveAndDedupe(batches, mode), exhausted: !anyMore && wave > 0, hasEndlessPages: !q };
+  }
+
+  if (platform !== 'all' && platform !== 'pc') {
+    const batches = await Promise.all([
+      hasRawg ? fetchRawgGames(q, mode, platform, wave + 1) : Promise.resolve<ProviderBatch>({ source: 'RAWG', results: [], hasMore: false }),
+      fetchWikidataConsoleGames(platform, q, wave * 30),
+      fetchArchiveRetroGames(platform, q, wave + 1),
+    ]);
+    const anyMore = batches.some((b) => Boolean(b.hasMore));
+    return { ...interleaveAndDedupe(batches, mode), exhausted: !anyMore, hasEndlessPages: !q };
+  }
+
   if (q) {
     const batches = await Promise.all([
+      hasRawg ? fetchRawgGames(q, mode, platform, wave + 1) : Promise.resolve<ProviderBatch>({ source: 'RAWG', results: [], hasMore: false }),
       fetchCheapSharkGames(q, mode, wave),
       wave === 0 ? fetchSteamGames(q, mode) : Promise.resolve<ProviderBatch>({ source: 'Steam Store', results: [], hasMore: false }),
       fetchFreeToGameBatch(q, mode, wave),
+      wave === 0 && platform === 'all' ? fetchAppleIosGames(q, 16) : Promise.resolve<ProviderBatch>({ source: 'App Store (iOS)', results: [], hasMore: false }),
     ]);
     const anyMore = batches.some((b) => Boolean(b.hasMore));
     return { ...interleaveAndDedupe(batches, mode), exhausted: !anyMore && wave > 0, hasEndlessPages: false };
@@ -906,6 +1376,7 @@ async function fetchGamesWave(
 
   const steamTerm = wave > 0 && wave - 1 < STEAM_GENRE_WAVES.length ? STEAM_GENRE_WAVES[wave - 1] : '';
   const batches = await Promise.all([
+    hasRawg ? fetchRawgGames('', mode, platform, wave + 1) : Promise.resolve<ProviderBatch>({ source: 'RAWG', results: [], hasMore: false }),
     fetchCheapSharkGames('', mode, wave),
     wave === 0
       ? fetchSteamGames('', mode)
@@ -1107,14 +1578,57 @@ const BOOK_TOPIC_WAVES = [
   'politics', 'sociology', 'neuroscience', 'humor', 'travel', 'cooking',
 ];
 
+async function fetchGoogleBooksBatch(query: string, startIndex = 0): Promise<ProviderBatch> {
+  const apiKey = (process.env.GOOGLE_BOOKS_API_KEY || '').trim();
+  if (!apiKey) return { source: 'Google Books', results: [], hasMore: false };
+  try {
+    const q = query.trim() || 'subject:fiction';
+    const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&startIndex=${startIndex}&maxResults=25&key=${encodeURIComponent(apiKey)}`;
+    const json = await fetchJson(url, undefined, 9000);
+    const items = asArray<any>(json?.items);
+    const results: CatalogResult[] = items
+      .filter((it) => it?.id && it?.volumeInfo?.title)
+      .map((it) => {
+        const v = it.volumeInfo;
+        const rel = String(v.publishedDate || '');
+        const year = rel ? Number(rel.slice(0, 4)) || null : null;
+        const rawImg = v.imageLinks?.thumbnail || v.imageLinks?.smallThumbnail || '';
+        const poster = rawImg ? safeHttps(rawImg.replace('http://', 'https://')) : '';
+        return {
+          id: String(it.id),
+          provider: 'google-books',
+          providerLabel: 'Google Books',
+          type: 'Book',
+          title: String(v.title),
+          creator: asArray<string>(v.authors).slice(0, 2).join(', '),
+          year,
+          genre: asArray<string>(v.categories).slice(0, 2).join(', ') || 'Book',
+          description: stripHtml(v.description || '').slice(0, 320),
+          poster,
+          banner: poster,
+          totalUnits: Number(v.pageCount) || null,
+          progressUnit: 'pages',
+          releaseDate: rel ? rel.slice(0, 10) : '',
+          externalUrl: safeHttps(v.infoLink || ''),
+          score: typeof v.averageRating === 'number' && v.averageRating > 0 ? Number((v.averageRating * 2).toFixed(1)) : null,
+        };
+      });
+    return { source: 'Google Books', results, hasMore: items.length >= 25 };
+  } catch {
+    return { source: 'Google Books', results: [], hasMore: false };
+  }
+}
+
 async function fetchBooksWave(
   query: string,
   mode: string,
   wave: number
 ): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
+  const hasGoogleBooks = Boolean((process.env.GOOGLE_BOOKS_API_KEY || '').trim());
   if (q) {
     const batches = await Promise.all([
+      hasGoogleBooks ? fetchGoogleBooksBatch(q, wave * 25) : Promise.resolve<ProviderBatch>({ source: 'Google Books', results: [], hasMore: false }),
       wave === 0 ? fetchAppleEbooksSearch('Book', q, 'Apple Books') : Promise.resolve<ProviderBatch>({ source: 'Apple Books', results: [], hasMore: false }),
       fetchGutendexBooks(q, wave + 1),
       wave === 0 ? fetchOpenLibSearch('Book', q) : Promise.resolve<ProviderBatch>({ source: 'Open Library', results: [], hasMore: false }),
@@ -1562,6 +2076,45 @@ async function fetchPodcastsWave(
   return { ...interleaveAndDedupe([b], mode), exhausted: idx + 1 >= PODCAST_TOPICS.length, hasEndlessPages: true };
 }
 
+async function fetchLibriVoxAudiobooks(query: string, offset = 0): Promise<ProviderBatch> {
+  try {
+    const qParam = query.trim() ? `&title=${encodeURIComponent('^' + query.trim())}` : '';
+    const url = `https://librivox.org/api/feed/audiobooks?format=json&limit=25&offset=${offset}${qParam}`;
+    const json = await fetchJson(url, undefined, 9000);
+    const books = asArray<any>(json?.books);
+    const results: CatalogResult[] = books
+      .filter((b) => b?.id && b?.title)
+      .map((b) => {
+        const authors = asArray<any>(b.authors)
+          .map((a) => `${a?.first_name || ''} ${a?.last_name || ''}`.trim())
+          .filter(Boolean)
+          .slice(0, 2)
+          .join(', ');
+        return {
+          id: String(b.id),
+          provider: 'librivox',
+          providerLabel: 'LibriVox',
+          type: 'Audiobook',
+          title: String(b.title),
+          creator: authors || 'Public Domain',
+          year: Number(b.copyright_year) || null,
+          genre: 'Free Audiobook',
+          description: stripHtml(b.description || '').slice(0, 300),
+          poster: '',
+          banner: '',
+          totalUnits: null,
+          progressUnit: 'hours',
+          releaseDate: b.copyright_year ? `${b.copyright_year}-01-01` : '',
+          externalUrl: safeHttps(b.url_librivox || ''),
+          score: null,
+        };
+      });
+    return { source: 'LibriVox', results, hasMore: books.length >= 25 };
+  } catch {
+    return { source: 'LibriVox', results: [], hasMore: false };
+  }
+}
+
 async function fetchAudiobooksWave(
   query: string,
   mode: string,
@@ -1569,21 +2122,28 @@ async function fetchAudiobooksWave(
 ): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
   if (q) {
-    if (wave > 0) return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
-    const b = await fetchItunesSearch('Audiobook', q, 50);
-    return { ...interleaveAndDedupe([b], 'search'), exhausted: true, hasEndlessPages: false };
+    const batches = await Promise.all([
+      wave === 0 ? fetchItunesSearch('Audiobook', q, 50) : Promise.resolve<ProviderBatch>({ source: 'Apple Catalog', results: [], hasMore: false }),
+      fetchLibriVoxAudiobooks(q, wave * 25),
+    ]);
+    const anyMore = batches.some((b) => Boolean(b.hasMore));
+    return { ...interleaveAndDedupe(batches, 'search'), exhausted: !anyMore && wave > 0, hasEndlessPages: false };
   }
   if (wave === 0) {
-    const [a, b] = await Promise.all([
+    const [a, b, lv] = await Promise.all([
       fetchAppleMarketingAudio('audio-books', 'Audiobook', 'Apple Audiobooks Chart'),
       fetchItunesAudioRss('topaudiobooks', 'Audiobook', 'iTunes Top Audiobooks'),
+      fetchLibriVoxAudiobooks('', 0),
     ]);
-    return { ...interleaveAndDedupe(mode === 'trending' ? [b, a] : [a, b], mode), exhausted: false, hasEndlessPages: true };
+    return { ...interleaveAndDedupe(mode === 'trending' ? [b, a, lv] : [a, b, lv], mode), exhausted: false, hasEndlessPages: true };
   }
   const idx = wave - 1;
   if (idx >= AUDIOBOOK_TOPICS.length) return { results: [], sources: [], exhausted: true, hasEndlessPages: true };
-  const b = await fetchItunesSearch('Audiobook', AUDIOBOOK_TOPICS[idx], 50);
-  return { ...interleaveAndDedupe([b], mode), exhausted: idx + 1 >= AUDIOBOOK_TOPICS.length, hasEndlessPages: true };
+  const [b, lv] = await Promise.all([
+    fetchItunesSearch('Audiobook', AUDIOBOOK_TOPICS[idx], 50),
+    fetchLibriVoxAudiobooks('', wave * 25),
+  ]);
+  return { ...interleaveAndDedupe([b, lv], mode), exhausted: idx + 1 >= AUDIOBOOK_TOPICS.length, hasEndlessPages: true };
 }
 
 interface CatalogPoolState {
@@ -1595,7 +2155,7 @@ interface CatalogPoolState {
   hasEndlessPages: boolean;
 }
 
-async function fetchCatalogWave(type: string, query: string, mode: string, wave: number) {
+async function fetchCatalogWave(type: string, query: string, mode: string, wave: number, platform = 'all') {
   switch (type) {
     case 'Movie':
       return fetchMoviesWave(query, mode, wave);
@@ -1606,7 +2166,7 @@ async function fetchCatalogWave(type: string, query: string, mode: string, wave:
     case 'Manga':
       return fetchAniMangaWave('MANGA', query, mode, wave);
     case 'Game':
-      return fetchGamesWave(query, mode, wave);
+      return fetchGamesWave(query, mode, wave, platform);
     case 'Book':
       return fetchBooksWave(query, mode, wave);
     case 'Comic':
@@ -1628,9 +2188,14 @@ async function runCatalogQuery(
   mode: string,
   offset: number,
   limit: number,
-  coversOnly: boolean
+  coversOnly: boolean,
+  platform = 'all'
 ) {
-  const poolKey = `pool-v2|${type}|${mode}|${query.trim().toLowerCase()}`;
+  const normPlatform = type === 'Game' ? normalizeGamePlatform(platform) : 'all';
+  const rawQuery = query.trim();
+  const expanded = rawQuery ? expandSearchQuery(rawQuery) : { primary: '', alternates: [], isAliasHit: false };
+  const effectiveQuery = expanded.isAliasHit ? expanded.primary : rawQuery;
+  const poolKey = `pool-v4|${type}|${normPlatform}|${mode}|${rawQuery.toLowerCase()}`;
   let pool = getCached<CatalogPoolState>(poolKey);
   if (!pool) {
     pool = {
@@ -1639,7 +2204,7 @@ async function runCatalogQuery(
       sources: [],
       nextWave: 0,
       exhausted: false,
-      hasEndlessPages: !query.trim(),
+      hasEndlessPages: !rawQuery,
     };
   }
 
@@ -1652,7 +2217,7 @@ async function runCatalogQuery(
   let wavesFetched = 0;
   const MAX_WAVES_PER_REQ = 3;
   while (countMatching() < offset + limit && !pool.exhausted && wavesFetched < MAX_WAVES_PER_REQ && pool.results.length < 3500) {
-    const wave = await fetchCatalogWave(type, query, mode, pool.nextWave);
+    const wave = await fetchCatalogWave(type, effectiveQuery, mode, pool.nextWave, normPlatform);
     pool.nextWave += 1;
     wavesFetched += 1;
     if (wave.exhausted) pool.exhausted = true;
@@ -1666,8 +2231,19 @@ async function runCatalogQuery(
       seen.add(key);
       pool.results.push(item);
     }
-    // Bail if an upstream returned zero new items in a browse search loop? Only stop if exhausted.
     if (wave.results.length === 0 && wave.exhausted) break;
+  }
+
+  // Re-rank search results with acronym/initialism + alias + fuzzy relevance so "rdr" puts Red Dead Redemption first
+  if (rawQuery && pool.results.length > 1) {
+    pool.results.sort((a, b) => {
+      const sa = scoreSmartMatch(rawQuery, a);
+      const sb = scoreSmartMatch(rawQuery, b);
+      if (sb !== sa) return sb - sa;
+      const ra = a.score ?? 0;
+      const rb = b.score ?? 0;
+      return rb - ra;
+    });
   }
 
   pool.seenKeys = Array.from(seen);
@@ -1689,6 +2265,7 @@ async function runCatalogQuery(
     offset,
     nextOffset,
     hasMore,
+    expandedFrom: expanded.isAliasHit ? expanded.primary : undefined,
   };
 }
 
@@ -1950,6 +2527,37 @@ async function startServer() {
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Failed to write server vault.' });
     }
+  });
+
+  // Read-only catalog source & optional .env API key status (never exposes secret values)
+  app.get('/api/integrations/sources', (_req, res) => {
+    res.json({
+      keylessSources: [
+        { name: 'Apple Top Movies & Rentals', formats: ['Movie', 'TV'] },
+        { name: 'IMDb Suggest', formats: ['Movie'] },
+        { name: 'TVmaze', formats: ['TV'] },
+        { name: 'AniList', formats: ['Anime', 'Manga'] },
+        { name: 'Kitsu', formats: ['Anime', 'Manga'] },
+        { name: 'MangaDex', formats: ['Manga'] },
+        { name: 'Steam Store & CheapShark', formats: ['Game (PC)'] },
+        { name: 'FreeToGame', formats: ['Game (PC)'] },
+        { name: 'Apple App Store', formats: ['Game (iOS)'] },
+        { name: 'Wikidata SPARQL', formats: ['Game (PlayStation, Nintendo, Game Boy, Xbox, Android, iOS, Retro)'] },
+        { name: 'Internet Archive', formats: ['Game (Retro & Consoles)'] },
+        { name: 'Apple Books & Open Library', formats: ['Book', 'Comic'] },
+        { name: 'Project Gutenberg (Gutendex)', formats: ['Book'] },
+        { name: 'Apple Music & Deezer', formats: ['Music'] },
+        { name: 'Apple Podcasts', formats: ['Podcast'] },
+        { name: 'Apple Audiobooks & LibriVox', formats: ['Audiobook'] },
+      ],
+      optionalEnvKeys: [
+        { envVar: 'RAWG_API_KEY', label: 'RAWG.io', formats: 'All consoles, Android, iOS, PC games', active: true, configured: Boolean((process.env.RAWG_API_KEY || '').trim()) },
+        { envVar: 'TMDB_API_KEY', label: 'TMDB', formats: 'Movies & TV shows', active: true, configured: Boolean((process.env.TMDB_API_KEY || '').trim()) },
+        { envVar: 'GOOGLE_BOOKS_API_KEY', label: 'Google Books', formats: 'Books & ISBN search', active: true, configured: Boolean((process.env.GOOGLE_BOOKS_API_KEY || '').trim()) },
+        { envVar: 'COMIC_VINE_API_KEY', label: 'Comic Vine', formats: 'Comics (reserved in .env.example)', active: false, configured: Boolean((process.env.COMIC_VINE_API_KEY || '').trim()) },
+        { envVar: 'DISCOGS_TOKEN', label: 'Discogs', formats: 'Music releases (reserved in .env.example)', active: false, configured: Boolean((process.env.DISCOGS_TOKEN || '').trim()) },
+      ],
+    });
   });
 
   // Jellyfin & Self-Host Integration Status
@@ -2264,9 +2872,10 @@ async function startServer() {
     const offset = hasOffset ? Math.max(0, Math.min(100000, Number(req.query.offset) || 0)) : (page - 1) * limit;
     const coversOnlyRaw = String(req.query.coversOnly || 'false').toLowerCase();
     const coversOnly = coversOnlyRaw === 'true' || coversOnlyRaw === '1';
+    const platform = String(req.query.platform || 'all');
 
     try {
-      const data = await runCatalogQuery(type, q, mode, offset, limit, coversOnly);
+      const data = await runCatalogQuery(type, q, mode, offset, limit, coversOnly, platform);
       res.json(data);
     } catch (err: any) {
       res.status(502).json({
@@ -2551,6 +3160,509 @@ async function startServer() {
     }
 
     res.json({ playtimes: results });
+  });
+
+  // --- Lightweight Keyless Trailer Preview Endpoint ---
+  app.get('/api/catalog/trailer', async (req, res) => {
+    const provider = String(req.query.provider || '').toLowerCase();
+    const id = String(req.query.id || '').slice(0, 64);
+    const title = String(req.query.title || '').trim().slice(0, 140);
+    const type = String(req.query.type || 'Movie').trim();
+    const year = String(req.query.year || '').trim().slice(0, 8);
+    const searchQuery = [title, year, type === 'Game' ? 'gameplay trailer' : 'official trailer']
+      .filter(Boolean)
+      .join(' ');
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`;
+
+    const cacheKey = `trailer|${provider}|${id}|${title.toLowerCase()}`;
+    const cached = getCached<any>(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
+    let videoUrl = '';
+    let posterUrl = '';
+
+    try {
+      // Real direct playable MP4/WebM trailers for Steam/CheapShark games
+      if ((provider === 'steam' || provider === 'cheapshark') && /^\d+$/.test(id)) {
+        const raw = await fetchJson(`https://store.steampowered.com/api/appdetails?appids=${id}&l=english`);
+        const entry = raw?.[id]?.data;
+        const movie = Array.isArray(entry?.movies) ? entry.movies[0] : null;
+        if (movie) {
+          videoUrl =
+            safeHttps(movie?.mp4?.['480'] || movie?.mp4?.max || movie?.webm?.['480'] || movie?.webm?.max) || '';
+          posterUrl = safeHttps(movie?.thumbnail || entry?.header_image || '');
+        }
+      }
+      // AniList trailer shortcut when available
+      if (!videoUrl && provider === 'anilist' && /^\d+$/.test(id)) {
+        const ql = `query ($id: Int) { Media(id: $id) { trailer { id site } bannerImage } }`;
+        const json = await fetchJson('https://graphql.anilist.co', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: ql, variables: { id: Number(id) } }),
+        });
+        const tr = json?.data?.Media?.trailer;
+        if (tr?.site === 'youtube' && tr?.id) {
+          const payload = {
+            videoUrl: '',
+            posterUrl: safeHttps(json?.data?.Media?.bannerImage || ''),
+            youtubeId: String(tr.id),
+            searchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(String(tr.id))}`,
+          };
+          setCached(cacheKey, payload);
+          res.json(payload);
+          return;
+        }
+      }
+    } catch {
+      // Fallback cleanly to searchUrl
+    }
+
+    const payload = { videoUrl, posterUrl, searchUrl };
+    setCached(cacheKey, payload);
+    res.json(payload);
+  });
+
+  // --- Jellyfin / Kodi-Style "Identify" Poster & Metadata Matcher ---
+  app.post('/api/catalog/identify', async (req, res) => {
+    const type = String(req.body?.type || 'Movie').trim();
+    const name = String(req.body?.name || '').trim().slice(0, 140);
+    const yearNum = Number(req.body?.year);
+    const yearFilter = Number.isFinite(yearNum) && yearNum > 1880 && yearNum < 2100 ? yearNum : null;
+    const imdbId = String(req.body?.imdbId || '').trim().slice(0, 24);
+    const tmdbId = String(req.body?.tmdbId || '').trim().slice(0, 24);
+    const tvdbId = String(req.body?.tvdbId || '').trim().slice(0, 24);
+    const anilistId = String(req.body?.anilistId || '').trim().slice(0, 24);
+    const kitsuId = String(req.body?.kitsuId || '').trim().slice(0, 24);
+    const steamId = String(req.body?.steamId || '').trim().slice(0, 24);
+
+    const out: CatalogResult[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (item: CatalogResult) => {
+      if (!item || !item.title) return;
+      const key = `${item.provider}:${item.id}:${item.poster}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(item);
+    };
+
+    try {
+      const jobs: Promise<void>[] = [];
+
+      // 1) Direct TVmaze lookup by IMDb or TVDB ID (keyless!)
+      if (imdbId && /^tt\d+$/i.test(imdbId)) {
+        jobs.push(
+          fetchJson(`https://api.tvmaze.com/lookup/shows?imdb=${encodeURIComponent(imdbId)}`)
+            .then((show) => {
+              if (show?.id) {
+                const mapped = mapTvMazeShow(show, 'TVmaze (IMDb)');
+                mapped.externalIds = {
+                  imdb: show.externals?.imdb || imdbId,
+                  tvdb: show.externals?.thetvdb ? String(show.externals.thetvdb) : undefined,
+                };
+                mapped.language = String(show.language || '');
+                mapped.studio = show.network?.name || show.webChannel?.name || '';
+                pushUnique(mapped);
+              }
+            })
+            .catch(() => {})
+        );
+      }
+
+      if (tvdbId && /^\d+$/.test(tvdbId)) {
+        jobs.push(
+          fetchJson(`https://api.tvmaze.com/lookup/shows?thetvdb=${encodeURIComponent(tvdbId)}`)
+            .then((show) => {
+              if (show?.id) {
+                const mapped = mapTvMazeShow(show, 'TVmaze (TVDB)');
+                mapped.externalIds = {
+                  imdb: show.externals?.imdb || undefined,
+                  tvdb: String(tvdbId),
+                };
+                mapped.language = String(show.language || '');
+                mapped.studio = show.network?.name || show.webChannel?.name || '';
+                pushUnique(mapped);
+              }
+            })
+            .catch(() => {})
+        );
+      }
+
+      // 2) Optional server-side OMDb lookup by IMDb ID (provides IMDb + Rotten Tomatoes!)
+      const omdbKey = (process.env.OMDB_API_KEY || '').trim();
+      if (omdbKey && (imdbId || name)) {
+        const omdbUrl = imdbId
+          ? `https://www.omdbapi.com/?apikey=${encodeURIComponent(omdbKey)}&i=${encodeURIComponent(imdbId)}&plot=full`
+          : `https://www.omdbapi.com/?apikey=${encodeURIComponent(omdbKey)}&t=${encodeURIComponent(name)}${yearFilter ? `&y=${yearFilter}` : ''}&plot=full`;
+        jobs.push(
+          fetchJson(omdbUrl)
+            .then((d) => {
+              if (d && d.Response !== 'False' && d.Title) {
+                const rtRaw = Array.isArray(d.Ratings)
+                  ? d.Ratings.find((r: any) => String(r.Source).includes('Rotten Tomatoes'))?.Value
+                  : '';
+                const rtNum = rtRaw ? parseInt(String(rtRaw).replace('%', ''), 10) : null;
+                const imdbVal = d.imdbRating && d.imdbRating !== 'N/A' ? Number(d.imdbRating) : null;
+                pushUnique({
+                  id: String(d.imdbID || d.Title),
+                  provider: 'omdb',
+                  providerLabel: 'OMDb / IMDb',
+                  type: d.Type === 'series' ? 'TV' : 'Movie',
+                  title: String(d.Title),
+                  creator: String(d.Director && d.Director !== 'N/A' ? d.Director : d.Writer || ''),
+                  studio: String(d.Production && d.Production !== 'N/A' ? d.Production : ''),
+                  cast: String(d.Actors && d.Actors !== 'N/A' ? d.Actors : ''),
+                  language: String(d.Language && d.Language !== 'N/A' ? d.Language : ''),
+                  year: Number(String(d.Year || '').slice(0, 4)) || null,
+                  genre: String(d.Genre && d.Genre !== 'N/A' ? d.Genre : ''),
+                  description: String(d.Plot && d.Plot !== 'N/A' ? d.Plot : ''),
+                  poster: safeHttps(d.Poster && d.Poster !== 'N/A' ? d.Poster : ''),
+                  banner: safeHttps(d.Poster && d.Poster !== 'N/A' ? d.Poster : ''),
+                  totalUnits: d.totalSeasons ? Number(d.totalSeasons) : 1,
+                  progressUnit: d.Type === 'series' ? 'episodes' : 'custom',
+                  releaseDate: '',
+                  externalUrl: d.imdbID ? `https://www.imdb.com/title/${d.imdbID}/` : '',
+                  score: imdbVal,
+                  imdbRating: imdbVal,
+                  rottenTomatoes: Number.isFinite(rtNum) ? rtNum : null,
+                  externalIds: d.imdbID ? { imdb: String(d.imdbID) } : undefined,
+                });
+              }
+            })
+            .catch(() => {})
+        );
+      }
+
+      // 3) Optional server-side TMDB lookup by ID
+      const tmdbKey = (process.env.TMDB_API_KEY || '').trim();
+      if (tmdbKey && tmdbId && /^\d+$/.test(tmdbId)) {
+        const endpoint = type === 'TV' || type === 'Anime' ? 'tv' : 'movie';
+        jobs.push(
+          fetchJson(`https://api.themoviedb.org/3/${endpoint}/${tmdbId}?api_key=${encodeURIComponent(tmdbKey)}&append_to_response=credits`)
+            .then((m) => {
+              if (!m?.id) return;
+              const castList = asArray<any>(m.credits?.cast)
+                .slice(0, 6)
+                .map((c) => c.name)
+                .filter(Boolean)
+                .join(', ');
+              const studioList = asArray<any>(m.production_companies)
+                .slice(0, 3)
+                .map((p) => p.name)
+                .filter(Boolean)
+                .join(', ');
+              const poster = m.poster_path ? `https://image.tmdb.org/t/p/w780${m.poster_path}` : '';
+              const banner = m.backdrop_path ? `https://image.tmdb.org/t/p/w1280${m.backdrop_path}` : poster;
+              pushUnique({
+                id: String(m.id),
+                provider: 'tmdb',
+                providerLabel: 'TMDB',
+                type: endpoint === 'tv' ? 'TV' : 'Movie',
+                title: String(m.title || m.name || ''),
+                creator: studioList,
+                studio: studioList,
+                cast: castList,
+                language: String(m.original_language || '').toUpperCase(),
+                year: Number(String(m.release_date || m.first_air_date || '').slice(0, 4)) || null,
+                genre: asArray<any>(m.genres).map((g) => g.name).filter(Boolean).join(', '),
+                description: String(m.overview || ''),
+                poster,
+                banner,
+                totalUnits: endpoint === 'tv' ? m.number_of_episodes || null : 1,
+                progressUnit: endpoint === 'tv' ? 'episodes' : 'custom',
+                releaseDate: String(m.release_date || m.first_air_date || ''),
+                externalUrl: `https://www.themoviedb.org/${endpoint}/${m.id}`,
+                score: typeof m.vote_average === 'number' ? Number(m.vote_average.toFixed(1)) : null,
+                tmdbRating: typeof m.vote_average === 'number' ? Number(m.vote_average.toFixed(1)) : null,
+                externalIds: { tmdb: String(m.id), imdb: m.imdb_id || undefined },
+              });
+            })
+            .catch(() => {})
+        );
+      }
+
+      // 4) Direct AniList ID lookup (keyless!)
+      if (anilistId && /^\d+$/.test(anilistId)) {
+        const ql = `query ($id: Int) { Media(id: $id) { id type title { english romaji } description(asHtml: false) genres averageScore episodes chapters seasonYear coverImage { extraLarge large } bannerImage siteUrl studios(isMain: true) { nodes { name } } } }`;
+        jobs.push(
+          fetchJson('https://graphql.anilist.co', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: ql, variables: { id: Number(anilistId) } }),
+          })
+            .then((json) => {
+              const m = json?.data?.Media;
+              if (!m) return;
+              pushUnique({
+                id: String(m.id),
+                provider: 'anilist',
+                providerLabel: 'AniList',
+                type: m.type === 'MANGA' ? 'Manga' : 'Anime',
+                title: String(m.title?.english || m.title?.romaji || ''),
+                creator: m.studios?.nodes?.[0]?.name || '',
+                studio: m.studios?.nodes?.[0]?.name || '',
+                language: 'Japanese',
+                year: m.seasonYear || null,
+                genre: asArray<string>(m.genres).join(', '),
+                description: stripHtml(m.description).slice(0, 500),
+                poster: safeHttps(m.coverImage?.extraLarge || m.coverImage?.large || ''),
+                banner: safeHttps(m.bannerImage || m.coverImage?.extraLarge || ''),
+                totalUnits: m.episodes || m.chapters || null,
+                progressUnit: m.type === 'MANGA' ? 'chapters' : 'episodes',
+                releaseDate: m.seasonYear ? `${m.seasonYear}-01-01` : '',
+                externalUrl: safeHttps(m.siteUrl || ''),
+                score: typeof m.averageScore === 'number' ? Number((m.averageScore / 10).toFixed(1)) : null,
+                externalIds: { anilist: String(m.id) },
+              });
+            })
+            .catch(() => {})
+        );
+      }
+
+      // 5) Direct Kitsu ID lookup (keyless!)
+      if (kitsuId && /^\d+$/.test(kitsuId)) {
+        const endpoint = type === 'Manga' ? 'manga' : 'anime';
+        jobs.push(
+          fetchJson(`https://kitsu.io/api/edge/${endpoint}/${kitsuId}`)
+            .then((json) => {
+              const d = json?.data;
+              const a = d?.attributes;
+              if (!a) return;
+              pushUnique({
+                id: String(d.id),
+                provider: 'kitsu',
+                providerLabel: 'Kitsu',
+                type: endpoint === 'manga' ? 'Manga' : 'Anime',
+                title: String(a.canonicalTitle || a.titles?.en || ''),
+                creator: '',
+                year: Number(String(a.startDate || '').slice(0, 4)) || null,
+                genre: '',
+                description: stripHtml(a.synopsis).slice(0, 500),
+                poster: safeHttps(a.posterImage?.large || a.posterImage?.original || ''),
+                banner: safeHttps(a.coverImage?.large || a.posterImage?.large || ''),
+                totalUnits: a.episodeCount || a.chapterCount || null,
+                progressUnit: endpoint === 'manga' ? 'chapters' : 'episodes',
+                releaseDate: String(a.startDate || ''),
+                externalUrl: `https://kitsu.io/${endpoint}/${a.slug || d.id}`,
+                score: a.averageRating ? Number((Number(a.averageRating) / 10).toFixed(1)) : null,
+                externalIds: { kitsu: String(d.id) },
+              });
+            })
+            .catch(() => {})
+        );
+      }
+
+      // 6) Direct Steam App ID lookup (keyless!)
+      if (steamId && /^\d+$/.test(steamId)) {
+        jobs.push(
+          fetchJson(`https://store.steampowered.com/api/appdetails?appids=${steamId}&l=english`)
+            .then((json) => {
+              const entry = json?.[steamId]?.data;
+              if (!entry) return;
+              pushUnique({
+                id: String(steamId),
+                provider: 'steam',
+                providerLabel: 'Steam Store',
+                type: 'Game',
+                title: String(entry.name || ''),
+                creator: asArray<string>(entry.developers).join(', '),
+                studio: asArray<string>(entry.developers).join(', '),
+                language: stripHtml(entry.supported_languages).split(',')[0] || 'English',
+                year: Number(String(entry.release_date?.date || '').match(/\d{4}/)?.[0]) || null,
+                genre: asArray<any>(entry.genres).map((g) => g.description).slice(0, 4).join(', '),
+                description: stripHtml(entry.short_description).slice(0, 500),
+                poster: `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${steamId}/library_600x900_2x.jpg`,
+                banner: safeHttps(entry.header_image || entry.background_raw || ''),
+                totalUnits: null,
+                progressUnit: 'hours',
+                releaseDate: '',
+                externalUrl: `https://store.steampowered.com/app/${steamId}/`,
+                score: typeof entry.metacritic?.score === 'number' ? Number((entry.metacritic.score / 10).toFixed(1)) : null,
+                externalIds: { steam: String(steamId) },
+              });
+            })
+            .catch(() => {})
+        );
+      }
+
+      // 7) Federated multi-provider name search across Vastbound's catalog sources
+      if (name) {
+        jobs.push(
+          runCatalogQuery(type, name, 'search', 0, 24, false, 'all')
+            .then((data) => {
+              for (const r of data.results || []) {
+                if (yearFilter && r.year && Math.abs(r.year - yearFilter) > 1) continue;
+                pushUnique(r);
+              }
+            })
+            .catch(() => {})
+        );
+      }
+
+      await Promise.allSettled(jobs);
+
+      // Rank matches so exact name + matching year + artwork rise to top
+      out.sort((a, b) => {
+        const posterBonusA = a.poster ? 80 : 0;
+        const posterBonusB = b.poster ? 80 : 0;
+        const yearBonusA = yearFilter && a.year === yearFilter ? 140 : 0;
+        const yearBonusB = yearFilter && b.year === yearFilter ? 140 : 0;
+        const sa = (name ? scoreSmartMatch(name, a) : 100) + posterBonusA + yearBonusA;
+        const sb = (name ? scoreSmartMatch(name, b) : 100) + posterBonusB + yearBonusB;
+        return sb - sa;
+      });
+
+      res.json({ results: out.slice(0, 36), total: out.length });
+    } catch (err: any) {
+      res.status(502).json({ results: [], error: `Identify lookup failed (${err?.message || 'network error'}).` });
+    }
+  });
+
+  // --- Universal Live Playback / Reading / Playtime Webhook (Plex, Jellyfin, Kodi, Launchers, Scripts) ---
+  app.post('/api/tracking/scrobble', (req, res) => {
+    try {
+      const vaultId = normalizeVaultId(req.query.vault || req.body?.vaultId || 'main');
+      if (!vaultId) {
+        res.status(400).json({ error: 'Invalid vault identifier.' });
+        return;
+      }
+
+      const body = req.body || {};
+      const title = String(body.title || body.Name || body.itemTitle || '').trim().slice(0, 180);
+      if (!title) {
+        res.status(400).json({ error: 'Missing required field: title.' });
+        return;
+      }
+
+      const allowedTypes = new Set(['Movie', 'TV', 'Anime', 'Manga', 'Game', 'Book', 'Comic', 'Music', 'Podcast', 'Audiobook']);
+      const rawType = String(body.type || 'TV');
+      const mediaType = allowedTypes.has(rawType) ? rawType : 'TV';
+      const source = String(body.source || body.platform || 'Webhook').trim().slice(0, 60);
+      const actionRaw = String(body.state || body.event || 'watching').toLowerCase();
+      const playbackState =
+        actionRaw.includes('pause')
+          ? 'paused'
+          : actionRaw.includes('play') && mediaType === 'Game'
+            ? 'playing'
+            : actionRaw.includes('read')
+              ? 'reading'
+              : actionRaw.includes('listen')
+                ? 'listening'
+                : actionRaw.includes('stop') || actionRaw.includes('complete')
+                  ? 'idle'
+                  : 'watching';
+
+      const season = Number.isFinite(Number(body.season)) && Number(body.season) > 0 ? Math.floor(Number(body.season)) : null;
+      const episode = Number.isFinite(Number(body.episode)) && Number(body.episode) > 0 ? Math.floor(Number(body.episode)) : null;
+      const epPctRaw = body.episodeProgressPct ?? body.progressPct ?? body.progress;
+      const episodeProgressPct =
+        epPctRaw !== undefined && Number.isFinite(Number(epPctRaw))
+          ? Math.max(0, Math.min(100, Math.round(Number(epPctRaw))))
+          : null;
+      const hoursRaw = body.hoursPlayed ?? body.playtimeHours;
+      const hoursPlayed =
+        hoursRaw !== undefined && Number.isFinite(Number(hoursRaw)) && Number(hoursRaw) >= 0
+          ? Math.round(Number(hoursRaw) * 10) / 10
+          : null;
+      const markPrevSeasons = body.markPreviousSeasonsWatched !== false && season !== null && season > 1;
+      const isComplete = actionRaw.includes('complete') || (episodeProgressPct !== null && episodeProgressPct >= 95 && mediaType === 'Movie');
+
+      const vault: Record<string, any> = (readServerVault(vaultId) as Record<string, any> | null) || {
+        schemaVersion: 2,
+        updatedAt: new Date().toISOString(),
+        items: [],
+        events: [],
+        customRules: [],
+        settings: {},
+      };
+      const items: any[] = Array.isArray(vault.items) ? vault.items : [];
+      const normNeedle = normalizeTitleKey(title);
+      let existing = items.find((i) => normalizeTitleKey(i.title) === normNeedle);
+      const nowIso = new Date().toISOString();
+
+      if (existing) {
+        existing.trackingSource = source;
+        existing.platform = existing.platform || source;
+        existing.playbackState = playbackState;
+        existing.lastSyncedAt = nowIso;
+        existing.updatedAt = nowIso;
+        if (season !== null) existing.currentSeason = season;
+        if (episode !== null) existing.currentEpisode = episode;
+        if (episodeProgressPct !== null) existing.episodeProgressPct = episodeProgressPct;
+        if (markPrevSeasons && season !== null) {
+          const prev = Array.isArray(existing.seasonsWatched) ? existing.seasonsWatched : [];
+          const nextSet = new Set<number>(prev);
+          for (let s = 1; s < season; s++) nextSet.add(s);
+          existing.seasonsWatched = Array.from(nextSet).sort((a, b) => a - b);
+        }
+        if (hoursPlayed !== null) {
+          existing.hoursPlayed = hoursPlayed;
+          existing.progressCurrent = hoursPlayed;
+          if (existing.progressTotal && existing.progressTotal > 0) {
+            existing.progress = Math.max(0, Math.min(100, Math.round((hoursPlayed / existing.progressTotal) * 100)));
+          }
+        }
+        if (isComplete) {
+          existing.status = 'Completed';
+          existing.progress = 100;
+          existing.completedAt = existing.completedAt || nowIso;
+        } else if (existing.status === 'Planning' || existing.status === 'Backlog') {
+          existing.status = 'In progress';
+        }
+      } else {
+        const seasonsWatched =
+          markPrevSeasons && season !== null ? Array.from({ length: season - 1 }, (_, i) => i + 1) : [];
+        existing = {
+          id: `w_scrobble_${Date.now().toString(36)}`,
+          title,
+          type: mediaType,
+          status: isComplete ? 'Completed' : 'In progress',
+          genre: '',
+          creator: '',
+          year: Number(body.year) || null,
+          rating: null,
+          progress: isComplete ? 100 : episodeProgressPct ?? 0,
+          progressCurrent: hoursPlayed ?? episode ?? null,
+          progressTotal: mediaType === 'Movie' ? 1 : null,
+          progressUnit: mediaType === 'Game' ? 'hours' : mediaType === 'Book' ? 'pages' : 'episodes',
+          shelves: '',
+          tags: '',
+          favorite: false,
+          platform: source,
+          trackingSource: source,
+          playbackState,
+          currentSeason: season,
+          currentEpisode: episode,
+          episodeProgressPct,
+          seasonsWatched,
+          hoursPlayed,
+          lastSyncedAt: nowIso,
+          releaseDate: '',
+          note: '',
+          description: '',
+          poster: safeHttps(body.poster || ''),
+          banner: '',
+          provider: 'scrobble',
+          providerId: '',
+          externalUrl: '',
+          connections: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          completedAt: isComplete ? nowIso : '',
+        };
+        items.unshift(existing);
+        vault.items = items;
+      }
+
+      vault.updatedAt = nowIso;
+      writeServerVault(vault, vaultId);
+      res.json({ ok: true, vaultId, itemId: existing.id, title: existing.title, playbackState, lastSyncedAt: nowIso });
+    } catch (err: any) {
+      res.status(500).json({ error: `Could not process tracking event (${err?.message || 'error'}).` });
+    }
   });
 
   // --- Layer 3: Outbound Event Webhooks & Lifecycle Hooks ---

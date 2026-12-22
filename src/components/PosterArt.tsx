@@ -14,6 +14,8 @@ interface PosterArtProps {
   naturalAspect?: boolean;
   /** Load visible above-the-fold artwork eagerly with high fetch priority. */
   priority?: boolean;
+  /** Always invoked once intrinsic image dimensions load so parent Adaptive Bento grids can match the true orientation without cropping. */
+  onAspectDetected?: (ratio: number, width: number, height: number) => void;
 }
 
 const TYPE_GRADIENTS: Record<MediaType, [string, string]> = {
@@ -65,6 +67,7 @@ export const PosterArt: React.FC<PosterArtProps> = ({
   fit = 'cover',
   naturalAspect = false,
   priority = false,
+  onAspectDetected,
 }) => {
   const candidates = useMemo(() => {
     const out: string[] = [];
@@ -141,16 +144,22 @@ export const PosterArt: React.FC<PosterArtProps> = ({
               advanceFallback();
               return;
             }
-            if (naturalAspect && img.naturalWidth > 0 && img.naturalHeight > 0) {
-              setRatio(img.naturalWidth / img.naturalHeight);
+            const w = img.naturalWidth;
+            const h = img.naturalHeight;
+            if (w > 0 && h > 0) {
+              const detected = w / h;
+              if (naturalAspect) {
+                setRatio(detected);
+              }
+              onAspectDetected?.(detected, w, h);
             }
             setLoaded(true);
           }}
           onError={advanceFallback}
           className={`${
             naturalAspect && !clampedRatio ? 'w-full h-auto block' : 'h-full w-full'
-          } ${fit === 'contain' ? 'object-contain' : 'object-cover'} transition-[opacity,transform] duration-500 ease-out group-hover:scale-[1.035] ${
-            loaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.03]'
+          } ${fit === 'contain' ? 'object-contain' : 'object-cover'} transition-opacity duration-400 ease-out ${
+            loaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
         <div
