@@ -115,7 +115,7 @@ Every lookup runs server-side through Express (`server.ts`) with bounded in-memo
 ```bash
 # 1. Clone the repository
 git clone https://github.com/Atticmemories/Vastbound.git
-cd <your-repo>
+cd Vastbound
 
 # 2. Install dependencies
 npm install
