@@ -29,6 +29,7 @@ import {
   getBecauseYouLoved,
   getOverviewNarrative,
   getPickedForUniverse,
+  normalizeMatchTitle,
   type IdeaSuggestion,
 } from '../lib/core';
 import {
@@ -233,7 +234,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
     for (const idea of targets) {
       if (recPosters[idea.id]) continue;
-      const cacheKey = `vb-rec-poster:${idea.type}:${idea.title.toLowerCase()}`;
+      const cacheKey = `vb-rec-poster-v3:${idea.type}:${normalizeMatchTitle(idea.title)}:${idea.year || ''}`;
       try {
         const hit = sessionStorage.getItem(cacheKey);
         if (hit) {
@@ -254,25 +255,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       toFetch.map(async (idea) => {
         const params = new URLSearchParams({
           type: idea.type,
-          q: idea.title,
-          mode: 'search',
-          limit: '4',
-          coversOnly: '1',
+          title: idea.title,
+          year: idea.year ? String(idea.year) : '',
         });
-        const res = await fetch(`/api/catalog/search?${params.toString()}`);
+        const res = await fetch(`/api/catalog/poster?${params.toString()}`);
         if (!res.ok) return null;
         const json = await res.json();
-        const list: Array<{ title?: string; poster?: string; banner?: string }> = Array.isArray(json?.results)
-          ? json.results
-          : [];
-        const needle = idea.title.toLowerCase();
-        const match =
-          list.find((r) => String(r.title || '').toLowerCase() === needle && (r.poster || r.banner)) ||
-          list.find((r) => r.poster || r.banner);
-        const url = match?.poster || match?.banner || '';
+        const url = typeof json?.poster === 'string' ? json.poster : '';
         if (!url) return null;
         try {
-          sessionStorage.setItem(`vb-rec-poster:${idea.type}:${needle}`, url);
+          sessionStorage.setItem(
+            `vb-rec-poster-v3:${idea.type}:${normalizeMatchTitle(idea.title)}:${idea.year || ''}`,
+            url
+          );
         } catch {}
         return [idea.id, url] as const;
       })

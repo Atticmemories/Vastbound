@@ -151,8 +151,14 @@ export function installDemoShim() {
     if (p === '/api/catalog/details') return jsonResp({ demo: true });
 
     if (p === '/api/catalog/poster') {
-      const title = (parsed.searchParams.get('title') || '').toLowerCase();
-      const match = DEMO_FALLBACK_ITEMS.find((x) => x.title.toLowerCase() === title || x.title.toLowerCase().includes(title));
+      const title = (parsed.searchParams.get('title') || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const year = Number(parsed.searchParams.get('year')) || null;
+      const match = DEMO_FALLBACK_ITEMS.find((x) => {
+        const xNorm = x.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (xNorm !== title) return false;
+        if (year && x.year && Math.abs(x.year - year) >= 2) return false;
+        return true;
+      });
       return jsonResp({ poster: match?.poster || '', banner: match?.banner || '', candidates: match?.poster ? [match.poster] : [] });
     }
 

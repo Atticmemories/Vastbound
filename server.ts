@@ -154,7 +154,12 @@ function upgradeImdbArt(url: unknown): string {
 
 function normalizeTitleKey(title: string): string {
   return String(title || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’‘`]/g, "'")
+    .replace(/&/g, ' and ')
     .toLowerCase()
+    .replace(/\((?:19|20)\d{2}\)\s*$/g, '')
     .replace(/\([^)]*(unabridged|abridged|deluxe|remaster|edition|anniversary|soundtrack|vol\.?\s*\d+|original motion picture|directors? cut|extended)[^)]*\)/gi, '')
     .replace(/\[[^\]]*\]/g, '')
     .replace(/[-:–—]\s*(deluxe|special|expanded|collector'?s|complete|anniversary|remastered|original soundtrack).*$/gi, '')
@@ -4050,33 +4055,105 @@ async function startServer() {
     res.json({ playtimes: results });
   });
 
-  // --- Universal Multi-Candidate Poster Resolver (retries subtitle-stripped & fallback types, never gives up on 1 host) ---
+  // --- Universal Year- & Title-Strict Poster Resolver (never mixes sequels/wrong years) ---
   app.get('/api/catalog/poster', async (req, res) => {
     const rawType = String(req.query.type || 'Movie').trim();
     const title = String(req.query.title || '').trim().slice(0, 140);
     const yearNum = Number(req.query.year);
-    const year = Number.isFinite(yearNum) && yearNum > 1850 && yearNum < 2100 ? yearNum : null;
+    const year = Number.isFinite(yearNum) && yearNum > 1850 && yearNum < 2100 ? Math.round(yearNum) : null;
     if (!title) {
       res.json({ poster: '', banner: '', candidates: [] });
       return;
     }
-    const cacheKey = `poster-v2|${rawType}|${title.toLowerCase()}|${year || ''}`;
+    const cacheKey = `poster-v3|${rawType}|${normalizeTitleKey(title)}|${year || ''}`;
     const cached = getCached<{ poster: string; banner: string; candidates: string[] }>(cacheKey);
     if (cached) {
       res.json(cached);
       return;
     }
 
-    const collectFromResults = (list: CatalogResult[], out: string[], seen: Set<string>) => {
-      const needle = normalizeTitleKey(title);
-      const ranked = [...list].sort((a, b) => {
-        const aExact = normalizeTitleKey(a.title) === needle ? 2 : 0;
-        const bExact = normalizeTitleKey(b.title) === needle ? 2 : 0;
-        const aYear = year && a.year === year ? 1 : 0;
-        const bYear = year && b.year === year ? 1 : 0;
-        return bExact + bYear - (aExact + aYear);
-      });
-      for (const r of ranked) {
+    const needle = normalizeTitleKey(title);
+    const needleNoThe = needle.replace(/^the\s+/, '');
+    const needleTokens = needleNoThe.split(/\s+/).filter(Boolean);
+
+    const scoreCandidate = (candTitle: string, candYear: number | null | undefined): number => {
+      const cNorm = normalizeTitleKey(candTitle);
+      if (!cNorm) return -1;
+      const cNoThe = cNorm.replace(/^the\s+/, '');
+      const exactTitle = cNorm === needle || (needleNoThe.length >= 2 && cNoThe === needleNoThe);
+
+      // Compute year compatibility
+      const hasCandYear = typeof candYear === 'number' && Number.isFinite(candYear) && candYear > 1850 && candYear < 2100;
+      const yearDiff = year && hasCandYear ? Math.abs(Math.round(candYear) - year) : null;
+
+      // Hard-reject clear wrong-year entries (e.g. Spider-Man 2026 for Spider-Man 2001/2002)
+      if (yearDiff !== null && yearDiff >= 2) {
+        return -1;
+      }
+
+      if (exactTitle) {
+        if (yearDiff === 0) return 1000;
+        if (yearDiff === 1) return 850;
+        return 600;
+      }
+
+      // Reject sequel/subtitle expansions when the user asked for the base title
+      // (e.g. "Spider-Man: Brand New Day" or "Spider-Man Homecoming" for "Spider-Man")
+      const cTokens = cNoThe.split(/\s+/).filter(Boolean);
+      const isPrefixExpansion =
+        cTokens.length > needleTokens.length &&
+        needleTokens.length > 0 &&
+        needleTokens.every((t, idx) => cTokens[idx] === t);
+
+      if (isPrefixExpansion) {
+        // Only allow a subtitle expansion if the release year matches EXACTLY (e.g., query omitted subtitle like "Frieren" -> "Frieren: Beyond Journey's End" 2023)
+        if (year && yearDiff === 0) return 450;
+        if (!year && needleTokens.length >= 2) return 220;
+        return -1;
+      }
+
+      // Allow shorter base title match when query has a subtitle (e.g. "Dune: Part One" -> "Dune" with matching year)
+      const isQueryExpansion =
+        needleTokens.length > cTokens.length &&
+        cTokens.length >= 1 &&
+        cTokens.every((t, idx) => needleTokens[idx] === t);
+      if (isQueryExpansion && year && yearDiff !== null && yearDiff <= 1) {
+        return 350;
+      }
+
+      // Token overlap check for minor spelling/roman numeral variants (only with strong overlap)
+      const cSet = new Set(cTokens);
+      const overlap = needleTokens.filter((t) => cSet.has(t)).length;
+      const ratio = needleTokens.length > 0 ? overlap / Math.max(needleTokens.length, cTokens.length) : 0;
+      if (ratio >= 0.8 && needleTokens.length >= 2) {
+        if (yearDiff === 0) return 500;
+        if (yearDiff === 1) return 380;
+        if (!year) return 260;
+      }
+
+      return -1;
+    };
+
+    const collectFromResults = (
+      list: Array<{ title: string; year?: number | null; poster?: string; banner?: string }>,
+      bestScoreRef: { value: number },
+      out: string[],
+      seen: Set<string>
+    ) => {
+      const scored = list
+        .map((r) => ({ r, score: scoreCandidate(r.title, r.year) }))
+        .filter((x) => x.score > 0 && (x.r.poster || x.r.banner))
+        .sort((a, b) => b.score - a.score);
+
+      if (scored.length === 0) return;
+
+      const topScore = scored[0].score;
+      if (topScore > bestScoreRef.value) bestScoreRef.value = topScore;
+
+      // Only pull artwork from results matching the top tier (never pollute exact hits with weaker guesses)
+      const minAcceptable = topScore >= 800 ? 750 : topScore >= 600 ? 550 : Math.max(200, topScore - 100);
+      for (const { r, score } of scored) {
+        if (score < minAcceptable) break;
         for (const rawUrl of [r.poster, r.banner]) {
           const u = safeHttps(rawUrl || '');
           if (u && !seen.has(u)) {
@@ -4088,24 +4165,95 @@ async function startServer() {
       }
     };
 
+    const fetchImdbExactPoster = async (queryText: string): Promise<Array<{ title: string; year?: number | null; poster?: string; banner?: string }>> => {
+      try {
+        const clean = queryText.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        if (!clean) return [];
+        const first = clean[0] || 'a';
+        const data = await fetchJson(`https://v3.sg.media-imdb.com/suggestion/${encodeURIComponent(first)}/${encodeURIComponent(clean)}.json`);
+        const rows = Array.isArray(data?.d) ? data.d : [];
+        return rows
+          .filter((d: any) => {
+            const qid = String(d?.qid || '').toLowerCase();
+            if (rawType === 'Movie') return qid === 'movie' || qid === 'tvmovie' || qid === 'short' || qid === 'video' || !qid;
+            if (rawType === 'TV' || rawType === 'Anime') return qid.includes('tv') || qid === 'miniseries' || !qid;
+            if (rawType === 'Game') return qid.includes('game');
+            return true;
+          })
+          .map((d: any) => ({
+            title: String(d?.l || ''),
+            year: typeof d?.y === 'number' ? d.y : null,
+            poster: upgradeImdbArt(d?.i?.imageUrl),
+            banner: '',
+          }));
+      } catch {
+        return [];
+      }
+    };
+
     try {
       const candidates: string[] = [];
       const seen = new Set<string>();
-      const primary = await runCatalogQuery(rawType, title, 'search', 0, 10, true, 'all');
-      collectFromResults(Array.isArray(primary?.results) ? primary.results : [], candidates, seen);
+      const bestScoreRef = { value: -1 };
 
-      // Clean subtitle / curly punctuation retry when first query yields < 2 artwork candidates
+      // 1) Primary catalog search
+      const primary = await runCatalogQuery(rawType, title, 'search', 0, 12, true, 'all');
+      collectFromResults(Array.isArray(primary?.results) ? primary.results : [], bestScoreRef, candidates, seen);
+
+      // 2) Year-augmented search when release year is known and exact title+year hit wasn't found
+      if (year && bestScoreRef.value < 850) {
+        const yearQuery = await runCatalogQuery(rawType, `${title} ${year}`, 'search', 0, 10, true, 'all');
+        const nextCands: string[] = [];
+        const nextSeen = new Set<string>();
+        const prevBest = bestScoreRef.value;
+        collectFromResults(Array.isArray(yearQuery?.results) ? yearQuery.results : [], bestScoreRef, nextCands, nextSeen);
+        if (bestScoreRef.value > prevBest && nextCands.length > 0) {
+          candidates.splice(0, candidates.length, ...nextCands);
+          seen.clear();
+          nextCands.forEach((u) => seen.add(u));
+        } else if (candidates.length === 0 && nextCands.length > 0) {
+          nextCands.forEach((u) => {
+            if (!seen.has(u)) {
+              seen.add(u);
+              candidates.push(u);
+            }
+          });
+        }
+      }
+
+      // 3) Direct IMDb suggestion lookup for Movie / TV / Anime / Game when exact hit is still missing
+      if (['Movie', 'TV', 'Anime', 'Game'].includes(rawType) && bestScoreRef.value < 850) {
+        const imdbRows = await fetchImdbExactPoster(year ? `${title} ${year}` : title);
+        const imdbCands: string[] = [];
+        const imdbSeen = new Set<string>();
+        const prevBest = bestScoreRef.value;
+        collectFromResults(imdbRows, bestScoreRef, imdbCands, imdbSeen);
+        if (bestScoreRef.value > prevBest && imdbCands.length > 0) {
+          candidates.splice(0, candidates.length, ...imdbCands);
+          seen.clear();
+          imdbCands.forEach((u) => seen.add(u));
+        } else if (imdbCands.length > 0 && bestScoreRef.value === prevBest && candidates.length < 6) {
+          for (const u of imdbCands) {
+            if (!seen.has(u) && candidates.length < 6) {
+              seen.add(u);
+              candidates.push(u);
+            }
+          }
+        }
+      }
+
+      // 4) Subtitle-cleaned retry ONLY when we still have 0 verified matches
       const simplified = title
         .replace(/[’‘`]/g, "'")
         .split(/[:\-–—]/)[0]
         .replace(/\s+/g, ' ')
         .trim();
-      if (candidates.length < 2 && simplified && simplified.toLowerCase() !== title.toLowerCase()) {
-        const secondary = await runCatalogQuery(rawType, simplified, 'search', 0, 8, true, 'all');
-        collectFromResults(Array.isArray(secondary?.results) ? secondary.results : [], candidates, seen);
+      if (candidates.length === 0 && simplified && simplified.toLowerCase() !== title.toLowerCase()) {
+        const secondary = await runCatalogQuery(rawType, simplified, 'search', 0, 10, true, 'all');
+        collectFromResults(Array.isArray(secondary?.results) ? secondary.results : [], bestScoreRef, candidates, seen);
       }
 
-      // Cross-type fallback if still empty (e.g. Comic <-> Book <-> Manga, Movie <-> Anime/TV)
+      // 5) Cross-type fallback ONLY when still 0 matches (strict title+year gate still applies)
       if (candidates.length === 0) {
         const fallbackType =
           rawType === 'Comic'
@@ -4122,8 +4270,8 @@ async function startServer() {
                       ? 'Manga'
                       : '';
         if (fallbackType) {
-          const fb = await runCatalogQuery(fallbackType, simplified || title, 'search', 0, 6, true, 'all');
-          collectFromResults(Array.isArray(fb?.results) ? fb.results : [], candidates, seen);
+          const fb = await runCatalogQuery(fallbackType, title, 'search', 0, 8, true, 'all');
+          collectFromResults(Array.isArray(fb?.results) ? fb.results : [], bestScoreRef, candidates, seen);
         }
       }
 

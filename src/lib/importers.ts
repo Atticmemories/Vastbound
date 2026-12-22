@@ -1,9 +1,11 @@
-import { upsertWorld } from './core';
+import { findMatchingWorldItem, upsertWorld } from './core';
 import {
   MEDIA_STATUSES,
   MEDIA_TYPES,
+  PROGRESS_UNITS,
   type MediaStatus,
   type MediaType,
+  type ProgressUnit,
   type VastboundState,
   type WorldItem,
 } from '../types/vastbound';
@@ -24,6 +26,11 @@ export interface ParsedImportCandidate {
   releaseDate: string;
   provider: string;
   externalUrl: string;
+  providerId?: string;
+  poster?: string;
+  banner?: string;
+  externalIds?: WorldItem['externalIds'];
+  extra?: Partial<WorldItem>;
 }
 
 export interface ImportPreviewReport {
@@ -76,14 +83,49 @@ function normalizeStatus(raw: string): MediaStatus {
   if (!s) return 'Planning';
   const exact = MEDIA_STATUSES.find((m) => m.toLowerCase() === s);
   if (exact) return exact;
-  if (s.includes('complet') || s.includes('read') && !s.includes('to-read') && !s.includes('currently') || s.includes('finish') || s.includes('played') || s.includes('watched')) {
-    return 'Completed';
+  // Check planning / queue phrases BEFORE completed/in-progress so "reading list" or "to-read" never becomes "Completed"
+  if (
+    s.includes('to-read') ||
+    s.includes('to read') ||
+    s.includes('reading list') ||
+    s.includes('want to') ||
+    s.includes('plan to') ||
+    s.includes('watchlist') ||
+    s.includes('watch list') ||
+    s.includes('listen list') ||
+    s.includes('wishlist') ||
+    s.includes('backlog') ||
+    s === 'planning' ||
+    s === 'ptw' ||
+    s === 'ptr'
+  ) {
+    return 'Planning';
   }
-  if (s.includes('watch') || s.includes('play') || s.includes('currently') || s.includes('progress') || s.includes('reading')) {
+  if (s.includes('drop') || s.includes('abandon') || s === 'dnf') return 'Dropped';
+  if (s.includes('hold') || s.includes('pause') || s.includes('hiatus')) return 'Paused';
+  if (
+    s.includes('currently') ||
+    s.includes('watching') ||
+    s.includes('playing') ||
+    s.includes('reading') ||
+    s.includes('listening') ||
+    s.includes('progress') ||
+    s === 'current' ||
+    s === 'active'
+  ) {
     return 'In progress';
   }
-  if (s.includes('hold') || s.includes('pause')) return 'Paused';
-  if (s.includes('drop') || s.includes('abandon')) return 'Dropped';
+  if (
+    s.includes('complet') ||
+    s.includes('finish') ||
+    s.includes('watched') ||
+    s.includes('played') ||
+    s.includes('listened') ||
+    s === 'read' ||
+    s === 'done'
+  ) {
+    return 'Completed';
+  }
   return 'Planning';
 }
 
@@ -159,6 +201,154 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
   const parsed = JSON.parse(text);
   const candidates: ParsedImportCandidate[] = [];
 
+  // Vastbound self-export / full backup JSON ({ kind: 'vastbound-full-backup', state: { items } } OR { state: { items } } OR { vault: { items } } OR Vastbound-shaped items array)
+  const vbItems: any[] | null =
+    parsed?.kind === 'vastbound-full-backup' && Array.isArray(parsed?.state?.items)
+      ? parsed.state.items
+      : Array.isArray(parsed?.state?.items)
+        ? parsed.state.items
+        : Array.isArray(parsed?.vault?.items)
+          ? parsed.vault.items
+          : Array.isArray(parsed?.items) &&
+              parsed.items.some(
+                (r: any) =>
+                  r &&
+                  typeof r.title === 'string' &&
+                  ('progressUnit' in r ||
+                    'providerId' in r ||
+                    'hallOfFame' in r ||
+                    'rubricScores' in r ||
+                    'shelves' in r ||
+                    'externalIds' in r)
+              )
+            ? parsed.items
+            : Array.isArray(parsed) &&
+                parsed.some(
+                  (r: any) =>
+                    r &&
+                    typeof r.title === 'string' &&
+                    ('progressUnit' in r ||
+                      'providerId' in r ||
+                      'hallOfFame' in r ||
+                      'rubricScores' in r ||
+                      'externalIds' in r)
+                )
+              ? parsed
+              : null;
+
+  if (vbItems) {
+    for (const row of vbItems) {
+      const title = String(row?.title || '').trim();
+      if (!title) continue;
+      const type = normalizeType(String(row?.type || 'Movie'), 'Movie');
+      const status = normalizeStatus(String(row?.status || 'Planning'));
+      const rawYear = Number(row?.year);
+      const year = Number.isFinite(rawYear) && rawYear > 1800 && rawYear < 2100 ? Math.round(rawYear) : null;
+      const rawRating = row?.rating !== null && row?.rating !== undefined && row?.rating !== '' ? Number(row.rating) : NaN;
+      const rating = Number.isFinite(rawRating) ? Math.max(0, Math.min(10, Number(rawRating.toFixed(1)))) : null;
+      const progressCurrent =
+        row?.progressCurrent !== null && row?.progressCurrent !== undefined && !Number.isNaN(Number(row.progressCurrent))
+          ? Number(row.progressCurrent)
+          : null;
+      const progressTotal =
+        row?.progressTotal !== null && row?.progressTotal !== undefined && Number(row.progressTotal) > 0
+          ? Number(row.progressTotal)
+          : null;
+      const unit = PROGRESS_UNITS.find((u) => u.toLowerCase() === String(row?.progressUnit || '').toLowerCase()) as
+        | ProgressUnit
+        | undefined;
+      candidates.push({
+        title,
+        type,
+        status,
+        creator: String(row?.creator || ''),
+        year,
+        rating,
+        progress: status === 'Completed' ? 100 : Math.max(0, Math.min(100, Math.round(Number(row?.progress) || 0))),
+        progressCurrent,
+        progressTotal,
+        genre: String(row?.genre || ''),
+        shelves: String(row?.shelves || ''),
+        note: String(row?.note || ''),
+        releaseDate: String(row?.releaseDate || ''),
+        provider: String(row?.provider || 'manual'),
+        providerId: String(row?.providerId || ''),
+        externalUrl: String(row?.externalUrl || ''),
+        poster: typeof row?.poster === 'string' ? row.poster : '',
+        banner: typeof row?.banner === 'string' ? row.banner : '',
+        externalIds: row?.externalIds && typeof row.externalIds === 'object' ? row.externalIds : undefined,
+        extra: {
+          tags: String(row?.tags || ''),
+          favorite: Boolean(row?.favorite),
+          hallOfFame: Boolean(row?.hallOfFame),
+          withWho: String(row?.withWho || ''),
+          eraId: String(row?.eraId || ''),
+          watchFormat: String(row?.watchFormat || ''),
+          versionTag: String(row?.versionTag || ''),
+          platform: String(row?.platform || ''),
+          studio: String(row?.studio || ''),
+          cast: String(row?.cast || ''),
+          language: String(row?.language || ''),
+          imdbRating:
+            row?.imdbRating !== null && row?.imdbRating !== undefined && Number.isFinite(Number(row.imdbRating))
+              ? Number(row.imdbRating)
+              : null,
+          rottenTomatoes:
+            row?.rottenTomatoes !== null &&
+            row?.rottenTomatoes !== undefined &&
+            Number.isFinite(Number(row.rottenTomatoes))
+              ? Number(row.rottenTomatoes)
+              : null,
+          tmdbRating:
+            row?.tmdbRating !== null && row?.tmdbRating !== undefined && Number.isFinite(Number(row.tmdbRating))
+              ? Number(row.tmdbRating)
+              : null,
+          runtimeMinutes:
+            row?.runtimeMinutes !== null && row?.runtimeMinutes !== undefined && Number(row.runtimeMinutes) > 0
+              ? Math.round(Number(row.runtimeMinutes))
+              : null,
+          watchContext: row?.watchContext,
+          dropReason: String(row?.dropReason || ''),
+          spoilerShield: Boolean(row?.spoilerShield),
+          isPrivate: Boolean(row?.isPrivate),
+          description: String(row?.description || ''),
+          moods: Array.isArray(row?.moods) ? row.moods.map(String) : undefined,
+          memorableQuote: String(row?.memorableQuote || ''),
+          rubricScores: row?.rubricScores && typeof row.rubricScores === 'object' ? row.rubricScores : undefined,
+          progressUnit: unit,
+          completedUnits: Array.isArray(row?.completedUnits) ? row.completedUnits.map(Number) : undefined,
+          revisits: Array.isArray(row?.revisits) ? row.revisits : undefined,
+          scrapbook: Array.isArray(row?.scrapbook) ? row.scrapbook : undefined,
+          trackingSource: String(row?.trackingSource || ''),
+          playbackState: row?.playbackState,
+          currentSeason:
+            row?.currentSeason !== null && row?.currentSeason !== undefined && Number.isFinite(Number(row.currentSeason))
+              ? Number(row.currentSeason)
+              : null,
+          currentEpisode:
+            row?.currentEpisode !== null &&
+            row?.currentEpisode !== undefined &&
+            Number.isFinite(Number(row.currentEpisode))
+              ? Number(row.currentEpisode)
+              : null,
+          episodeProgressPct:
+            row?.episodeProgressPct !== null &&
+            row?.episodeProgressPct !== undefined &&
+            Number.isFinite(Number(row.episodeProgressPct))
+              ? Number(row.episodeProgressPct)
+              : null,
+          seasonsWatched: Array.isArray(row?.seasonsWatched) ? row.seasonsWatched.map(Number) : undefined,
+          hoursPlayed:
+            row?.hoursPlayed !== null && row?.hoursPlayed !== undefined && Number.isFinite(Number(row.hoursPlayed))
+              ? Number(row.hoursPlayed)
+              : null,
+          lastSyncedAt: String(row?.lastSyncedAt || ''),
+        },
+      });
+    }
+    return { sourceLabel: 'Vastbound JSON Library Export', candidates };
+  }
+
   // AniList JSON export (lists -> entries)
   if (Array.isArray(parsed?.lists) || Array.isArray(parsed?.data?.MediaListCollection?.lists)) {
     const lists = parsed.lists || parsed.data.MediaListCollection.lists;
@@ -173,6 +363,7 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
         const cur = Number(entry.progress) || 0;
         const rawScore = Number(entry.score) || 0;
         const rating = rawScore > 10 ? scaleRatingToTen(String(rawScore), 100) : scaleRatingToTen(String(rawScore), 10);
+        const mediaId = media?.id ? String(media.id) : '';
         candidates.push({
           title: String(title),
           type,
@@ -187,7 +378,11 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
           shelves: 'AniList Import',
           note: String(entry.notes || ''),
           releaseDate: '',
-          provider: 'anilist-import',
+          provider: mediaId ? 'anilist' : 'anilist-import',
+          providerId: mediaId || undefined,
+          poster: media?.coverImage?.extraLarge || media?.coverImage?.large || '',
+          banner: media?.bannerImage || '',
+          externalIds: mediaId ? { anilist: mediaId } : undefined,
           externalUrl: String(media?.siteUrl || ''),
         });
       }
@@ -223,6 +418,13 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
         note: '',
         releaseDate: media?.year ? `${media.year}-01-01` : '',
         provider: 'trakt-import',
+        externalIds:
+          media?.ids?.imdb || media?.ids?.tmdb
+            ? {
+                ...(media.ids.imdb ? { imdb: String(media.ids.imdb) } : {}),
+                ...(media.ids.tmdb ? { tmdb: String(media.ids.tmdb) } : {}),
+              }
+            : undefined,
         externalUrl: media?.ids?.slug
           ? `https://trakt.tv/${type === 'TV' ? 'shows' : 'movies'}/${media.ids.slug}`
           : '',
@@ -267,6 +469,8 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
         note: mins > 0 ? `Imported from Steam (${Math.round(mins / 60)}h played)` : 'Imported from Steam',
         releaseDate: '',
         provider: 'steam',
+        providerId: g?.appid ? String(g.appid) : undefined,
+        externalIds: g?.appid ? { steam: String(g.appid) } : undefined,
         externalUrl: g?.appid ? `https://store.steampowered.com/app/${g.appid}/` : '',
       });
     }
@@ -334,6 +538,13 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
           note: '',
           releaseDate: media?.year ? `${media.year}-01-01` : '',
           provider: 'simkl-import',
+          externalIds:
+            media?.ids?.imdb || media?.ids?.tmdb
+              ? {
+                  ...(media.ids.imdb ? { imdb: String(media.ids.imdb) } : {}),
+                  ...(media.ids.tmdb ? { tmdb: String(media.ids.tmdb) } : {}),
+                }
+              : undefined,
           externalUrl: '',
         });
       }
@@ -382,10 +593,14 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
       genre: Array.isArray(row?.genres || row?.Genres)
         ? (row.genres || row.Genres).slice(0, 3).join(', ')
         : String(row?.genre || ''),
-      shelves: looksPlaynite ? 'Playnite Import' : 'JSON Import',
+      shelves: String(row?.shelves || (looksPlaynite ? 'Playnite Import' : 'JSON Import')),
       note: String(row?.notes || row?.note || row?.Notes || ''),
       releaseDate: String(row?.release_date || row?.releaseDate || ''),
-      provider: looksPlaynite ? 'playnite-import' : 'json-import',
+      provider: String(row?.provider || (looksPlaynite ? 'playnite-import' : 'json-import')),
+      providerId: row?.providerId ? String(row.providerId) : undefined,
+      poster: typeof row?.poster === 'string' ? row.poster : typeof row?.image === 'string' ? row.image : '',
+      banner: typeof row?.banner === 'string' ? row.banner : '',
+      externalIds: row?.externalIds && typeof row.externalIds === 'object' ? row.externalIds : undefined,
       externalUrl: String(row?.url || row?.externalUrl || ''),
     });
   }
@@ -442,18 +657,21 @@ function parseSmartCsv(text: string): { sourceLabel: string; candidates: ParsedI
     if (isLetterboxd) {
       const rating = scaleRatingToTen(col(r, ['rating']), 5);
       const year = Number(col(r, ['year'])) || null;
+      const watchedDate = col(r, ['watched date']);
+      const hasRatingCol = has('rating');
+      const status: MediaStatus = watchedDate || rating !== null || hasRatingCol ? 'Completed' : 'Planning';
       candidates.push({
         title,
         type: 'Movie',
-        status: 'Completed',
+        status,
         creator: '',
         year,
         rating,
-        progress: 100,
-        progressCurrent: 1,
+        progress: status === 'Completed' ? 100 : 0,
+        progressCurrent: status === 'Completed' ? 1 : 0,
         progressTotal: 1,
         genre: '',
-        shelves: 'Letterboxd Import',
+        shelves: status === 'Completed' ? 'Letterboxd Import' : 'Letterboxd Watchlist',
         note: col(r, ['review', 'tags']),
         releaseDate: year ? `${year}-01-01` : '',
         provider: 'letterboxd',
@@ -463,6 +681,7 @@ function parseSmartCsv(text: string): { sourceLabel: string; candidates: ParsedI
     }
 
     if (isImdb) {
+      const imdbId = col(r, ['const']);
       const type = normalizeType(col(r, ['title type']), 'Movie');
       const rawRating = col(r, ['your rating', 'rating']);
       const rating = scaleRatingToTen(rawRating, 10);
@@ -482,8 +701,10 @@ function parseSmartCsv(text: string): { sourceLabel: string; candidates: ParsedI
         shelves: 'IMDb Import',
         note: '',
         releaseDate: col(r, ['release date']) || (year ? `${year}-01-01` : ''),
-        provider: 'imdb-import',
-        externalUrl: col(r, ['url']),
+        provider: imdbId ? 'imdb' : 'imdb-import',
+        providerId: imdbId || undefined,
+        externalIds: imdbId ? { imdb: imdbId } : undefined,
+        externalUrl: col(r, ['url']) || (imdbId ? `https://www.imdb.com/title/${imdbId}/` : ''),
       });
       continue;
     }
@@ -555,6 +776,8 @@ function parseSmartCsv(text: string): { sourceLabel: string; candidates: ParsedI
         note: hours > 0 ? `${hours}h played` : '',
         releaseDate: '',
         provider: 'steam',
+        providerId: appId || undefined,
+        externalIds: appId ? { steam: appId } : undefined,
         externalUrl: appId ? `https://store.steampowered.com/app/${appId}/` : '',
       });
       continue;
@@ -640,6 +863,10 @@ function parseSmartCsv(text: string): { sourceLabel: string; candidates: ParsedI
     const type = normalizeType(col(r, ['type', 'media_type', 'category']), 'Movie');
     const status = normalizeStatus(col(r, ['status', 'state']));
     const rating = scaleRatingToTen(col(r, ['rating', 'score']), 10);
+    const curRaw = col(r, ['progress current', 'progress_current']);
+    const totRaw = col(r, ['progress total', 'progress_total']);
+    const unitRaw = col(r, ['progress unit', 'progress_unit']);
+    const unit = PROGRESS_UNITS.find((u) => u.toLowerCase() === unitRaw.toLowerCase()) as ProgressUnit | undefined;
     candidates.push({
       title,
       type,
@@ -648,14 +875,21 @@ function parseSmartCsv(text: string): { sourceLabel: string; candidates: ParsedI
       year: Number(col(r, ['year'])) || null,
       rating,
       progress: status === 'Completed' ? 100 : Number(col(r, ['progress', 'percent'])) || 0,
-      progressCurrent: null,
-      progressTotal: null,
+      progressCurrent: curRaw && !Number.isNaN(Number(curRaw)) ? Number(curRaw) : null,
+      progressTotal: totRaw && Number(totRaw) > 0 ? Number(totRaw) : null,
       genre: col(r, ['genre', 'genres']),
       shelves: col(r, ['shelves', 'lists']) || 'CSV Import',
       note: col(r, ['notes', 'note', 'review']),
       releaseDate: col(r, ['release date', 'release_date']),
       provider: 'csv-import',
+      poster: col(r, ['poster', 'cover', 'image']),
+      banner: col(r, ['banner']),
       externalUrl: '',
+      extra: {
+        tags: col(r, ['tags']) || undefined,
+        favorite: col(r, ['favorite', 'favourite']).toLowerCase() === 'true' ? true : undefined,
+        progressUnit: unit,
+      },
     });
   }
 
@@ -726,11 +960,18 @@ export function previewSmartImport(state: VastboundState, fileName: string, rawT
       };
     }
 
-    const existingKeys = new Set(state.items.map((i) => `${i.title.toLowerCase()}|${i.type}`));
     let newCount = 0;
     let mergeCount = 0;
     for (const c of parsed.candidates) {
-      if (existingKeys.has(`${c.title.toLowerCase()}|${c.type}`)) mergeCount++;
+      const existing = findMatchingWorldItem(state.items, {
+        title: c.title,
+        type: c.type,
+        year: c.year,
+        provider: c.provider,
+        providerId: c.providerId,
+        externalIds: c.externalIds,
+      });
+      if (existing) mergeCount++;
       else newCount++;
     }
 
@@ -759,15 +1000,21 @@ export function commitSmartImport(
   let added = 0;
   let merged = 0;
 
-  const byKey = new Map<string, WorldItem>();
-  for (const item of state.items) {
-    byKey.set(`${item.title.toLowerCase()}|${item.type}`, item);
-  }
-
   for (const c of candidates) {
-    const key = `${c.title.toLowerCase()}|${c.type}`;
-    const existing = byKey.get(key);
+    const existing = findMatchingWorldItem(next.items, {
+      title: c.title,
+      type: c.type,
+      year: c.year,
+      provider: c.provider,
+      providerId: c.providerId,
+      externalIds: c.externalIds,
+    });
+    const mergedExternalIds =
+      existing?.externalIds || c.externalIds
+        ? { ...(existing?.externalIds || {}), ...(c.externalIds || {}) }
+        : undefined;
     const res = upsertWorld(next, {
+      ...(c.extra || {}),
       id: existing?.id,
       title: c.title,
       type: c.type,
@@ -780,17 +1027,23 @@ export function commitSmartImport(
       progressTotal: c.progressTotal ?? existing?.progressTotal,
       genre: c.genre || existing?.genre,
       shelves: existing?.shelves
-        ? existing.shelves.toLowerCase().includes(c.shelves.toLowerCase())
-          ? existing.shelves
-          : `${existing.shelves}, ${c.shelves}`
+        ? c.shelves && !existing.shelves.toLowerCase().includes(c.shelves.toLowerCase())
+          ? `${existing.shelves}, ${c.shelves}`
+          : existing.shelves
         : c.shelves,
       note: c.note || existing?.note,
       releaseDate: c.releaseDate || existing?.releaseDate,
-      provider: existing?.provider || c.provider,
+      poster: existing?.poster || c.poster || '',
+      banner: existing?.banner || c.banner || '',
+      provider: existing?.provider && existing.provider !== 'manual' ? existing.provider : c.provider || 'manual',
+      providerId: existing?.providerId || c.providerId || '',
+      externalIds: mergedExternalIds,
       externalUrl: c.externalUrl || existing?.externalUrl,
+      tags: c.extra?.tags || existing?.tags,
+      favorite: c.extra?.favorite ?? existing?.favorite,
+      progressUnit: c.extra?.progressUnit || existing?.progressUnit,
     });
     next = res.state;
-    byKey.set(key, res.item);
     if (res.isNew) added++;
     else merged++;
   }

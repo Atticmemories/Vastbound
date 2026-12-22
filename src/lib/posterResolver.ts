@@ -5,8 +5,8 @@ interface CacheEntry {
   at: number;
 }
 
-const STORAGE_KEY = 'vb-poster-cache-v2';
-const LEGACY_KEYS = ['vb-poster-cache-v1'];
+const STORAGE_KEY = 'vb-poster-cache-v3';
+const LEGACY_KEYS = ['vb-poster-cache-v1', 'vb-poster-cache-v2'];
 const HIT_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days for verified artwork lists
 const RETRY_COOLDOWN_MS = 1000 * 15; // 15 seconds in-memory only for misses (never persisted!)
 const MAX_CACHE_ENTRIES = 450;

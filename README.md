@@ -257,6 +257,55 @@ docker run -d \
 | **Stop container** *(keeps data)* | `docker compose down` |
 | **Back up your vault** | `cp -r ./vastbound-data ./vastbound-backup-$(date +%F)` |
 
+### Updating Your Docker Setup
+
+**Docker does not update automatically.** Because Vastbound currently builds locally from source (`build: .` in `docker-compose.yml` — no prebuilt registry image is pushed yet), tools like Watchtower won't auto-update it. Instead, pull the latest code and rebuild whenever you want a new version. Your vault lives in `./vastbound-data/` on the host, so rebuilding **keeps all of your data intact**.
+
+**If you used Docker Compose:**
+
+```bash
+cd Vastbound
+
+# (Recommended) Quick backup of your vault before updating
+cp -r ./vastbound-data ./vastbound-backup-$(date +%F)
+
+# Pull latest changes, rebuild the image, and recreate the container
+git pull
+docker compose up -d --build
+
+# Optional: remove old superseded image layers to free disk space
+docker image prune -f
+```
+
+> If you edited `docker-compose.yml` directly (for example, changing the port or `TZ`) and `git pull` reports local changes, run `git stash && git pull && git stash pop`, or keep custom settings in an untracked `docker-compose.override.yml`.
+
+**If you used plain `docker build` & `docker run`:**
+
+```bash
+cd Vastbound
+cp -r ./vastbound-data ./vastbound-backup-$(date +%F)
+
+git pull
+docker build -t vastbound .
+docker stop vastbound && docker rm vastbound
+docker run -d \
+  --name vastbound \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -v "$(pwd)/vastbound-data:/app/.vastbound-data" \
+  -e TZ=UTC \
+  vastbound
+```
+
+**Verify after updating:**
+
+```bash
+docker compose ps   # or: docker ps --filter name=vastbound
+curl http://localhost:3000/api/health
+```
+
+*(Note: After updating, hard-refresh your browser once if you still see cached frontend assets.)*
+
 ### Tips for Home-Server Setups
 
 - **Change the port:** Replace `"3000:3000"` in `docker-compose.yml` with e.g. `"8080:3000"` to serve on `http://localhost:8080`.

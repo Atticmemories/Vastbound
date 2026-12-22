@@ -20,6 +20,7 @@ import {
   type PosterLayoutStyle,
   type VastboundState,
 } from '../types/vastbound';
+import { buildOwnedMatchIndex, isCatalogResultOwned } from '../lib/core';
 import { PosterArt } from './PosterArt';
 import { AddStatusMenu } from './AddStatusMenu';
 import { HoverPreviewCard } from './HoverPreviewCard';
@@ -253,19 +254,11 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   const batchLimit = batchRows * colsBaseline;
   const isSquare = SQUARE_TYPES.has(activeType);
 
-  const ownedKeys = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of state.items) {
-      set.add(`${item.type}:${item.title.toLowerCase()}`);
-      if (item.provider && item.providerId) set.add(`${item.provider}:${item.providerId}`);
-    }
-    return set;
-  }, [state.items]);
+  const ownedIndex = useMemo(() => buildOwnedMatchIndex(state.items), [state.items]);
 
   const isOwned = useCallback(
-    (r: CatalogResult) =>
-      ownedKeys.has(`${r.provider}:${r.id}`) || ownedKeys.has(`${r.type}:${r.title.toLowerCase()}`),
-    [ownedKeys]
+    (r: CatalogResult) => isCatalogResultOwned(r, ownedIndex),
+    [ownedIndex]
   );
 
   const fetchCatalog = useCallback(

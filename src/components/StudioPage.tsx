@@ -1740,8 +1740,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             <FileUp className="h-5 w-5 text-[var(--vb-accent)]" /> Zero-Friction Smart Importers
           </h2>
           <p className="mt-1 text-xs text-[var(--vb-muted)]">
-            Drop an export from <strong>Letterboxd</strong>, <strong>IMDb</strong>, <strong>Trakt</strong>,{' '}
-            <strong>Simkl</strong>, <strong>Goodreads</strong>, <strong>The StoryGraph</strong>,{' '}
+            Drop an export from <strong>Vastbound JSON / CSV</strong>, <strong>Letterboxd</strong>, <strong>IMDb</strong>,{' '}
+            <strong>Trakt</strong>, <strong>Simkl</strong>, <strong>Goodreads</strong>, <strong>The StoryGraph</strong>,{' '}
             <strong>Backloggd / HLTB</strong>, <strong>Steam JSON/CSV</strong>, <strong>Playnite JSON</strong>,{' '}
             <strong>MyAnimeList XML</strong>, <strong>AniList JSON</strong>, <strong>Tachiyomi / Mihon Backup</strong>,{' '}
             <strong>Comic CSV</strong>, <strong>Spotify / Last.fm CSV</strong>, <strong>Yamtrack JSON</strong>, or a{' '}

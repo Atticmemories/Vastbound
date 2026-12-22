@@ -2668,6 +2668,135 @@ export function evaluateAchievements(state: VastboundState): AchievementResult[]
   return [...builtIn, ...customResults];
 }
 
+// --- Shared Canonical Title / Year / External-ID Matching (Discover ↔ Imports ↔ Dedupe) ---
+
+export function normalizeMatchTitle(title: string): string {
+  return String(title || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’‘`]/g, "'")
+    .replace(/&/g, ' and ')
+    .toLowerCase()
+    .replace(/\((?:19|20)\d{2}\)\s*$/g, '')
+    .replace(/\([^)]*(unabridged|abridged|deluxe|remaster|edition|anniversary|soundtrack|vol\.?\s*\d+|original motion picture|directors? cut|extended)[^)]*\)/gi, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/[-:–—]\s*(deluxe|special|expanded|collector'?s|complete|anniversary|remastered|original soundtrack).*$/gi, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function normalizeMatchTitleNoArticle(title: string): string {
+  return normalizeMatchTitle(title).replace(/^the\s+/, '');
+}
+
+export function buildOwnedMatchIndex(items: WorldItem[]): {
+  ids: Set<string>;
+  titleYears: Map<string, Array<number | null>>;
+} {
+  const ids = new Set<string>();
+  const titleYears = new Map<string, Array<number | null>>();
+  const pushTitleYear = (key: string, year: number | null) => {
+    if (!key) return;
+    const arr = titleYears.get(key);
+    if (arr) arr.push(year);
+    else titleYears.set(key, [year]);
+  };
+  for (const item of items) {
+    if (item.provider && item.providerId) {
+      ids.add(`${item.provider.toLowerCase()}:${String(item.providerId).toLowerCase()}`);
+    }
+    if (item.externalIds && typeof item.externalIds === 'object') {
+      for (const [k, v] of Object.entries(item.externalIds)) {
+        if (v) ids.add(`ext:${k.toLowerCase()}:${String(v).toLowerCase()}`);
+      }
+    }
+    const norm = normalizeMatchTitle(item.title);
+    const noArt = normalizeMatchTitleNoArticle(item.title);
+    const yr = typeof item.year === 'number' && Number.isFinite(item.year) ? item.year : null;
+    if (norm) pushTitleYear(`${item.type}:${norm}`, yr);
+    if (noArt && noArt !== norm) pushTitleYear(`${item.type}:${noArt}`, yr);
+  }
+  return { ids, titleYears };
+}
+
+export function isCatalogResultOwned(
+  candidate: {
+    id?: string;
+    provider?: string;
+    type: MediaType;
+    title: string;
+    year?: number | null;
+    externalIds?: WorldItem['externalIds'];
+  },
+  index: ReturnType<typeof buildOwnedMatchIndex>
+): boolean {
+  if (candidate.provider && candidate.id) {
+    if (index.ids.has(`${candidate.provider.toLowerCase()}:${String(candidate.id).toLowerCase()}`)) {
+      return true;
+    }
+  }
+  if (candidate.externalIds && typeof candidate.externalIds === 'object') {
+    for (const [k, v] of Object.entries(candidate.externalIds)) {
+      if (v && index.ids.has(`ext:${k.toLowerCase()}:${String(v).toLowerCase()}`)) return true;
+    }
+  }
+  const candYear = typeof candidate.year === 'number' && Number.isFinite(candidate.year) ? candidate.year : null;
+  const checkKey = (key: string): boolean => {
+    const years = index.titleYears.get(key);
+    if (!years || years.length === 0) return false;
+    // If either side lacks a year, treat title+type match as owned.
+    // If both sides have years, require within ±1 year so remakes (e.g. Dune 1984 vs 2021) stay distinct.
+    return years.some((y) => y === null || candYear === null || Math.abs(y - candYear) <= 1);
+  };
+  const norm = normalizeMatchTitle(candidate.title);
+  if (norm && checkKey(`${candidate.type}:${norm}`)) return true;
+  const noArt = normalizeMatchTitleNoArticle(candidate.title);
+  if (noArt && noArt !== norm && checkKey(`${candidate.type}:${noArt}`)) return true;
+  return false;
+}
+
+export function findMatchingWorldItem(
+  items: WorldItem[],
+  candidate: {
+    type: MediaType;
+    title: string;
+    year?: number | null;
+    provider?: string;
+    providerId?: string;
+    externalIds?: WorldItem['externalIds'];
+  }
+): WorldItem | undefined {
+  if (candidate.provider && candidate.providerId) {
+    const pLower = candidate.provider.toLowerCase();
+    const pidLower = String(candidate.providerId).toLowerCase();
+    const byPid = items.find(
+      (i) => i.provider?.toLowerCase() === pLower && String(i.providerId || '').toLowerCase() === pidLower
+    );
+    if (byPid) return byPid;
+  }
+  if (candidate.externalIds && typeof candidate.externalIds === 'object') {
+    for (const [k, v] of Object.entries(candidate.externalIds)) {
+      if (!v) continue;
+      const needle = String(v).toLowerCase();
+      const byExt = items.find((i) => {
+        const val = (i.externalIds as Record<string, string | undefined> | undefined)?.[k];
+        return typeof val === 'string' && val.toLowerCase() === needle;
+      });
+      if (byExt) return byExt;
+    }
+  }
+  const cNorm = normalizeMatchTitleNoArticle(candidate.title);
+  if (!cNorm) return undefined;
+  const cYear = typeof candidate.year === 'number' && Number.isFinite(candidate.year) ? candidate.year : null;
+  return items.find((i) => {
+    if (i.type !== candidate.type) return false;
+    if (normalizeMatchTitleNoArticle(i.title) !== cNorm) return false;
+    const iYear = typeof i.year === 'number' && Number.isFinite(i.year) ? i.year : null;
+    if (iYear !== null && cYear !== null && Math.abs(iYear - cYear) >= 2) return false;
+    return true;
+  });
+}
+
 // --- SHA-256 Verified Full-Library Backup & Legacy v0.2–v0.16 Compatibility ---
 
 async function sha256Hex(text: string): Promise<string> {
@@ -2712,6 +2841,12 @@ export async function parseAndVerifyBackup(
         }
         verifiedChecksum = true;
       }
+    } else if (parsed?.state && Array.isArray(parsed.state.items)) {
+      candidate = parsed.state;
+    } else if (parsed?.vault && Array.isArray(parsed.vault.items)) {
+      candidate = parsed.vault;
+    } else if (Array.isArray(parsed) && parsed.some((r: any) => r && typeof r.title === 'string')) {
+      candidate = { items: parsed };
     }
 
     if (!candidate || !Array.isArray(candidate.items)) {
@@ -2744,6 +2879,7 @@ export function normalizeImportedState(raw: any): VastboundState {
       const status: MediaStatus = validStatusSet.has(i.status) ? i.status : 'Planning';
       const unit: ProgressUnit = validUnitSet.has(i.progressUnit) ? i.progressUnit : defaultUnitForType(type);
       const rawConns = Array.isArray(i.connections) ? i.connections : [];
+      const parsedYear = i.year !== null && i.year !== undefined && i.year !== '' ? Number(i.year) : NaN;
       return {
         id: String(i.id || uid('w')),
         title: String(i.title).trim().slice(0, 160),
@@ -2751,7 +2887,7 @@ export function normalizeImportedState(raw: any): VastboundState {
         status,
         genre: String(i.genre || '').slice(0, 120),
         creator: String(i.creator || '').slice(0, 120),
-        year: typeof i.year === 'number' ? i.year : null,
+        year: Number.isFinite(parsedYear) && parsedYear > 1800 && parsedYear < 2100 ? Math.round(parsedYear) : null,
         rating:
           i.rating !== null && i.rating !== undefined && i.rating !== '' && !Number.isNaN(Number(i.rating))
             ? Math.max(0, Math.min(10, Number(Number(i.rating).toFixed(1))))
@@ -2839,6 +2975,55 @@ export function normalizeImportedState(raw: any): VastboundState {
         provider: String(i.provider || 'manual'),
         providerId: String(i.providerId || ''),
         externalUrl: isSafeExternalUrl(i.externalUrl) ? String(i.externalUrl) : '',
+        trackingSource: i.trackingSource ? String(i.trackingSource).slice(0, 60) : '',
+        playbackState: (['idle', 'playing', 'paused'].includes(i.playbackState)
+          ? i.playbackState
+          : 'idle') as WorldItem['playbackState'],
+        currentSeason:
+          i.currentSeason !== null && i.currentSeason !== undefined && Number.isFinite(Number(i.currentSeason))
+            ? Number(i.currentSeason)
+            : null,
+        currentEpisode:
+          i.currentEpisode !== null && i.currentEpisode !== undefined && Number.isFinite(Number(i.currentEpisode))
+            ? Number(i.currentEpisode)
+            : null,
+        episodeProgressPct:
+          i.episodeProgressPct !== null &&
+          i.episodeProgressPct !== undefined &&
+          Number.isFinite(Number(i.episodeProgressPct))
+            ? Math.max(0, Math.min(100, Number(i.episodeProgressPct)))
+            : null,
+        seasonsWatched: Array.isArray(i.seasonsWatched)
+          ? i.seasonsWatched.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)
+          : [],
+        hoursPlayed:
+          i.hoursPlayed !== null && i.hoursPlayed !== undefined && Number.isFinite(Number(i.hoursPlayed))
+            ? Number(i.hoursPlayed)
+            : null,
+        lastSyncedAt: i.lastSyncedAt ? String(i.lastSyncedAt) : '',
+        studio: i.studio ? String(i.studio).slice(0, 120) : '',
+        cast: i.cast ? String(i.cast).slice(0, 300) : '',
+        language: i.language ? String(i.language).slice(0, 60) : '',
+        imdbRating:
+          i.imdbRating !== null && i.imdbRating !== undefined && Number.isFinite(Number(i.imdbRating))
+            ? Math.max(0, Math.min(10, Number(i.imdbRating)))
+            : null,
+        rottenTomatoes:
+          i.rottenTomatoes !== null && i.rottenTomatoes !== undefined && Number.isFinite(Number(i.rottenTomatoes))
+            ? Math.max(0, Math.min(100, Math.round(Number(i.rottenTomatoes))))
+            : null,
+        tmdbRating:
+          i.tmdbRating !== null && i.tmdbRating !== undefined && Number.isFinite(Number(i.tmdbRating))
+            ? Math.max(0, Math.min(10, Number(i.tmdbRating)))
+            : null,
+        externalIds:
+          i.externalIds && typeof i.externalIds === 'object'
+            ? Object.fromEntries(
+                Object.entries(i.externalIds)
+                  .filter(([, v]) => typeof v === 'string' && v.trim())
+                  .map(([k, v]) => [String(k).slice(0, 24), String(v).trim().slice(0, 64)])
+              )
+            : undefined,
         connections: rawConns
           .filter((c: any) => c && typeof c.targetId === 'string' && c.kind in CONNECTION_KINDS)
           .map((c: any) => ({
@@ -3032,11 +3217,6 @@ export function importLibraryCsv(
   let added = 0;
   let updated = 0;
 
-  const existingByKey = new Map<string, WorldItem>();
-  for (const item of state.items) {
-    existingByKey.set(`${item.title.toLowerCase()}|${item.type}`, item);
-  }
-
   for (let rIdx = 1; rIdx < rows.length; rIdx++) {
     const r = rows[rIdx];
     const title = col(r, ['title', 'name', 'media']);
@@ -3046,36 +3226,69 @@ export function importLibraryCsv(
     const type = (MEDIA_TYPES.find((t) => t.toLowerCase() === rawType.toLowerCase()) || 'Movie') as MediaType;
 
     const rawStatus = col(r, ['status', 'state']);
-    const status = (MEDIA_STATUSES.find((s) => s.toLowerCase() === rawStatus.toLowerCase()) ||
-      (rawStatus.toLowerCase().includes('watch') || rawStatus.toLowerCase().includes('play')
-        ? 'In progress'
-        : rawStatus.toLowerCase().includes('finish') || rawStatus.toLowerCase().includes('done')
-          ? 'Completed'
-          : 'Planning')) as MediaStatus;
+    const lowerStatus = rawStatus.toLowerCase();
+    const status = (MEDIA_STATUSES.find((s) => s.toLowerCase() === lowerStatus) ||
+      (lowerStatus.includes('to-read') ||
+      lowerStatus.includes('to read') ||
+      lowerStatus.includes('reading list') ||
+      lowerStatus.includes('want to') ||
+      lowerStatus.includes('plan') ||
+      lowerStatus.includes('watchlist') ||
+      lowerStatus.includes('wishlist') ||
+      lowerStatus.includes('backlog')
+        ? 'Planning'
+        : lowerStatus.includes('drop') || lowerStatus.includes('abandon')
+          ? 'Dropped'
+          : lowerStatus.includes('pause') || lowerStatus.includes('hold')
+            ? 'Paused'
+            : lowerStatus.includes('watch') ||
+                lowerStatus.includes('play') ||
+                lowerStatus.includes('reading') ||
+                lowerStatus.includes('listen') ||
+                lowerStatus.includes('progress')
+              ? 'In progress'
+              : lowerStatus.includes('complet') ||
+                  lowerStatus.includes('finish') ||
+                  lowerStatus.includes('done') ||
+                  lowerStatus === 'watched' ||
+                  lowerStatus === 'played' ||
+                  lowerStatus === 'read'
+                ? 'Completed'
+                : 'Planning')) as MediaStatus;
 
     const ratingRaw = col(r, ['rating', 'score']);
     const rating = ratingRaw && !Number.isNaN(Number(ratingRaw)) ? Number(ratingRaw) : null;
     const progressRaw = col(r, ['progress', 'percent']);
-    const progress = progressRaw && !Number.isNaN(Number(progressRaw)) ? Number(progressRaw) : status === 'Completed' ? 100 : 0;
-
-    const key = `${title.toLowerCase()}|${type}`;
-    const existing = existingByKey.get(key);
+    const progress =
+      progressRaw && !Number.isNaN(Number(progressRaw)) ? Number(progressRaw) : status === 'Completed' ? 100 : 0;
+    const curRaw = col(r, ['progress current', 'progress_current']);
+    const totRaw = col(r, ['progress total', 'progress_total']);
+    const unitRaw = col(r, ['progress unit', 'progress_unit']);
+    const yearRaw = Number(col(r, ['year']));
+    const year = Number.isFinite(yearRaw) && yearRaw > 1800 && yearRaw < 2100 ? Math.round(yearRaw) : null;
+    const existing = findMatchingWorldItem(next.items, { title, type, year });
 
     const res = upsertWorld(next, {
       id: existing?.id,
       title,
       type,
       status,
-      genre: col(r, ['genre', 'genres']),
-      creator: col(r, ['creator', 'author', 'director', 'studio']),
-      year: Number(col(r, ['year'])) || null,
-      rating,
-      progress,
-      shelves: col(r, ['shelves', 'lists', 'collections']),
-      tags: col(r, ['tags']),
-      favorite: col(r, ['favorite', 'favourite']).toLowerCase() === 'true',
-      releaseDate: col(r, ['release date', 'release_date']),
-      note: col(r, ['notes', 'note', 'review']),
+      genre: col(r, ['genre', 'genres']) || existing?.genre,
+      creator: col(r, ['creator', 'author', 'director', 'studio']) || existing?.creator,
+      year: year ?? existing?.year,
+      rating: rating ?? existing?.rating,
+      progress: Math.max(existing?.progress ?? 0, progress),
+      progressCurrent: curRaw && !Number.isNaN(Number(curRaw)) ? Number(curRaw) : existing?.progressCurrent,
+      progressTotal: totRaw && Number(totRaw) > 0 ? Number(totRaw) : existing?.progressTotal,
+      progressUnit: (PROGRESS_UNITS.find((u) => u.toLowerCase() === unitRaw.toLowerCase()) ||
+        existing?.progressUnit) as ProgressUnit | undefined,
+      shelves: col(r, ['shelves', 'lists', 'collections']) || existing?.shelves,
+      tags: col(r, ['tags']) || existing?.tags,
+      favorite: col(r, ['favorite', 'favourite']).toLowerCase() === 'true' || existing?.favorite,
+      releaseDate: col(r, ['release date', 'release_date']) || existing?.releaseDate,
+      note: col(r, ['notes', 'note', 'review']) || existing?.note,
+      poster: col(r, ['poster', 'cover', 'image']) || existing?.poster,
+      banner: col(r, ['banner']) || existing?.banner,
     });
     next = res.state;
     if (res.isNew) added++;
