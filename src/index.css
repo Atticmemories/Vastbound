@@ -23,6 +23,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-padding-top: 84px;
+}
+
 html,
 body {
   margin: 0;
@@ -30,6 +34,7 @@ body {
   background-color: var(--vb-bg);
   color: var(--vb-text);
   font-family: var(--vb-font-body);
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -229,7 +234,7 @@ button:not(:disabled):active {
   opacity: 0.88;
 }
 
-button:not(:disabled):focus-visible {
+:is(a, button, input, select, textarea, [tabindex]):not(:disabled):focus-visible {
   outline: 2px solid var(--vb-accent);
   outline-offset: 2px;
 }
@@ -240,10 +245,9 @@ button.bg-\[var\(--vb-accent\)\]:not(:disabled):hover {
 
 .vb-card-hover {
   transition:
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 180ms ease,
-    box-shadow 200ms ease;
-  will-change: transform;
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    box-shadow 180ms ease;
 }
 
 .vb-card-hover:hover {

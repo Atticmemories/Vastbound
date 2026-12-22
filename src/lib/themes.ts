@@ -224,6 +224,21 @@ export function applyAppearanceToDocument(settings: AppearanceSettings): void {
   root.dataset.reducedMotion = settings.reducedMotion ? 'true' : 'false';
   root.dataset.texture = settings.surfaceTexture || 'clean';
 
+  const textSizeMap: Record<string, string> = {
+    compact: '14.5px',
+    default: '16px',
+    large: '17.5px',
+    xlarge: '19px',
+  };
+  const gridGapMap: Record<string, string> = {
+    compact: '12px',
+    cozy: '16px',
+    spacious: '24px',
+  };
+  root.style.setProperty('--vb-grid-gap', gridGapMap[settings.density] || '16px');
+  root.style.fontSize = textSizeMap[settings.textScale || 'default'] || '16px';
+  root.dataset.displayScale = settings.displayScale || 'standard';
+
   // Layer 2 & 4: Scoped allowlisted CSS design token overrides (extension tokens -> user overrides)
   const SAFE_TOKEN_KEYS = new Set([
     '--vb-bg',

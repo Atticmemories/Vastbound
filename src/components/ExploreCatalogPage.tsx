@@ -214,6 +214,13 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   const [castFilter, setCastFilter] = useState('');
   const [languageFilter, setLanguageFilter] = useState('');
   const [minScoreFilter, setMinScoreFilter] = useState('');
+  const [serverFilters, setServerFilters] = useState({
+    genre: '',
+    studio: '',
+    cast: '',
+    language: '',
+    minScore: '',
+  });
   const [expandedFrom, setExpandedFrom] = useState('');
   // Detected intrinsic image aspect ratios keyed by provider:id so bento cards never crop posters
   const [detectedRatios, setDetectedRatios] = useState<Record<string, number>>({});
@@ -270,6 +277,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       limit: number;
       onlyCovers: boolean;
       platform?: GamePlatformFilter;
+      filters?: { genre: string; studio: string; cast: string; language: string; minScore: string };
       append: boolean;
     }) => {
       const seq = ++requestSeqRef.current;
@@ -288,6 +296,13 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         });
         if (opts.type === 'Game' && opts.platform && opts.platform !== 'all') {
           params.set('platform', opts.platform);
+        }
+        if (opts.filters) {
+          if (opts.filters.genre.trim()) params.set('genre', opts.filters.genre.trim());
+          if (opts.filters.studio.trim()) params.set('studio', opts.filters.studio.trim());
+          if (opts.filters.cast.trim()) params.set('cast', opts.filters.cast.trim());
+          if (opts.filters.language.trim()) params.set('language', opts.filters.language.trim());
+          if (opts.filters.minScore.trim()) params.set('minScore', opts.filters.minScore.trim());
         }
         const res = await fetch(`/api/catalog/search?${params.toString()}`);
         const json = await res.json();
@@ -328,7 +343,33 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     []
   );
 
-  // Refetch whenever category, platform, feed mode, search, or batch size changes
+  // Debounce rich metadata filters so typing "Marvel" or "Japanese" queries live server APIs smoothly
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setServerFilters((prev) => {
+        const next = {
+          genre: genreFilter.trim(),
+          studio: studioFilter.trim(),
+          cast: castFilter.trim(),
+          language: languageFilter.trim(),
+          minScore: minScoreFilter.trim(),
+        };
+        if (
+          prev.genre === next.genre &&
+          prev.studio === next.studio &&
+          prev.cast === next.cast &&
+          prev.language === next.language &&
+          prev.minScore === next.minScore
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [genreFilter, studioFilter, castFilter, languageFilter, minScoreFilter]);
+
+  // Refetch whenever category, platform, feed mode, search, batch size, or active metadata filters change
   useEffect(() => {
     setResults([]);
     setOffset(0);
@@ -342,9 +383,10 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       limit: batchLimit,
       onlyCovers: autoCoversOnly,
       platform: gamePlatform,
+      filters: serverFilters,
       append: false,
     });
-  }, [activeType, gamePlatform, browseMode, submittedQuery, autoCoversOnly, batchLimit, fetchCatalog]);
+  }, [activeType, gamePlatform, browseMode, submittedQuery, autoCoversOnly, batchLimit, serverFilters, fetchCatalog]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -358,6 +400,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         limit: batchLimit,
         onlyCovers: autoCoversOnly,
         platform: gamePlatform,
+        filters: serverFilters,
         append: false,
       });
     } else {
@@ -381,26 +424,29 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       limit: batchLimit,
       onlyCovers: autoCoversOnly,
       platform: gamePlatform,
+      filters: serverFilters,
       append: true,
     });
-  }, [loadingMore, loading, hasMore, fetchCatalog, activeType, gamePlatform, submittedQuery, browseMode, offset, batchLimit, autoCoversOnly]);
+  }, [loadingMore, loading, hasMore, fetchCatalog, activeType, gamePlatform, submittedQuery, browseMode, offset, batchLimit, autoCoversOnly, serverFilters]);
 
   const lastAutoOffsetRef = useRef<number>(-1);
-  const hasActiveClientFilters =
-    hideOwned ||
-    [genreFilter, studioFilter, castFilter, languageFilter, minScoreFilter].some((v) => v.trim().length > 0);
+  const filtersArePending =
+    genreFilter.trim() !== serverFilters.genre ||
+    studioFilter.trim() !== serverFilters.studio ||
+    castFilter.trim() !== serverFilters.cast ||
+    languageFilter.trim() !== serverFilters.language ||
+    minScoreFilter.trim() !== serverFilters.minScore;
 
-  // Reset auto-scroll offset tracker whenever the underlying query/category changes
+  // Reset auto-scroll offset tracker whenever the underlying query/category/filters change
   useEffect(() => {
     lastAutoOffsetRef.current = -1;
-  }, [activeType, gamePlatform, browseMode, submittedQuery, batchLimit]);
+  }, [activeType, gamePlatform, browseMode, submittedQuery, batchLimit, serverFilters]);
 
   // Smooth automatic infinite scroll as user approaches the bottom of the feed.
-  // IMPORTANT: Pause auto-loading whenever client-side filters or "Hide saved" are active so filtering
-  // down to 0 matches (e.g. Studio = "marvel") can NEVER pull the sentinel into view and trigger a search loop.
+  // Pauses when "Hide saved" is active or when a filter edit is pending so empty screens never loop.
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !hasMore || loading || loadingMore || results.length === 0 || hasActiveClientFilters) return;
+    if (!el || !hasMore || loading || loadingMore || results.length === 0 || hideOwned || filtersArePending) return;
     if (offset <= lastAutoOffsetRef.current) return;
     if (typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
@@ -414,7 +460,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasMore, loading, loadingMore, results.length, hasActiveClientFilters, offset, handleLoadMore]);
+  }, [hasMore, loading, loadingMore, results.length, hideOwned, filtersArePending, offset, handleLoadMore]);
 
   const handleToggleSort = (key: TableSortKey) => {
     if (sortKey === key) {
@@ -430,29 +476,9 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   ).length;
 
   const displayedResults = useMemo(() => {
-    const gNeedle = genreFilter.trim().toLowerCase();
-    const sNeedle = studioFilter.trim().toLowerCase();
-    const cNeedle = castFilter.trim().toLowerCase();
-    const lNeedle = languageFilter.trim().toLowerCase();
-    const minScoreNum = minScoreFilter.trim() ? Number(minScoreFilter) : null;
-
-    const filtered = results.filter((item) => {
-      if (hideOwned && isOwned(item)) return false;
-      if (gNeedle && !(item.genre || '').toLowerCase().includes(gNeedle)) return false;
-      if (sNeedle && !`${item.studio || ''} ${item.creator || ''}`.toLowerCase().includes(sNeedle)) return false;
-      if (cNeedle && !`${item.cast || ''} ${item.creator || ''} ${item.description || ''}`.toLowerCase().includes(cNeedle)) return false;
-      if (lNeedle && !`${item.language || ''} ${item.description || ''}`.toLowerCase().includes(lNeedle)) return false;
-      if (minScoreNum !== null && Number.isFinite(minScoreNum)) {
-        const bestRating = Math.max(
-          item.imdbRating ?? 0,
-          item.tmdbRating ?? 0,
-          item.rottenTomatoes ? item.rottenTomatoes / 10 : 0,
-          item.score !== null ? (item.score > 10 ? item.score / 10 : item.score) : 0
-        );
-        if (bestRating < minScoreNum) return false;
-      }
-      return true;
-    });
+    // Metadata filters (genre, studio, cast, language, minScore) are now executed server-side against live providers
+    // so we trust the server's verified matches instead of dropping entries missing optional secondary fields.
+    const filtered = hideOwned ? results.filter((item) => !isOwned(item)) : results;
 
     if (submittedQuery.trim() && (layout !== 'table' || sortKey === 'rank')) {
       return [...filtered].sort((a, b) => scoreSmartMatch(submittedQuery, b) - scoreSmartMatch(submittedQuery, a));
@@ -485,11 +511,6 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     layout,
     sortKey,
     sortDir,
-    genreFilter,
-    studioFilter,
-    castFilter,
-    languageFilter,
-    minScoreFilter,
     submittedQuery,
   ]);
 
@@ -802,7 +823,17 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       {/* Results Area */}
       {loading && results.length === 0 ? (
         layout === 'bento' ? (
-          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 grid-flow-dense items-start gap-4">
+          <div
+            className={`grid grid-flow-dense items-start gap-4 ${
+              state.settings.posterSize === 'small'
+                ? 'grid-cols-2 md:grid-cols-5 xl:grid-cols-7'
+                : state.settings.posterSize === 'xlarge'
+                  ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+                  : state.settings.posterSize === 'large'
+                    ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
+                    : 'grid-cols-2 md:grid-cols-4 xl:grid-cols-6'
+            }`}
+          >
             {Array.from({ length: Math.min(skeletonCount, 12) }).map((_, idx) => {
               const isWide = idx % 3 === 1;
               return (
@@ -920,7 +951,18 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           </div>
         </div>
       ) : layout === 'bento' ? (
-        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 grid-flow-dense items-start gap-4">
+        <div
+          className={`grid grid-flow-dense items-start ${
+            state.settings.posterSize === 'small'
+              ? 'grid-cols-2 md:grid-cols-5 xl:grid-cols-7'
+              : state.settings.posterSize === 'xlarge'
+                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+                : state.settings.posterSize === 'large'
+                  ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
+                  : 'grid-cols-2 md:grid-cols-4 xl:grid-cols-6'
+          }`}
+          style={{ gap: 'var(--vb-grid-gap, 16px)' }}
+        >
           {displayedResults.map((item, idx) => {
             const saved = isOwned(item);
             const scoreText = formatScore(item.score);
@@ -1031,7 +1073,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                     {item.studio || item.creator || item.genre || item.providerLabel}
                   </p>
                   <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--vb-border)]/70 pt-2">
-                    <span className="truncate text-[10px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
+                    <span className="truncate text-[11px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
                       {item.providerLabel}
                     </span>
                     {saved ? (
@@ -1064,15 +1106,29 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           // True horizontal row-by-row grid (never vertical CSS columns) so cards fill left-to-right and never reshuffle on load.
           // Wide landscape game banners get generous 1 / 2 / 3 columns instead of tiny 1/5th tiles.
           const containerCls = gameWide
-            ? `grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 ${isNatural ? 'items-start' : ''}`
-            : `grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${isNatural ? 'items-start' : ''}`;
+            ? `grid gap-5 ${
+                state.settings.posterSize === 'small'
+                  ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+                  : state.settings.posterSize === 'xlarge'
+                    ? 'grid-cols-1 lg:grid-cols-2'
+                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+              } ${isNatural ? 'items-start' : ''}`
+            : `grid gap-4 ${
+                state.settings.posterSize === 'small'
+                  ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'
+                  : state.settings.posterSize === 'xlarge'
+                    ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                    : state.settings.posterSize === 'large'
+                      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+                      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'
+              } ${isNatural ? 'items-start' : ''}`;
           const uniformAspect = isSquare
             ? 'aspect-square'
             : gameWide
               ? 'aspect-[460/215]'
               : 'aspect-[2/3]';
           return (
-            <div className={containerCls}>
+            <div className={containerCls} style={{ gap: 'var(--vb-grid-gap, 16px)' }}>
               {displayedResults.map((item, idx) => {
                 const saved = isOwned(item);
                 const scoreText = formatScore(item.score);
@@ -1102,13 +1158,13 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                         className={isNatural ? 'w-full' : `${uniformAspect} w-full`}
                       />
                       {scoreText && (
-                        <span className="pointer-events-none absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-black/75 px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-white backdrop-blur-sm">
+                        <span className="pointer-events-none absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-white">
                           <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
                           {scoreText}
                         </span>
                       )}
                       {item.year && (
-                        <span className="pointer-events-none absolute right-2.5 bottom-2.5 rounded bg-black/70 px-1.5 py-0.5 font-mono-num text-[10px] font-medium text-white/90 backdrop-blur-sm">
+                        <span className="pointer-events-none absolute right-2.5 bottom-2.5 rounded bg-black/80 px-1.5 py-0.5 font-mono-num text-[10px] font-medium text-white/90">
                           {item.year}
                         </span>
                       )}
@@ -1126,7 +1182,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                   </p>
 
                   <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--vb-border)]/70 pt-2.5">
-                    <span className="truncate text-[10px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
+                    <span className="truncate text-[11px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
                       {item.providerLabel}
                     </span>
                     {saved ? (

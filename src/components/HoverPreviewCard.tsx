@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ExternalLink, Play, Star, Volume2, VolumeX, X } from 'lucide-react';
+import { Star, X } from 'lucide-react';
 import type { CardHoverStyle, MediaType } from '../types/vastbound';
+import { CinemaTrailerPlayer, TRAILER_SUPPORTED_TYPES, useTrailerLookup } from './CinemaTrailerPlayer';
 
 export interface HoverPreviewData {
   id: string;
@@ -31,27 +32,17 @@ interface HoverPreviewCardProps {
   children: React.ReactNode;
 }
 
-interface TrailerPayload {
-  videoUrl?: string;
-  streamType?: 'hls' | 'mp4';
-  posterUrl?: string;
-  youtubeId?: string;
-  searchUrl?: string;
-}
-
-// Only screen/video media have real launch/official trailers.
-// Books, Manga, Comics, Music, Podcasts, and Audiobooks show a clean artwork spotlight instead.
-const TRAILER_MEDIA_TYPES = new Set<MediaType>(['Movie', 'TV', 'Anime', 'Game']);
-
-const trailerClientCache = new Map<string, TrailerPayload>();
-
 // Lightweight global coordinator so only ONE preview pane is ever visible at a time
-// and moving from one poster to the next cleanly swaps instead of overlapping or sticking.
+// and moving seamlessly between posters swaps instantaneously without sticking.
 let activeCardKey: string | null = null;
+let lastClosedAt = 0;
 const previewListeners = new Set<(key: string | null) => void>();
 
 function setGlobalActivePreview(key: string | null) {
   if (activeCardKey === key) return;
+  if (key === null && activeCardKey !== null) {
+    lastClosedAt = Date.now();
+  }
   activeCardKey = key;
   previewListeners.forEach((fn) => fn(key));
 }
@@ -61,91 +52,6 @@ function formatScoreText(score?: number | null): string | null {
   if (score > 10) return `${Math.round(score)}%`;
   return score.toFixed(1);
 }
-
-const HlsTrailerPlayer: React.FC<{
-  url: string;
-  streamType?: 'hls' | 'mp4';
-  poster?: string;
-  muted: boolean;
-  onError?: () => void;
-}> = ({ url, streamType, poster, muted, onError }) => {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !url) return;
-
-    const isHls = streamType === 'hls' || url.includes('.m3u8');
-    let cancelled = false;
-    let hlsInstance: { destroy: () => void } | null = null;
-
-    if (isHls && !video.canPlayType('application/vnd.apple.mpegurl')) {
-      import('hls.js')
-        .then(({ default: Hls }) => {
-          if (cancelled || !videoRef.current) return;
-          if (Hls.isSupported()) {
-            const hls = new Hls({
-              enableWorker: false,
-              maxBufferLength: 10,
-              startLevel: 0,
-            });
-            hlsInstance = hls;
-            hls.loadSource(url);
-            hls.attachMedia(video);
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-              video.play().catch(() => {});
-            });
-            hls.on(Hls.Events.ERROR, (_evt, data) => {
-              if (data?.fatal && !cancelled) {
-                hls.destroy();
-                hlsInstance = null;
-                onErrorRef.current?.();
-              }
-            });
-          } else {
-            video.src = url;
-            video.play().catch(() => onErrorRef.current?.());
-          }
-        })
-        .catch(() => {
-          if (!cancelled) onErrorRef.current?.();
-        });
-    } else {
-      video.src = url;
-      video.play().catch(() => {});
-    }
-
-    return () => {
-      cancelled = true;
-      if (hlsInstance) {
-        hlsInstance.destroy();
-        hlsInstance = null;
-      }
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-    };
-  }, [url, streamType]);
-
-  useEffect(() => {
-    if (videoRef.current) videoRef.current.muted = muted;
-  }, [muted]);
-
-  return (
-    <video
-      ref={videoRef}
-      poster={poster || undefined}
-      autoPlay
-      loop
-      muted={muted}
-      playsInline
-      onError={() => onError?.()}
-      className="h-full w-full object-cover"
-    />
-  );
-};
 
 export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
   data,
@@ -161,16 +67,27 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
   const anchorRef = useRef<HTMLElement | null>(null);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const pointerInsideRef = useRef(false);
+  const dismissedByUserRef = useRef(false);
+  const scrollStartYRef = useRef(0);
   const [paneOpen, setPaneOpen] = useState(false);
   const [dockSide, setDockSide] = useState<'right' | 'left'>('right');
-  const [trailer, setTrailer] = useState<TrailerPayload | null>(null);
-  const [trailerLoading, setTrailerLoading] = useState(false);
-  const [hlsFailed, setHlsFailed] = useState(false);
-  const [muted, setMuted] = useState(true);
 
-  const supportsTrailer = TRAILER_MEDIA_TYPES.has(data.type);
+  const supportsTrailer = TRAILER_SUPPORTED_TYPES.has(data.type);
   const trailerModeActive = hoverStyle === 'trailer' && supportsTrailer;
   const floatingEnabled = !reducedMotion && (hoverStyle === 'spotlight' || hoverStyle === 'trailer');
+
+  const { trailer, loading: trailerLoading } = useTrailerLookup(
+    paneOpen && trailerModeActive,
+    {
+      provider: data.provider,
+      id: data.id,
+      title: data.title,
+      type: data.type,
+      year: data.year,
+    },
+    110
+  );
 
   const clearTimers = () => {
     if (openTimerRef.current) {
@@ -183,10 +100,44 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
     }
   };
 
-  const dismissImmediately = () => {
+  const dismissImmediately = (userExplicit = false) => {
     clearTimers();
+    if (userExplicit) dismissedByUserRef.current = true;
     setPaneOpen(false);
     if (activeCardKey === cardKey) setGlobalActivePreview(null);
+  };
+
+  const chooseDockSide = () => {
+    const el = anchorRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const inBottomRight = rect.right > vw - 420 && rect.bottom > vh - 390;
+    setDockSide(inBottomRight ? 'left' : 'right');
+  };
+
+  const scheduleOpen = () => {
+    if (!floatingEnabled || dismissedByUserRef.current) return;
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (paneOpen && activeCardKey === cardKey) return;
+    if (openTimerRef.current) return;
+
+    // Instant snappy transition when gliding from one poster to another; gentle pause on first hover
+    const recentlyOpen = activeCardKey !== null || Date.now() - lastClosedAt < 500;
+    const delayMs = recentlyOpen ? 60 : 180;
+
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      if (!pointerInsideRef.current || dismissedByUserRef.current) return;
+      scrollStartYRef.current = window.scrollY;
+      chooseDockSide();
+      setGlobalActivePreview(cardKey);
+      setPaneOpen(true);
+    }, delayMs);
   };
 
   useEffect(() => {
@@ -208,96 +159,52 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardKey]);
 
-  // Dismiss cleanly when user scrolls, presses Escape, or blurs window so pane never stays stuck
+  // Dismiss only on real page scroll (>18px) or Escape/blur so micro-trackpad nudges never kill hover
   useEffect(() => {
     if (!paneOpen) return;
-    const onDismiss = () => dismissImmediately();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dismissImmediately();
+    const onScroll = (e: Event) => {
+      const target = e.target;
+      const isPageScroll =
+        target === document ||
+        target === window ||
+        (target instanceof HTMLElement && anchorRef.current !== null && target.contains(anchorRef.current));
+      if (!isPageScroll) return;
+      if (Math.abs(window.scrollY - scrollStartYRef.current) > 18) {
+        dismissImmediately(false);
+      }
     };
-    window.addEventListener('scroll', onDismiss, { capture: true, passive: true });
-    window.addEventListener('wheel', onDismiss, { passive: true });
-    window.addEventListener('blur', onDismiss);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismissImmediately(true);
+    };
+    const onBlur = () => dismissImmediately(false);
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    window.addEventListener('blur', onBlur);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('scroll', onDismiss, { capture: true });
-      window.removeEventListener('wheel', onDismiss);
-      window.removeEventListener('blur', onDismiss);
+      window.removeEventListener('scroll', onScroll, { capture: true });
+      window.removeEventListener('blur', onBlur);
       window.removeEventListener('keydown', onKey);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneOpen, cardKey]);
 
-  // Load trailer metadata lazily only for video media types when trailer preview dock actually opens
-  useEffect(() => {
-    if (!paneOpen || !trailerModeActive) return;
-    setHlsFailed(false);
-    const key = `${data.provider || ''}|${data.id}|${data.type}|${data.title.toLowerCase()}`;
-    const hit = trailerClientCache.get(key);
-    if (hit) {
-      setTrailer(hit);
-      return;
-    }
-    let cancelled = false;
-    setTrailerLoading(true);
-    const params = new URLSearchParams({
-      provider: data.provider || '',
-      id: data.id || '',
-      title: data.title,
-      type: data.type,
-      year: data.year ? String(data.year) : '',
-    });
-    fetch(`/api/catalog/trailer?${params.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json) => {
-        if (cancelled) return;
-        const payload: TrailerPayload = json || {
-          searchUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${data.title} trailer`)}`,
-        };
-        trailerClientCache.set(key, payload);
-        setTrailer(payload);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setTrailer({
-          searchUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${data.title} trailer`)}`,
-        });
-      })
-      .finally(() => {
-        if (!cancelled) setTrailerLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [paneOpen, trailerModeActive, data.provider, data.id, data.title, data.type, data.year]);
-
-  const chooseDockSide = () => {
-    const el = anchorRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    // Flip preview dock to bottom-left ONLY when the hovered card sits in the bottom-right corner
-    // so the dock never covers either the hovered poster or the posters directly next to/below it.
-    const inBottomRight = rect.right > vw - 420 && rect.bottom > vh - 390;
-    setDockSide(inBottomRight ? 'left' : 'right');
+  const handlePointerEnter = () => {
+    pointerInsideRef.current = true;
+    dismissedByUserRef.current = false;
+    scheduleOpen();
   };
 
-  const handleEnter = () => {
-    if (!floatingEnabled) return;
-    if (closeTimerRef.current) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
+  // Recover seamlessly if the user stopped scrolling with their cursor already resting over a poster
+  const handlePointerMove = () => {
+    if (!pointerInsideRef.current) pointerInsideRef.current = true;
+    if (!paneOpen && !openTimerRef.current && !dismissedByUserRef.current) {
+      scheduleOpen();
     }
-    if (paneOpen && activeCardKey === cardKey) return;
-    openTimerRef.current = window.setTimeout(() => {
-      chooseDockSide();
-      setGlobalActivePreview(cardKey);
-      setPaneOpen(true);
-    }, trailerModeActive ? 280 : 220);
   };
 
-  const handleLeave = () => {
+  const handlePointerLeave = () => {
+    pointerInsideRef.current = false;
+    dismissedByUserRef.current = false;
     if (openTimerRef.current) {
       window.clearTimeout(openTimerRef.current);
       openTimerRef.current = null;
@@ -306,7 +213,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
     closeTimerRef.current = window.setTimeout(() => {
       setPaneOpen(false);
       if (activeCardKey === cardKey) setGlobalActivePreview(null);
-    }, 90);
+    }, 120);
   };
 
   const hoverCls =
@@ -318,7 +225,6 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
 
   const artUrl = data.banner || data.poster || trailer?.posterUrl || '';
   const scoreText = formatScoreText(data.score);
-  const validYoutubeId = trailer?.youtubeId && /^[A-Za-z0-9_-]{6,16}$/.test(trailer.youtubeId) ? trailer.youtubeId : '';
 
   return (
     <>
@@ -326,8 +232,9 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
         ref={anchorRef}
         className={`${hoverCls} group ${className}`}
         style={style}
-        onMouseEnter={handleEnter}
-        onMouseLeave={handleLeave}
+        onPointerEnter={handlePointerEnter}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={handlePointerLeave}
       >
         {children}
       </article>
@@ -336,67 +243,45 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="vb-preview-pane fixed bottom-4 z-50 w-[min(368px,calc(100vw-32px))] overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
+            className="vb-preview-pane fixed bottom-4 z-50 w-[min(372px,calc(100vw-32px))] overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
             style={{
               [dockSide]: '16px',
               borderRadius: 'calc(var(--vb-radius) + 2px)',
               boxShadow: '0 22px 48px -12px rgba(0, 0, 0, 0.78)',
             }}
-            onMouseEnter={() => {
+            onPointerEnter={() => {
               if (closeTimerRef.current) {
                 window.clearTimeout(closeTimerRef.current);
                 closeTimerRef.current = null;
               }
             }}
-            onMouseLeave={handleLeave}
+            onPointerLeave={handlePointerLeave}
           >
-            {/* Non-blocking corner cinema header: real Steam HLS/MP4 video, YouTube embed, or crisp artwork */}
-            <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
-              {trailerModeActive && trailer?.videoUrl && !hlsFailed ? (
-                <>
-                  <HlsTrailerPlayer
-                    url={trailer.videoUrl}
-                    streamType={trailer.streamType}
-                    poster={artUrl || undefined}
-                    muted={muted}
-                    onError={() => setHlsFailed(true)}
-                  />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMuted((m) => !m);
-                    }}
-                    aria-label={muted ? 'Unmute trailer preview' : 'Mute trailer preview'}
-                    className="absolute right-2.5 bottom-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white hover:bg-black"
-                  >
-                    {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-                  </button>
-                </>
-              ) : trailerModeActive && validYoutubeId ? (
-                <iframe
-                  title={`${data.title} trailer`}
-                  src={`https://www.youtube-nocookie.com/embed/${validYoutubeId}?autoplay=1&mute=1&controls=1&loop=1&playlist=${validYoutubeId}&rel=0&playsinline=1`}
-                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                  className="h-full w-full border-0"
+            {/* Non-blocking corner cinema header: brandless embedded trailer or crisp artwork */}
+            <div className="relative">
+              {trailerModeActive ? (
+                <CinemaTrailerPlayer
+                  trailer={trailer}
+                  loading={trailerLoading}
+                  title={data.title}
+                  posterUrl={artUrl}
+                  defaultMuted
                 />
-              ) : artUrl ? (
-                <>
-                  <img
-                    src={artUrl}
-                    alt={`${data.title} preview`}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                  {trailerModeActive && trailerLoading && (
-                    <span className="absolute right-2.5 bottom-2.5 rounded bg-black/80 px-2 py-0.5 font-mono-num text-[10px] text-white/90">
-                      Loading trailer…
-                    </span>
-                  )}
-                </>
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-[var(--vb-surface-2)] font-display text-lg text-[var(--vb-muted)]">
-                  {data.title}
+                <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
+                  {artUrl ? (
+                    <img
+                      src={artUrl}
+                      alt={`${data.title} preview`}
+                      referrerPolicy="no-referrer"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-[var(--vb-surface-2)] font-display text-lg text-[var(--vb-muted)]">
+                      {data.title}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -409,7 +294,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                 }}
               />
 
-              <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
+              <div className="absolute left-2.5 top-2.5 z-10 flex items-center gap-1.5">
                 <span className="rounded bg-black/80 px-2 py-0.5 font-mono-num text-[10px] font-semibold uppercase tracking-[0.06em] text-white/90">
                   {data.type}
                 </span>
@@ -420,7 +305,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                 )}
               </div>
 
-              <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">
+              <div className="absolute right-2.5 top-2.5 z-10 flex items-center gap-1.5">
                 {scoreText && (
                   <span className="inline-flex items-center gap-1 rounded bg-black/80 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-white">
                     <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
@@ -431,23 +316,23 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    dismissImmediately();
+                    dismissImmediately(true);
                   }}
                   aria-label="Dismiss preview"
-                  className="flex h-6 w-6 items-center justify-center rounded bg-black/80 text-white/80 hover:text-white"
+                  className="flex h-8 w-8 items-center justify-center rounded-md bg-black/80 text-white/90 hover:text-white"
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
 
-            {/* Compact metadata & quick actions */}
-            <div className="space-y-2 p-3.5 pt-1.5">
+            {/* Compact metadata & quick actions (zero third-party video branding/links) */}
+            <div className="space-y-2.5 p-4 pt-2.5">
               <div className="space-y-0.5">
                 <button
                   type="button"
                   onClick={() => {
-                    dismissImmediately();
+                    dismissImmediately(true);
                     onInspect();
                   }}
                   className="line-clamp-1 text-left font-display text-base font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
@@ -468,32 +353,17 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
               ) : null}
 
               <div className="flex items-center justify-between gap-2 border-t border-[var(--vb-border)] pt-2">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      dismissImmediately();
-                      onInspect();
-                    }}
-                    className="bg-[var(--vb-accent)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--vb-accent-fg)]"
-                    style={{ borderRadius: '6px' }}
-                  >
-                    Open details
-                  </button>
-                  {trailerModeActive && !trailer?.videoUrl && !validYoutubeId && trailer?.searchUrl && (
-                    <a
-                      href={trailer.searchUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-2 py-1 text-[11px] font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                      style={{ borderRadius: '6px' }}
-                    >
-                      <Play className="h-3 w-3" />
-                      {trailerLoading ? 'Finding…' : 'Trailer'}
-                      <ExternalLink className="h-2.5 w-2.5 opacity-70" />
-                    </a>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissImmediately(true);
+                    onInspect();
+                  }}
+                  className="bg-[var(--vb-accent)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--vb-accent-fg)]"
+                  style={{ borderRadius: '6px' }}
+                >
+                  Open details
+                </button>
                 {actionSlot}
               </div>
             </div>

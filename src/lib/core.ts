@@ -76,6 +76,8 @@ export function defaultSettings(): AppearanceSettings {
     backdropOpacity: 28,
     fontStyle: 'editorial',
     posterSize: 'medium',
+    textScale: 'default',
+    displayScale: 'standard',
     posterLayout: 'adaptive-bento',
     hoverStyle: 'spotlight',
     reducedMotion: false,

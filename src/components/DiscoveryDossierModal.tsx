@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, Heart, Loader2, Plus, X } from 'lucide-react';
+import { ExternalLink, Heart, Loader2, Play, Plus, X } from 'lucide-react';
 import {
   MEDIA_STATUSES,
   getStatusLabel,
@@ -9,6 +9,7 @@ import {
 } from '../types/vastbound';
 import { isSafeExternalUrl } from '../lib/core';
 import { PosterArt } from './PosterArt';
+import { CinemaTrailerPlayer, TRAILER_SUPPORTED_TYPES, useTrailerLookup } from './CinemaTrailerPlayer';
 
 interface DiscoveryDossierModalProps {
   result: CatalogResult;
@@ -37,6 +38,16 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
   const [extendedUnits, setExtendedUnits] = useState<number | null>(result.totalUnits);
   const [extendedRuntimeMinutes, setExtendedRuntimeMinutes] = useState<number | null>(null);
   const [extendedRuntimeLabel, setExtendedRuntimeLabel] = useState('');
+  const [showTrailer, setShowTrailer] = useState(false);
+
+  const canWatchTrailer = TRAILER_SUPPORTED_TYPES.has(result.type);
+  const { trailer, loading: trailerLoading } = useTrailerLookup(showTrailer, {
+    provider: result.provider,
+    id: result.id,
+    title: result.title,
+    type: result.type,
+    year: result.year,
+  });
 
   // Opt-in extended detail fetch when supported by provider
   useEffect(() => {
@@ -115,7 +126,7 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
 
   return (
     <div
-      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Discovery dossier for ${result.title}`}
@@ -155,6 +166,21 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
                 priority
                 className="w-full overflow-hidden border border-[var(--vb-border)]"
               />
+              {canWatchTrailer && (
+                <button
+                  type="button"
+                  onClick={() => setShowTrailer((v) => !v)}
+                  className={`inline-flex w-full items-center justify-center gap-1.5 border py-2 text-xs font-semibold transition-colors ${
+                    showTrailer
+                      ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                      : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-text)] hover:border-[var(--vb-accent)]'
+                  }`}
+                  style={{ borderRadius: '8px' }}
+                >
+                  <Play className="h-3.5 w-3.5" fill={showTrailer ? 'currentColor' : 'none'} />
+                  {showTrailer ? 'Hide Trailer' : 'Watch Trailer'}
+                </button>
+              )}
               {result.externalUrl && isSafeExternalUrl(result.externalUrl) && (
                 <a
                   href={result.externalUrl}
@@ -169,6 +195,22 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
             </div>
 
             <div className="space-y-5">
+              {showTrailer && canWatchTrailer && (
+                <div
+                  className="overflow-hidden border border-[var(--vb-border-strong)] bg-black"
+                  style={{ borderRadius: 'var(--vb-radius)' }}
+                >
+                  <CinemaTrailerPlayer
+                    trailer={trailer}
+                    loading={trailerLoading}
+                    title={result.title}
+                    posterUrl={result.banner || result.poster}
+                    defaultMuted={false}
+                    showClose
+                    onClose={() => setShowTrailer(false)}
+                  />
+                </div>
+              )}
               <div className="space-y-2">
                 <p className="text-xs text-[var(--vb-muted)]">
                   {result.year ? `${result.year}` : 'Release year unknown'}

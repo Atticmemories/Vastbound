@@ -124,18 +124,46 @@ export default function App() {
   const [ceremonyAch, setCeremonyAch] = useState<AchievementResult | null>(null);
   const [timerWorldId, setTimerWorldId] = useState<string | null>(null);
   const [stampWorld, setStampWorld] = useState<WorldItem | null>(null);
-  const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; isError?: boolean; onUndo?: () => void } | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const unlockedIdsRef = useRef<Set<string>>(new Set());
   const toastTimerRef = useRef<number | null>(null);
   const enrichedGameIdsRef = useRef<Set<string>>(new Set());
 
-  const showToast = useCallback((text: string, isError = false) => {
-    setToast({ text, isError });
+  const showToast = useCallback((text: string, isError = false, onUndo?: () => void) => {
+    setToast({ text, isError, onUndo });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), onUndo ? 6000 : 3400);
   }, []);
+
+  // Universal Escape key closes the topmost open modal/overlay cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (ceremonyAch) {
+        setCeremonyAch(null);
+      } else if (stampWorld) {
+        setStampWorld(null);
+      } else if (sessionWorld) {
+        setSessionWorld(null);
+      } else if (inspectResult) {
+        setInspectResult(null);
+      } else if (activeWorldId) {
+        setActiveWorldId(null);
+      } else if (addManualSeed.open) {
+        setAddManualSeed({ open: false });
+      } else if (paletteOpen) {
+        setPaletteOpen(false);
+      } else if (vaultSwitcherOpen) {
+        setVaultSwitcherOpen(false);
+      } else if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [ceremonyAch, stampWorld, sessionWorld, inspectResult, activeWorldId, addManualSeed.open, paletteOpen, vaultSwitcherOpen, mobileMenuOpen]);
 
   useEffect(() => {
     let active = true;
@@ -445,13 +473,20 @@ export default function App() {
   };
 
   const handleDeleteWorlds = (ids: string[]) => {
+    const previousState = state;
+    const removedTitle = ids.length === 1 ? state.items.find((i) => i.id === ids[0])?.title : undefined;
     const next = deleteWorlds(state, ids);
     if (activeWorldId && ids.includes(activeWorldId)) setActiveWorldId(null);
-    commitState(next, {
-      toastMessage: ids.length === 1 ? 'Removed world from archive.' : `Removed ${ids.length} worlds.`,
-      snapshot: true,
-      checkUnlocks: false,
-    });
+    commitState(next, { snapshot: true, checkUnlocks: false });
+    showToast(
+      ids.length === 1
+        ? `Removed “${removedTitle || 'item'}” from archive.`
+        : `Removed ${ids.length} items from archive.`,
+      false,
+      () => {
+        commitState(previousState, { toastMessage: 'Restored removed items.', checkUnlocks: false });
+      }
+    );
   };
 
   const handleLogSession = (itemId: string, minutes: number, dateStr: string, note: string) => {
@@ -730,15 +765,20 @@ export default function App() {
           ? 'px-6 py-8 md:px-12 md:py-10'
           : 'px-5 py-6 md:px-9 md:py-8';
 
-  const mainMaxWidth = isTopNav
-    ? 'max-w-[1480px]'
-    : isHub
-      ? 'max-w-[1560px]'
-      : isGallery
-        ? 'max-w-[1300px]'
-        : isCommand
-          ? 'max-w-[1540px]'
-          : 'max-w-[1380px]';
+  const mainMaxWidth =
+    state.settings.displayScale === 'theater'
+      ? 'max-w-none'
+      : state.settings.displayScale === 'wide'
+        ? 'max-w-[1760px]'
+        : isTopNav
+          ? 'max-w-[1480px]'
+          : isHub
+            ? 'max-w-[1560px]'
+            : isGallery
+              ? 'max-w-[1300px]'
+              : isCommand
+                ? 'max-w-[1540px]'
+                : 'max-w-[1380px]';
 
   const effectiveCollapsed = !isTopNav && (isHub ? true : collapsed);
   const sidebarWidthClass = effectiveCollapsed ? 'lg:w-[74px]' : isCommand ? 'lg:w-56' : 'lg:w-64';
@@ -764,6 +804,12 @@ export default function App() {
   return (
     <MotionConfig reducedMotion={state.settings.reducedMotion ? 'always' : 'user'}>
     <div className="flex min-h-screen bg-[var(--vb-bg)] text-[var(--vb-text)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-[var(--vb-accent)] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-[var(--vb-accent-fg)]"
+      >
+        Skip to main content
+      </a>
       {/* Desktop Categorized Sidebar (hidden completely in Top Navigation architecture) */}
       {!isTopNav && (
         <aside
@@ -800,7 +846,7 @@ export default function App() {
             {navGroups.map((group) => (
               <div key={group.id} className="space-y-1">
                 {!effectiveCollapsed ? (
-                  <p className="px-3 pb-1 font-mono-num text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--vb-muted)]/75">
+                  <p className="px-3 pb-1 font-mono-num text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--vb-muted)]">
                     {group.label}
                   </p>
                 ) : (
@@ -949,7 +995,7 @@ export default function App() {
             <nav className="flex-1 space-y-5 overflow-y-auto p-3.5">
               {navGroups.map((group) => (
                 <div key={group.id} className="space-y-1">
-                  <p className="px-3 pb-1 font-mono-num text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--vb-muted)]/75">
+                  <p className="px-3 pb-1 font-mono-num text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--vb-muted)]">
                     {group.label}
                   </p>
                   {group.items.map((item) => {
@@ -1185,7 +1231,7 @@ export default function App() {
         </header>
 
         {/* Page Viewport */}
-        <main className={`mx-auto w-full ${mainMaxWidth} flex-1 ${densityPad}`}>
+        <main id="main-content" tabIndex={-1} className={`mx-auto w-full ${mainMaxWidth} flex-1 ${densityPad} focus:outline-none`}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={page}
@@ -1458,20 +1504,33 @@ export default function App() {
         {toast && (
           <motion.div
             key={toast.text}
-            role="status"
-            aria-live="polite"
-            initial={{ opacity: 0, y: 24, scale: 0.94 }}
+            role={toast.isError ? 'alert' : 'status'}
+            aria-live={toast.isError ? 'assertive' : 'polite'}
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 16, scale: 0.95 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-            className={`fixed bottom-5 right-5 z-50 max-w-sm border px-4 py-3 text-xs font-medium shadow-xl backdrop-blur-md ${
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ duration: 0.16 }}
+            className={`fixed bottom-5 right-5 z-50 flex max-w-sm items-center gap-3 border px-4 py-3 text-xs font-medium shadow-xl ${
               toast.isError
-                ? 'border-red-500/50 bg-red-950/95 text-red-100'
-                : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/95 text-[var(--vb-text)]'
+                ? 'border-red-500/50 bg-red-950 text-red-100'
+                : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)] text-[var(--vb-text)]'
             }`}
             style={{ borderRadius: 'var(--vb-radius)' }}
           >
-            {toast.text}
+            <span className="flex-1 leading-snug">{toast.text}</span>
+            {toast.onUndo && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = toast.onUndo;
+                  setToast(null);
+                  fn?.();
+                }}
+                className="shrink-0 rounded border border-[var(--vb-accent)]/50 bg-[var(--vb-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--vb-accent)] hover:border-[var(--vb-accent)]"
+              >
+                Undo
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

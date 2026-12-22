@@ -53,10 +53,28 @@ interface CatalogResult {
   };
 }
 
-// Bounded in-memory public metadata cache (never stores private user data)
+// Bounded LRU in-memory public metadata cache with automatic garbage collection (never stores private user data)
 const catalogCache = new Map<string, { expires: number; data: unknown }>();
 const CACHE_TTL_MS = 1000 * 60 * 15; // 15 minutes
-const MAX_CACHE_ENTRIES = 180;
+const EMPTY_CACHE_TTL_MS = 1000 * 45; // 45 seconds for empty hits so transient rate limits heal quickly
+const MAX_CACHE_ENTRIES = 600;
+
+function pruneExpiredCache(): number {
+  const now = Date.now();
+  let removed = 0;
+  for (const [k, v] of catalogCache.entries()) {
+    if (now > v.expires) {
+      catalogCache.delete(k);
+      removed++;
+    }
+  }
+  return removed;
+}
+
+// Automatic background garbage collector every 5 minutes (unref so it never blocks graceful shutdown)
+setInterval(() => {
+  pruneExpiredCache();
+}, 1000 * 60 * 5).unref?.();
 
 function getCached<T>(key: string): T | null {
   const hit = catalogCache.get(key);
@@ -65,15 +83,22 @@ function getCached<T>(key: string): T | null {
     catalogCache.delete(key);
     return null;
   }
+  // Refresh LRU order so frequently viewed posters stay warm
+  catalogCache.delete(key);
+  catalogCache.set(key, hit);
   return hit.data as T;
 }
 
-function setCached(key: string, data: unknown) {
+function setCached(key: string, data: unknown, ttlMs = CACHE_TTL_MS) {
   if (catalogCache.size >= MAX_CACHE_ENTRIES) {
-    const firstKey = catalogCache.keys().next().value;
-    if (firstKey) catalogCache.delete(firstKey);
+    pruneExpiredCache();
   }
-  catalogCache.set(key, { expires: Date.now() + CACHE_TTL_MS, data });
+  while (catalogCache.size >= MAX_CACHE_ENTRIES) {
+    const firstKey = catalogCache.keys().next().value;
+    if (!firstKey) break;
+    catalogCache.delete(firstKey);
+  }
+  catalogCache.set(key, { expires: Date.now() + ttlMs, data });
 }
 
 function stripHtml(raw: unknown): string {
@@ -143,6 +168,9 @@ function mergeCatalogEntries(base: CatalogResult, extra: CatalogResult): Catalog
     poster: base.poster || extra.poster,
     banner: base.banner || extra.banner,
     creator: base.creator || extra.creator,
+    studio: base.studio || extra.studio,
+    cast: base.cast || extra.cast,
+    language: base.language || extra.language,
     year: base.year ?? extra.year,
     genre: base.genre && base.genre.length >= extra.genre.length ? base.genre : extra.genre,
     description:
@@ -152,8 +180,251 @@ function mergeCatalogEntries(base: CatalogResult, extra: CatalogResult): Catalog
     totalUnits: base.totalUnits ?? extra.totalUnits,
     releaseDate: base.releaseDate || extra.releaseDate,
     score: base.score ?? extra.score,
+    imdbRating: base.imdbRating ?? extra.imdbRating,
+    tmdbRating: base.tmdbRating ?? extra.tmdbRating,
+    rottenTomatoes: base.rottenTomatoes ?? extra.rottenTomatoes,
     externalUrl: base.externalUrl || extra.externalUrl,
   };
+}
+
+// --- Universal Metadata Filter Helpers (Genre / Studio / Actor / Language / Score) ---
+interface CatalogFilters {
+  genre?: string;
+  studio?: string;
+  cast?: string;
+  language?: string;
+  minScore?: number | null;
+}
+
+function hasAnyFilter(filters?: CatalogFilters): boolean {
+  if (!filters) return false;
+  return Boolean(
+    filters.genre?.trim() ||
+      filters.studio?.trim() ||
+      filters.cast?.trim() ||
+      filters.language?.trim() ||
+      (typeof filters.minScore === 'number' && Number.isFinite(filters.minScore) && filters.minScore > 0)
+  );
+}
+
+interface LanguageInfo {
+  name: string;
+  iso: string;
+  appleCountry: string;
+  aniCountry: string;
+  aliases: string[];
+}
+
+const LANGUAGE_TABLE: LanguageInfo[] = [
+  { name: 'English', iso: 'en', appleCountry: 'us', aniCountry: 'US', aliases: ['en', 'eng', 'english', 'american', 'british'] },
+  { name: 'Japanese', iso: 'ja', appleCountry: 'jp', aniCountry: 'JP', aliases: ['ja', 'jp', 'jpn', 'japanese', 'japan'] },
+  { name: 'Korean', iso: 'ko', appleCountry: 'kr', aniCountry: 'KR', aliases: ['ko', 'kr', 'kor', 'korean', 'korea', 'k-drama', 'kdrama'] },
+  { name: 'Hindi', iso: 'hi', appleCountry: 'in', aniCountry: 'IN', aliases: ['hi', 'hin', 'hindi', 'bollywood', 'indian'] },
+  { name: 'Tamil', iso: 'ta', appleCountry: 'in', aniCountry: 'IN', aliases: ['ta', 'tam', 'tamil', 'kollywood'] },
+  { name: 'Telugu', iso: 'te', appleCountry: 'in', aniCountry: 'IN', aliases: ['te', 'tel', 'telugu', 'tollywood'] },
+  { name: 'Malayalam', iso: 'ml', appleCountry: 'in', aniCountry: 'IN', aliases: ['ml', 'mal', 'malayalam'] },
+  { name: 'Spanish', iso: 'es', appleCountry: 'es', aniCountry: 'ES', aliases: ['es', 'spa', 'spanish', 'latin'] },
+  { name: 'French', iso: 'fr', appleCountry: 'fr', aniCountry: 'FR', aliases: ['fr', 'fre', 'fra', 'french', 'france'] },
+  { name: 'German', iso: 'de', appleCountry: 'de', aniCountry: 'DE', aliases: ['de', 'ger', 'deu', 'german', 'germany'] },
+  { name: 'Chinese', iso: 'zh', appleCountry: 'hk', aniCountry: 'CN', aliases: ['zh', 'cn', 'chi', 'zho', 'chinese', 'mandarin', 'cantonese', 'zh-hk', 'zh-cn', 'taiwanese'] },
+  { name: 'Italian', iso: 'it', appleCountry: 'it', aniCountry: 'IT', aliases: ['it', 'ita', 'italian', 'italy'] },
+  { name: 'Portuguese', iso: 'pt', appleCountry: 'br', aniCountry: 'BR', aliases: ['pt', 'por', 'portuguese', 'brazilian'] },
+  { name: 'Russian', iso: 'ru', appleCountry: 'ru', aniCountry: 'RU', aliases: ['ru', 'rus', 'russian', 'russia'] },
+  { name: 'Turkish', iso: 'tr', appleCountry: 'tr', aniCountry: 'TR', aliases: ['tr', 'tur', 'turkish', 'turkey'] },
+  { name: 'Thai', iso: 'th', appleCountry: 'th', aniCountry: 'TH', aliases: ['th', 'tha', 'thai', 'thailand'] },
+  { name: 'Swedish', iso: 'sv', appleCountry: 'se', aniCountry: 'SE', aliases: ['sv', 'swe', 'swedish', 'sweden'] },
+  { name: 'Danish', iso: 'da', appleCountry: 'dk', aniCountry: 'DK', aliases: ['da', 'dan', 'danish', 'denmark'] },
+  { name: 'Norwegian', iso: 'no', appleCountry: 'no', aniCountry: 'NO', aliases: ['no', 'nor', 'norwegian', 'norway'] },
+  { name: 'Polish', iso: 'pl', appleCountry: 'pl', aniCountry: 'PL', aliases: ['pl', 'pol', 'polish', 'poland'] },
+  { name: 'Arabic', iso: 'ar', appleCountry: 'ae', aniCountry: 'AE', aliases: ['ar', 'ara', 'arabic'] },
+  { name: 'Dutch', iso: 'nl', appleCountry: 'nl', aniCountry: 'NL', aliases: ['nl', 'dut', 'nld', 'dutch'] },
+  { name: 'Persian', iso: 'fa', appleCountry: 'us', aniCountry: 'IR', aliases: ['fa', 'per', 'persian', 'farsi', 'iranian'] },
+];
+
+function resolveLanguageInfo(raw?: string): LanguageInfo | null {
+  const needle = (raw || '').trim().toLowerCase();
+  if (!needle) return null;
+  return (
+    LANGUAGE_TABLE.find((l) => l.aliases.includes(needle) || l.name.toLowerCase() === needle) ||
+    LANGUAGE_TABLE.find((l) => l.name.toLowerCase().includes(needle) || needle.includes(l.name.toLowerCase())) ||
+    null
+  );
+}
+
+function isoToLanguageName(code?: string): string {
+  const c = (code || '').trim().toLowerCase();
+  if (!c) return '';
+  const hit = LANGUAGE_TABLE.find((l) => l.iso === c || l.aniCountry.toLowerCase() === c || l.aliases.includes(c));
+  return hit ? hit.name : '';
+}
+
+const TMDB_GENRE_MAP: Record<number, string> = {
+  28: 'Action',
+  12: 'Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  99: 'Documentary',
+  18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
+  27: 'Horror',
+  10402: 'Music',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Science Fiction',
+  10770: 'TV Movie',
+  53: 'Thriller',
+  10752: 'War',
+  37: 'Western',
+  10759: 'Action & Adventure',
+  10762: 'Kids',
+  10763: 'News',
+  10764: 'Reality',
+  10765: 'Sci-Fi & Fantasy',
+  10766: 'Soap',
+  10767: 'Talk',
+  10768: 'War & Politics',
+};
+
+const APPLE_MOVIE_GENRE_IDS: Array<{ terms: string[]; id: string; label: string }> = [
+  { terms: ['sci-fi', 'scifi', 'sci fi', 'science fiction', 'fantasy'], id: '4413', label: 'Sci-Fi & Fantasy' },
+  { terms: ['action', 'adventure', 'superhero'], id: '4401', label: 'Action & Adventure' },
+  { terms: ['drama'], id: '4406', label: 'Drama' },
+  { terms: ['thriller', 'mystery', 'crime', 'noir', 'suspense'], id: '4416', label: 'Thriller' },
+  { terms: ['comedy', 'romcom', 'satire'], id: '4404', label: 'Comedy' },
+  { terms: ['horror', 'slasher', 'zombie'], id: '4408', label: 'Horror' },
+  { terms: ['indie', 'independent', 'arthouse'], id: '4409', label: 'Independent' },
+  { terms: ['documentary', 'doc'], id: '4405', label: 'Documentary' },
+  { terms: ['romance', 'romantic', 'love'], id: '4412', label: 'Romance' },
+  { terms: ['classic', 'vintage'], id: '4402', label: 'Classic' },
+  { terms: ['foreign', 'world', 'international'], id: '4407', label: 'World Cinema' },
+  { terms: ['family', 'animation', 'animated', 'kids', 'cartoon', 'anime'], id: '4410', label: 'Family & Animation' },
+  { terms: ['western'], id: '4417', label: 'Western' },
+  { terms: ['sport', 'sports'], id: '4414', label: 'Sports' },
+  { terms: ['music', 'musical', 'concert'], id: '4411', label: 'Music' },
+];
+
+const ANILIST_GENRE_LIST = [
+  'Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror',
+  'Mahou Shoujo', 'Mecha', 'Music', 'Mystery', 'Psychological', 'Romance',
+  'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller',
+];
+
+function resolveAniListGenre(raw?: string): string | undefined {
+  const n = (raw || '').trim().toLowerCase();
+  if (!n) return undefined;
+  if (n.includes('science fiction') || n === 'scifi' || n === 'sci fi' || n === 'sci-fi') return 'Sci-Fi';
+  if (n === 'romcom' || n.includes('romantic')) return 'Romance';
+  if (n.includes('slice')) return 'Slice of Life';
+  if (n.includes('magical')) return 'Mahou Shoujo';
+  if (n.includes('psych')) return 'Psychological';
+  if (n.includes('supernat')) return 'Supernatural';
+  if (n.includes('sport')) return 'Sports';
+  const exact = ANILIST_GENRE_LIST.find((g) => g.toLowerCase() === n);
+  if (exact) return exact;
+  return ANILIST_GENRE_LIST.find((g) => g.toLowerCase().includes(n) || n.includes(g.toLowerCase()));
+}
+
+function genreNeedles(raw: string): string[] {
+  const n = raw.trim().toLowerCase();
+  if (!n) return [];
+  const set = new Set<string>([n]);
+  if (n === 'sci-fi' || n === 'scifi' || n === 'sci fi' || n === 'science fiction' || n === 'science-fiction') {
+    set.add('sci-fi');
+    set.add('scifi');
+    set.add('science fiction');
+    set.add('science-fiction');
+    set.add('sci fi');
+  } else if (n === 'romcom' || n === 'rom-com') {
+    set.add('romance');
+    set.add('comedy');
+  } else if (n === 'doc' || n === 'documentary') {
+    set.add('documentary');
+  } else if (n === 'rpg') {
+    set.add('rpg');
+    set.add('role-playing');
+    set.add('role playing');
+  } else if (n === 'animated' || n === 'animation') {
+    set.add('animation');
+    set.add('anime');
+    set.add('animated');
+  } else if (n === 'suspense') {
+    set.add('thriller');
+    set.add('suspense');
+  }
+  return Array.from(set);
+}
+
+// Curated studio franchise search terms so keyless Movie studio filters (Marvel, A24, Pixar, Ghibli, etc.) return genuine titles
+const STUDIO_KEYWORD_MAP: Array<{ keys: string[]; searchTerms: string[]; display: string }> = [
+  { keys: ['marvel', 'mcu', 'marvel studios'], searchTerms: ['avengers', 'iron man', 'spider-man', 'black panther', 'guardians of the galaxy'], display: 'Marvel Studios' },
+  { keys: ['dc', 'dc studios', 'dc comics', 'dceu'], searchTerms: ['batman', 'superman', 'wonder woman', 'joker', 'aquaman'], display: 'DC Studios' },
+  { keys: ['pixar'], searchTerms: ['toy story', 'finding nemo', 'incredibles', 'coco', 'inside out'], display: 'Pixar' },
+  { keys: ['ghibli', 'studio ghibli'], searchTerms: ['spirited away', 'my neighbor totoro', 'princess mononoke', 'howl moving castle', 'kiki delivery'], display: 'Studio Ghibli' },
+  { keys: ['a24'], searchTerms: ['everything everywhere', 'hereditary', 'midsommar', 'moonlight', 'lady bird', 'ex machina', 'uncut gems'], display: 'A24' },
+  { keys: ['disney'], searchTerms: ['lion king', 'frozen', 'moana', 'encanto', 'aladdin'], display: 'Disney' },
+  { keys: ['dreamworks'], searchTerms: ['shrek', 'kung fu panda', 'how to train your dragon', 'madagascar'], display: 'DreamWorks' },
+  { keys: ['lucasfilm', 'star wars'], searchTerms: ['star wars', 'indiana jones', 'rogue one'], display: 'Lucasfilm' },
+  { keys: ['blumhouse'], searchTerms: ['get out', 'split', 'sinister', 'insidious', 'happy death day'], display: 'Blumhouse' },
+  { keys: ['warner', 'warner bros', 'wb'], searchTerms: ['dark knight', 'inception', 'harry potter', 'dune', 'mad max'], display: 'Warner Bros.' },
+  { keys: ['nolan', 'christopher nolan'], searchTerms: ['inception', 'interstellar', 'oppenheimer', 'tenet', 'memento'], display: 'Christopher Nolan' },
+  { keys: ['tarantino', 'quentin tarantino'], searchTerms: ['pulp fiction', 'inglourious basterds', 'kill bill', 'django unchained'], display: 'Quentin Tarantino' },
+  { keys: ['villeneuve', 'denis villeneuve'], searchTerms: ['dune', 'arrival', 'blade runner 2049', 'sicario', 'prisoners'], display: 'Denis Villeneuve' },
+  { keys: ['miyazaki', 'hayao miyazaki'], searchTerms: ['spirited away', 'totoro', 'princess mononoke', 'ponyo', 'boy and the heron'], display: 'Hayao Miyazaki' },
+  { keys: ['neon'], searchTerms: ['parasite', 'anora', 'anatomy of a fall', 'portrait of a lady on fire'], display: 'NEON' },
+  { keys: ['universal'], searchTerms: ['jurassic park', 'oppenheimer', 'fast furious', 'jaws', 'back to the future'], display: 'Universal Pictures' },
+  { keys: ['paramount'], searchTerms: ['mission impossible', 'godfather', 'top gun', 'interstellar', 'quiet place'], display: 'Paramount Pictures' },
+  { keys: ['sony', 'columbia'], searchTerms: ['spider-man', 'blade runner 2049', 'baby driver', 'social network'], display: 'Sony Pictures' },
+  { keys: ['searchlight'], searchTerms: ['grand budapest hotel', 'shape of water', 'poor things', 'jojo rabbit', 'birdman'], display: 'Searchlight Pictures' },
+];
+
+function resolveStudioPreset(raw?: string) {
+  const n = (raw || '').trim().toLowerCase();
+  if (!n) return null;
+  return STUDIO_KEYWORD_MAP.find((s) => s.keys.some((k) => k === n || k.includes(n) || n.includes(k))) || null;
+}
+
+function itemMatchesFilters(item: CatalogResult, filters?: CatalogFilters): boolean {
+  if (!filters) return true;
+  if (filters.genre?.trim()) {
+    const needles = genreNeedles(filters.genre);
+    const haystack = `${item.genre || ''} ${item.description || ''}`.toLowerCase();
+    const genreOnly = (item.genre || '').toLowerCase();
+    const matched = needles.some((nd) => genreOnly.includes(nd)) || (genreOnly.length <= 6 && needles.some((nd) => haystack.includes(nd)));
+    if (!matched) return false;
+  }
+  if (filters.studio?.trim()) {
+    const sNeedle = filters.studio.trim().toLowerCase();
+    const haystack = `${item.studio || ''} ${item.creator || ''} ${item.providerLabel || ''}`.toLowerCase();
+    if (!haystack.includes(sNeedle)) return false;
+  }
+  if (filters.cast?.trim()) {
+    const cNeedle = filters.cast.trim().toLowerCase();
+    const tokens = cNeedle.split(/\s+/).filter(Boolean);
+    const haystack = `${item.cast || ''} ${item.creator || ''} ${item.description || ''}`.toLowerCase();
+    if (!haystack.includes(cNeedle) && !tokens.every((t) => haystack.includes(t))) return false;
+  }
+  if (filters.language?.trim()) {
+    const langInfo = resolveLanguageInfo(filters.language);
+    const rawNeedle = filters.language.trim().toLowerCase();
+    const haystack = `${item.language || ''} ${item.description || ''}`.toLowerCase();
+    const matched = langInfo
+      ? haystack.includes(langInfo.name.toLowerCase()) || langInfo.aliases.some((al) => al.length >= 4 && haystack.includes(al))
+      : haystack.includes(rawNeedle);
+    if (!matched) return false;
+  }
+  if (typeof filters.minScore === 'number' && Number.isFinite(filters.minScore) && filters.minScore > 0) {
+    const bestRating = Math.max(
+      item.imdbRating ?? 0,
+      item.tmdbRating ?? 0,
+      item.rottenTomatoes ? item.rottenTomatoes / 10 : 0,
+      item.score !== null ? (item.score > 10 ? item.score / 10 : item.score) : 0
+    );
+    if (bestRating < filters.minScore) return false;
+  }
+  return true;
 }
 
 function interleaveAndDedupe(batches: ProviderBatch[], mode: string, coversOnly = false): {
@@ -322,6 +593,7 @@ async function fetchImdbMovies(query: string): Promise<ProviderBatch> {
         creator: String(entry.s || ''),
         year: typeof entry.y === 'number' ? entry.y : null,
         genre: entry.qid === 'tvMovie' ? 'TV Film' : 'Feature Film',
+        cast: String(entry.s || ''),
         description: entry.s ? `Featuring ${entry.s}.` : '',
         poster: upgradeImdbArt(entry.i?.imageUrl),
         banner: '',
@@ -402,6 +674,11 @@ async function fetchTmdbBatch(
       .map((r) => {
         const rel = String(r.release_date || r.first_air_date || '');
         const year = rel ? Number(rel.slice(0, 4)) || null : null;
+        const genreNames = asArray<number>(r.genre_ids)
+          .map((gid) => TMDB_GENRE_MAP[gid])
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(', ');
         return {
           id: String(r.id),
           provider: 'tmdb',
@@ -410,7 +687,8 @@ async function fetchTmdbBatch(
           title: String(r.title || r.name),
           creator: '',
           year,
-          genre: mediaType,
+          genre: genreNames || mediaType,
+          language: isoToLanguageName(r.original_language),
           description: String(r.overview || '').slice(0, 360),
           poster: r.poster_path ? `https://image.tmdb.org/t/p/w500${r.poster_path}` : '',
           banner: r.backdrop_path ? `https://image.tmdb.org/t/p/w1280${r.backdrop_path}` : '',
@@ -419,6 +697,7 @@ async function fetchTmdbBatch(
           releaseDate: rel ? rel.slice(0, 10) : '',
           externalUrl: `https://www.themoviedb.org/${kind}/${r.id}`,
           score: typeof r.vote_average === 'number' && r.vote_average > 0 ? Number(r.vote_average.toFixed(1)) : null,
+          tmdbRating: typeof r.vote_average === 'number' && r.vote_average > 0 ? Number(r.vote_average.toFixed(1)) : null,
         };
       });
     const totalPages = Number(json?.total_pages) || 1;
@@ -504,13 +783,16 @@ async function fetchMoviesWave(
 
 // 2) TV — TVmaze Shows + Web Schedule (trending/recent) + US Schedule + Search
 function mapTvMazeShow(show: any, sourceLabel = 'TVmaze'): CatalogResult {
+  const network = String(show.network?.name || show.webChannel?.name || '');
   return {
     id: String(show.id),
     provider: 'tvmaze',
     providerLabel: sourceLabel,
     type: 'TV',
     title: String(show.name || ''),
-    creator: String(show.network?.name || show.webChannel?.name || ''),
+    creator: network,
+    studio: network,
+    language: String(show.language || ''),
     year: show.premiered ? Number(String(show.premiered).slice(0, 4)) || null : null,
     genre: Array.isArray(show.genres) ? show.genres.slice(0, 3).join(', ') : '',
     description: stripHtml(show.summary).slice(0, 360),
@@ -650,7 +932,8 @@ async function fetchAniListBatch(
   mediaType: 'ANIME' | 'MANGA',
   query: string,
   mode: string,
-  page = 1
+  page = 1,
+  opts?: { genre?: string; country?: string }
 ): Promise<ProviderBatch> {
   try {
     const isSearch = Boolean(query.trim());
@@ -663,22 +946,23 @@ async function fetchAniListBatch(
           : 'POPULARITY_DESC';
 
     const gql = `
-      query ($page: Int, $perPage: Int, $search: String, $type: MediaType, $sort: [MediaSort]) {
+      query ($page: Int, $perPage: Int, $search: String, $type: MediaType, $sort: [MediaSort], $genre: String, $countryOfOrigin: CountryCode) {
         Page(page: $page, perPage: $perPage) {
           pageInfo { hasNextPage }
-          media(search: $search, type: $type, sort: $sort, isAdult: false) {
+          media(search: $search, type: $type, sort: $sort, genre: $genre, countryOfOrigin: $countryOfOrigin, isAdult: false) {
             id
             title { english romaji }
             coverImage { extraLarge large }
             bannerImage
             genres
+            countryOfOrigin
             episodes
             chapters
             volumes
             averageScore
             description(asHtml: false)
             startDate { year month day }
-            studios(isMain: true) { nodes { name } }
+            studios(sort: [SEARCH_MATCH]) { nodes { name isAnimationStudio } }
             siteUrl
           }
         }
@@ -687,6 +971,8 @@ async function fetchAniListBatch(
     const currentYear = new Date().getFullYear();
     const variables: Record<string, unknown> = { page, perPage: 50, type: mediaType, sort: [sort] };
     if (isSearch) variables.search = query.trim();
+    if (opts?.genre) variables.genre = opts.genre;
+    if (opts?.country && /^[A-Z]{2}$/.test(opts.country)) variables.countryOfOrigin = opts.country;
 
     const json = await fetchJson('https://graphql.anilist.co', {
       method: 'POST',
@@ -702,15 +988,22 @@ async function fetchAniListBatch(
       const y = m.startDate?.year || null;
       const mo = m.startDate?.month ? String(m.startDate.month).padStart(2, '0') : '01';
       const d = m.startDate?.day ? String(m.startDate.day).padStart(2, '0') : '01';
+      const studioNodes = asArray<any>(m.studios?.nodes);
+      const animationStudios = studioNodes.filter((n) => n?.isAnimationStudio && n?.name).map((n) => String(n.name));
+      const allStudios = Array.from(new Set([...animationStudios, ...studioNodes.map((n) => String(n?.name || '')).filter(Boolean)]));
+      const studioStr = allStudios.slice(0, 3).join(', ');
+      const langName = isoToLanguageName(m.countryOfOrigin) || (mediaType === 'ANIME' ? 'Japanese' : '');
       return {
         id: String(m.id),
         provider: 'anilist',
         providerLabel: 'AniList',
         type: typeLabel,
         title: String(m.title?.english || m.title?.romaji || 'Untitled'),
-        creator: String(m.studios?.nodes?.[0]?.name || ''),
+        creator: allStudios[0] || '',
+        studio: studioStr,
+        language: langName,
         year: y,
-        genre: Array.isArray(m.genres) ? m.genres.slice(0, 3).join(', ') : '',
+        genre: Array.isArray(m.genres) ? m.genres.slice(0, 4).join(', ') : '',
         description: stripHtml(m.description).slice(0, 360),
         poster: safeHttps(m.coverImage?.extraLarge || m.coverImage?.large),
         banner: safeHttps(m.bannerImage),
@@ -724,6 +1017,80 @@ async function fetchAniListBatch(
     return { source: 'AniList', results, hasMore };
   } catch {
     return { source: 'AniList', results: [], hasMore: false };
+  }
+}
+
+async function fetchAniListStudioBatch(
+  mediaType: 'ANIME' | 'MANGA',
+  studioName: string,
+  page = 1
+): Promise<ProviderBatch> {
+  try {
+    const gql = `
+      query ($search: String, $page: Int, $perPage: Int) {
+        Studio(search: $search) {
+          name
+          media(page: $page, perPage: $perPage, sort: POPULARITY_DESC, isMain: false) {
+            pageInfo { hasNextPage }
+            nodes {
+              id
+              type
+              title { english romaji }
+              coverImage { extraLarge large }
+              bannerImage
+              genres
+              countryOfOrigin
+              episodes
+              chapters
+              volumes
+              averageScore
+              description(asHtml: false)
+              startDate { year month day }
+              siteUrl
+            }
+          }
+        }
+      }
+    `;
+    const json = await fetchJson('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: gql, variables: { search: studioName.trim(), page, perPage: 36 } }),
+    });
+    const studioObj = json?.data?.Studio;
+    if (!studioObj) return { source: 'AniList Studios', results: [], hasMore: false };
+    const matchedName = String(studioObj.name || studioName);
+    const hasMore = Boolean(studioObj.media?.pageInfo?.hasNextPage);
+    const nodes = asArray<any>(studioObj.media?.nodes).filter((m) => m?.type === mediaType);
+    const typeLabel = mediaType === 'ANIME' ? 'Anime' : 'Manga';
+    const results: CatalogResult[] = nodes.map((m) => {
+      const y = m.startDate?.year || null;
+      const mo = m.startDate?.month ? String(m.startDate.month).padStart(2, '0') : '01';
+      const d = m.startDate?.day ? String(m.startDate.day).padStart(2, '0') : '01';
+      return {
+        id: String(m.id),
+        provider: 'anilist',
+        providerLabel: 'AniList',
+        type: typeLabel,
+        title: String(m.title?.english || m.title?.romaji || 'Untitled'),
+        creator: matchedName,
+        studio: matchedName,
+        language: isoToLanguageName(m.countryOfOrigin) || (mediaType === 'ANIME' ? 'Japanese' : ''),
+        year: y,
+        genre: Array.isArray(m.genres) ? m.genres.slice(0, 4).join(', ') : '',
+        description: stripHtml(m.description).slice(0, 360),
+        poster: safeHttps(m.coverImage?.extraLarge || m.coverImage?.large),
+        banner: safeHttps(m.bannerImage),
+        totalUnits: mediaType === 'ANIME' ? m.episodes || null : m.chapters || m.volumes || null,
+        progressUnit: mediaType === 'ANIME' ? 'episodes' : m.chapters ? 'chapters' : 'volumes',
+        releaseDate: y ? `${y}-${mo}-${d}` : '',
+        externalUrl: safeHttps(m.siteUrl),
+        score: typeof m.averageScore === 'number' ? Number((m.averageScore / 10).toFixed(1)) : null,
+      };
+    });
+    return { source: 'AniList Studios', results, hasMore };
+  } catch {
+    return { source: 'AniList Studios', results: [], hasMore: false };
   }
 }
 
@@ -819,6 +1186,7 @@ async function fetchMangaDexBatch(query: string, mode: string, offset = 0): Prom
           creator: String(authorRel?.attributes?.name || ''),
           year,
           genre: tags || 'Manga',
+          language: isoToLanguageName(attr.originalLanguage),
           description: stripHtml(desc).slice(0, 320),
           poster: fileName ? `https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg` : '',
           banner: fileName ? `https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg` : '',
@@ -2182,6 +2550,509 @@ async function fetchCatalogWave(type: string, query: string, mode: string, wave:
   }
 }
 
+async function fetchTmdbDiscover(
+  mediaType: 'Movie' | 'TV',
+  filters: CatalogFilters,
+  page = 1
+): Promise<ProviderBatch> {
+  const apiKey = (process.env.TMDB_API_KEY || '').trim();
+  if (!apiKey) return { source: 'TMDB Discover', results: [], hasMore: false };
+  try {
+    const kind = mediaType === 'TV' ? 'tv' : 'movie';
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      page: String(page),
+      include_adult: 'false',
+      sort_by: 'popularity.desc',
+    });
+
+    if (filters.genre?.trim()) {
+      const needles = genreNeedles(filters.genre);
+      const matchedIds = Object.entries(TMDB_GENRE_MAP)
+        .filter(([, name]) => needles.some((nd) => name.toLowerCase().includes(nd)))
+        .map(([id]) => id);
+      if (matchedIds.length > 0) params.set('with_genres', matchedIds.slice(0, 2).join('|'));
+    }
+
+    if (filters.language?.trim()) {
+      const lang = resolveLanguageInfo(filters.language);
+      if (lang) params.set('with_original_language', lang.iso);
+    }
+
+    if (filters.cast?.trim() && kind === 'movie') {
+      const pJson = await fetchJson(
+        `https://api.themoviedb.org/3/search/person?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(filters.cast.trim())}`
+      );
+      const pid = pJson?.results?.[0]?.id;
+      if (pid) params.set('with_cast', String(pid));
+    }
+
+    if (filters.studio?.trim()) {
+      const cJson = await fetchJson(
+        `https://api.themoviedb.org/3/search/company?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(filters.studio.trim())}`
+      );
+      const cid = cJson?.results?.[0]?.id;
+      if (cid) params.set('with_companies', String(cid));
+    }
+
+    if (typeof filters.minScore === 'number' && filters.minScore > 0) {
+      params.set('vote_average.gte', String(filters.minScore));
+      params.set('vote_count.gte', '50');
+    }
+
+    const json = await fetchJson(`https://api.themoviedb.org/3/discover/${kind}?${params.toString()}`, undefined, 9000);
+    const rows = asArray<any>(json?.results);
+    const results: CatalogResult[] = rows
+      .filter((r) => r?.id && (r?.title || r?.name))
+      .map((r) => {
+        const rel = String(r.release_date || r.first_air_date || '');
+        const year = rel ? Number(rel.slice(0, 4)) || null : null;
+        const genreNames = asArray<number>(r.genre_ids)
+          .map((gid) => TMDB_GENRE_MAP[gid])
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(', ');
+        return {
+          id: String(r.id),
+          provider: 'tmdb',
+          providerLabel: 'TMDB',
+          type: mediaType,
+          title: String(r.title || r.name),
+          creator: '',
+          studio: filters.studio?.trim() || '',
+          cast: filters.cast?.trim() || '',
+          year,
+          genre: genreNames || filters.genre?.trim() || mediaType,
+          language: isoToLanguageName(r.original_language) || resolveLanguageInfo(filters.language)?.name || '',
+          description: String(r.overview || '').slice(0, 360),
+          poster: r.poster_path ? `https://image.tmdb.org/t/p/w500${r.poster_path}` : '',
+          banner: r.backdrop_path ? `https://image.tmdb.org/t/p/w1280${r.backdrop_path}` : '',
+          totalUnits: null,
+          progressUnit: mediaType === 'TV' ? 'episodes' : 'minutes',
+          releaseDate: rel ? rel.slice(0, 10) : '',
+          externalUrl: `https://www.themoviedb.org/${kind}/${r.id}`,
+          score: typeof r.vote_average === 'number' && r.vote_average > 0 ? Number(r.vote_average.toFixed(1)) : null,
+          tmdbRating: typeof r.vote_average === 'number' && r.vote_average > 0 ? Number(r.vote_average.toFixed(1)) : null,
+        };
+      });
+    const totalPages = Number(json?.total_pages) || 1;
+    return { source: 'TMDB Discover', results, hasMore: page < totalPages };
+  } catch {
+    return { source: 'TMDB Discover', results: [], hasMore: false };
+  }
+}
+
+async function fetchTvMazeActorShows(actorName: string): Promise<ProviderBatch> {
+  try {
+    const people = asArray<any>(await fetchJson(`https://api.tvmaze.com/search/people?q=${encodeURIComponent(actorName.trim())}`));
+    const topPeople = people.filter((p) => p?.person?.id).slice(0, 2);
+    if (topPeople.length === 0) return { source: 'TVmaze Cast', results: [], hasMore: false };
+    const creditsAll = await Promise.allSettled(
+      topPeople.map(async (p) => {
+        const name = String(p.person.name || actorName.trim());
+        const credits = asArray<any>(await fetchJson(`https://api.tvmaze.com/people/${p.person.id}/castcredits?embed=show`));
+        return credits
+          .map((c) => c?._embedded?.show)
+          .filter((s) => s?.id && s?.name)
+          .map((s) => ({ ...mapTvMazeShow(s, 'TVmaze Cast'), cast: name }));
+      })
+    );
+    const results: CatalogResult[] = [];
+    for (const r of creditsAll) {
+      if (r.status === 'fulfilled') results.push(...r.value);
+    }
+    return { source: 'TVmaze Cast', results, hasMore: false };
+  } catch {
+    return { source: 'TVmaze Cast', results: [], hasMore: false };
+  }
+}
+
+async function fetchWikidataMovies(opts: {
+  actor?: string;
+  studio?: string;
+  language?: string;
+  genre?: string;
+  offset?: number;
+}): Promise<ProviderBatch> {
+  const cleanLabel = (raw?: string) =>
+    (raw || '')
+      .replace(/["'\\<>^{}|`]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60);
+
+  const actor = cleanLabel(opts.actor);
+  const studio = cleanLabel(opts.studio);
+  const langInfo = resolveLanguageInfo(opts.language);
+  const offset = Math.max(0, opts.offset || 0);
+
+  if (!actor && !studio && !langInfo) return { source: 'Wikidata Cinema', results: [], hasMore: false };
+
+  const patterns: string[] = ['?film wdt:P31 wd:Q11424 .', '?film wdt:P577 ?date .', '?film wdt:P345 ?imdb .'];
+  if (actor) {
+    // Match exact English label (title-cased fallback)
+    const cap = actor.replace(/\b\w/g, (m) => m.toUpperCase());
+    patterns.push(`?actor rdfs:label "${cap}"@en . ?film wdt:P161 ?actor .`);
+  }
+  if (studio) {
+    const preset = resolveStudioPreset(studio);
+    const sLabel = cleanLabel(preset?.display || studio);
+    patterns.push(`?company rdfs:label "${sLabel}"@en . ?film wdt:P272 ?company .`);
+  }
+  if (langInfo) {
+    // Map common language names to Wikidata Q-IDs for ultra-fast indexed lookup
+    const langQidMap: Record<string, string> = {
+      en: 'Q1860',
+      ja: 'Q5287',
+      ko: 'Q9176',
+      hi: 'Q1568',
+      ta: 'Q5885',
+      te: 'Q8097',
+      ml: 'Q36236',
+      es: 'Q1321',
+      fr: 'Q150',
+      de: 'Q188',
+      zh: 'Q7850',
+      it: 'Q652',
+      pt: 'Q5146',
+      ru: 'Q7737',
+      tr: 'Q256',
+      th: 'Q9217',
+      sv: 'Q9027',
+      da: 'Q9035',
+      no: 'Q9043',
+      pl: 'Q809',
+      ar: 'Q13955',
+      nl: 'Q7411',
+      fa: 'Q9168',
+    };
+    const qid = langQidMap[langInfo.iso];
+    if (qid) patterns.push(`?film wdt:P364 wd:${qid} .`);
+  }
+
+  // Order by year desc (and sitelink count if filtering by language alone so famous films come first)
+  const needsPopularity = Boolean(langInfo && !actor && !studio);
+  const selectExtras = needsPopularity ? '?links' : '';
+  const popTriple = needsPopularity ? '?film wikibase:sitelinks ?links . FILTER(?links > 15)' : '';
+  const orderBy = needsPopularity ? 'DESC(?links) DESC(?year)' : 'DESC(?year)';
+  const currentYear = new Date().getFullYear() + 1;
+
+  const sparql = `
+    SELECT DISTINCT ?film ?filmLabel ?year ?imdb ${selectExtras} WHERE {
+      ${patterns.join('\n      ')}
+      ${popTriple}
+      BIND(YEAR(?date) AS ?year)
+      FILTER(?year <= ${currentYear})
+      SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+    }
+    ORDER BY ${orderBy}
+    LIMIT 30
+    OFFSET ${offset}
+  `;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const res = await fetch(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`, {
+      headers: { 'User-Agent': 'Vastbound/1.0 (media archive)', Accept: 'application/sparql-results+json' },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    if (!res.ok) return { source: 'Wikidata Cinema', results: [], hasMore: false };
+    const json = await res.json();
+    const bindings = asArray<any>(json?.results?.bindings);
+    const results: CatalogResult[] = [];
+    for (const b of bindings) {
+      const title = String(b?.filmLabel?.value || '').trim();
+      const imdb = String(b?.imdb?.value || '').trim();
+      if (!title || /^Q\d+$/.test(title)) continue;
+      const year = Number(b?.year?.value) || null;
+      results.push({
+        id: imdb || String(b?.film?.value || '').split('/').pop() || title,
+        provider: imdb ? 'imdb-public' : 'wikidata',
+        providerLabel: 'Wikidata Cinema',
+        type: 'Movie',
+        title,
+        creator: studio ? resolveStudioPreset(studio)?.display || studio : '',
+        studio: studio ? resolveStudioPreset(studio)?.display || studio : '',
+        cast: actor || '',
+        language: langInfo ? langInfo.name : '',
+        year,
+        genre: opts.genre?.trim() || 'Feature Film',
+        description: [
+          actor ? `Featuring ${actor}` : '',
+          studio ? `Studio: ${resolveStudioPreset(studio)?.display || studio}` : '',
+          langInfo ? `Original language: ${langInfo.name}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        poster: '', // PosterArt resolves crisp high-res posters via /api/catalog/poster automatically
+        banner: '',
+        totalUnits: 1,
+        progressUnit: 'custom',
+        releaseDate: year ? `${year}-01-01` : '',
+        externalUrl: imdb ? `https://www.imdb.com/title/${imdb}/` : safeHttps(b?.film?.value || ''),
+        score: null,
+        externalIds: imdb ? { imdb } : undefined,
+      });
+    }
+    return { source: 'Wikidata Cinema', results, hasMore: bindings.length >= 25 };
+  } catch {
+    return { source: 'Wikidata Cinema', results: [], hasMore: false };
+  }
+}
+
+async function fetchFilteredCatalogWave(
+  type: string,
+  query: string,
+  mode: string,
+  wave: number,
+  platform: string,
+  filters: CatalogFilters
+): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
+  const g = (filters.genre || '').trim();
+  const s = (filters.studio || '').trim();
+  const c = (filters.cast || '').trim();
+  const l = (filters.language || '').trim();
+  const langInfo = resolveLanguageInfo(l);
+
+  // 1) ANIME & MANGA — native AniList GraphQL studio/genre/country filtering!
+  if (type === 'Anime' || type === 'Manga') {
+    const aniType: 'ANIME' | 'MANGA' = type === 'Anime' ? 'ANIME' : 'MANGA';
+    const aniGenre = resolveAniListGenre(g);
+    const batches: ProviderBatch[] = [];
+    let studioMatched = false;
+    if (s) {
+      const studioBatch = await fetchAniListStudioBatch(aniType, s, wave + 1);
+      if (studioBatch.results.length > 0) {
+        studioMatched = true;
+        batches.push(studioBatch);
+      }
+    }
+    // Only run the general AniList query when no studio match locked in the results (prevents mixing WIT STUDIO under MAPPA!)
+    if (!studioMatched) {
+      const baseQuery = query.trim() || c || (!aniGenre && g ? g : '');
+      batches.push(
+        await fetchAniListBatch(aniType, baseQuery, mode, wave + 1, {
+          genre: aniGenre,
+          country: langInfo?.aniCountry,
+        })
+      );
+      if (type === 'Manga' && wave === 0 && (query.trim() || s || c)) {
+        batches.push(await fetchMangaDexBatch([query, s, c].filter(Boolean).join(' '), mode, 0));
+      }
+    }
+    const merged = interleaveAndDedupe(batches, mode);
+    const filtered = merged.results.filter((item) => {
+      const secondary: CatalogFilters = {
+        genre: studioMatched ? g : aniGenre ? undefined : g,
+        studio: studioMatched ? undefined : s,
+        cast: c,
+        language: langInfo?.aniCountry ? undefined : l,
+        minScore: filters.minScore,
+      };
+      return itemMatchesFilters(item, secondary);
+    });
+    const anyMore = batches.some((b) => Boolean(b.hasMore));
+    return { results: filtered, sources: merged.sources, exhausted: !anyMore || wave >= 3, hasEndlessPages: anyMore };
+  }
+
+  // 2) TV — TVmaze Cast Credits + TVmaze 250-show pages (has real genres, studio/network, and language!) + TMDB Discover
+  if (type === 'TV') {
+    const hasTmdb = Boolean((process.env.TMDB_API_KEY || '').trim());
+    const batches: ProviderBatch[] = [];
+    if (wave === 0) {
+      const jobs: Promise<ProviderBatch>[] = [];
+      if (hasTmdb) jobs.push(fetchTmdbDiscover('TV', filters, 1));
+      if (c) jobs.push(fetchTvMazeActorShows(c));
+      if (query.trim() || s || g) {
+        const searchTerm = query.trim() || s || '';
+        if (searchTerm) {
+          jobs.push(
+            fetchJson(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(searchTerm)}`)
+              .then((rows) => ({
+                source: 'TVmaze Search',
+                results: asArray<any>(rows).filter((r) => r?.show?.id).map((r) => mapTvMazeShow(r.show, 'TVmaze')),
+              }))
+              .catch(() => ({ source: 'TVmaze Search', results: [] }))
+          );
+        }
+      }
+      // Pull two TVmaze pages (500 rich shows with real genres/language/network!)
+      jobs.push(
+        Promise.allSettled([
+          fetchJson('https://api.tvmaze.com/shows?page=0'),
+          fetchJson('https://api.tvmaze.com/shows?page=1'),
+        ]).then((res) => {
+          const all: CatalogResult[] = [];
+          for (const r of res) {
+            if (r.status === 'fulfilled') {
+              for (const show of asArray<any>(r.value)) {
+                if (show?.id && show?.name && show?.image?.medium) all.push(mapTvMazeShow(show, 'TVmaze'));
+              }
+            }
+          }
+          return { source: 'TVmaze Index', results: all, hasMore: true };
+        })
+      );
+      batches.push(...(await Promise.all(jobs)));
+    } else {
+      const pA = wave * 2;
+      const pB = wave * 2 + 1;
+      const res = await Promise.allSettled([
+        hasTmdb ? fetchTmdbDiscover('TV', filters, wave + 1) : Promise.resolve({ source: 'TMDB Discover', results: [], hasMore: false }),
+        fetchJson(`https://api.tvmaze.com/shows?page=${pA}`).then((rows) => ({
+          source: 'TVmaze Index',
+          results: asArray<any>(rows).filter((x) => x?.id && x?.name).map((x) => mapTvMazeShow(x, 'TVmaze')),
+          hasMore: asArray<any>(rows).length > 0,
+        })).catch(() => ({ source: 'TVmaze Index', results: [], hasMore: false })),
+        fetchJson(`https://api.tvmaze.com/shows?page=${pB}`).then((rows) => ({
+          source: 'TVmaze Index',
+          results: asArray<any>(rows).filter((x) => x?.id && x?.name).map((x) => mapTvMazeShow(x, 'TVmaze')),
+          hasMore: asArray<any>(rows).length > 0,
+        })).catch(() => ({ source: 'TVmaze Index', results: [], hasMore: false })),
+      ]);
+      for (const r of res) if (r.status === 'fulfilled') batches.push(r.value);
+    }
+
+    const merged = interleaveAndDedupe(batches, mode);
+    const filtered = merged.results
+      .filter((item) => itemMatchesFilters(item, filters))
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    return {
+      results: filtered,
+      sources: merged.sources,
+      exhausted: wave >= 6,
+      hasEndlessPages: true,
+    };
+  }
+
+  // 3) MOVIE — TMDB Discover (when configured) + Keyless Wikidata SPARQL (Actor/Studio/Language!) + IMDb Index + Apple Genre RSS
+  if (type === 'Movie') {
+    const hasTmdb = Boolean((process.env.TMDB_API_KEY || '').trim());
+    if (wave > 2 && !hasTmdb) {
+      return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
+    }
+    const jobs: Promise<ProviderBatch>[] = [];
+    if (hasTmdb) {
+      jobs.push(fetchTmdbDiscover('Movie', filters, wave + 1));
+    }
+
+    // Wikidata SPARQL gives genuine, keyless movie filmographies by Actor, Studio, AND Original Language!
+    if (c || s || l) {
+      jobs.push(
+        fetchWikidataMovies({
+          actor: c,
+          studio: s,
+          language: l,
+          genre: g,
+          offset: wave * 30,
+        })
+      );
+    }
+
+    if (wave === 0) {
+      // Cast / Actor boost from IMDb suggestion index (entry.s holds real cast)
+      if (c) {
+        jobs.push(fetchImdbMovies(c));
+      }
+
+      // Studio / Director boost from ALL franchise terms on IMDb Index (Apple Search throttles bursts with 403)
+      if (s) {
+        const preset = resolveStudioPreset(s);
+        if (preset) {
+          for (const term of preset.searchTerms.slice(0, 4)) {
+            jobs.push(
+              fetchImdbMovies(term).then((batch) => ({
+                ...batch,
+                source: preset.display,
+                results: batch.results.map((r) => ({ ...r, studio: r.studio || preset.display })),
+              }))
+            );
+          }
+        } else {
+          jobs.push(fetchImdbMovies(s));
+        }
+      }
+
+      // Genre filter via Apple Movies official genre RSS feed (reliable HTTP 200!)
+      if (g) {
+        const gn = g.toLowerCase();
+        const appleGenre = APPLE_MOVIE_GENRE_IDS.find((cfg) =>
+          cfg.terms.some((t) => t === gn || gn.includes(t) || t.includes(gn))
+        );
+        if (appleGenre && !l && !c && !s) {
+          jobs.push(
+            fetchItunesMovieRss('topmovies', `Apple ${appleGenre.label}`, 'us', appleGenre.id).then((batch) => ({
+              ...batch,
+              results: batch.results.map((r) => ({
+                ...r,
+                genre: r.genre && r.genre !== 'Film' ? r.genre : appleGenre.label,
+              })),
+            }))
+          );
+        }
+      }
+
+      if (query.trim()) {
+        jobs.push(fetchImdbMovies(query.trim()));
+      }
+
+      // Fallback general Apple Movies RSS chart if only minScore is set
+      if (!g && !s && !c && !l && !query.trim()) {
+        jobs.push(fetchItunesMovieRss('topmovies', 'Apple Top Movies', 'us'));
+      }
+    }
+
+    const batches = await Promise.all(jobs);
+    const merged = interleaveAndDedupe(batches, mode);
+
+    // First keep strict metadata matches; if cast/studio/language came directly from a targeted provider query
+    // (like IMDb/Apple actor search or Apple studio preset) and strict filtering would drop everything, keep verified hits!
+    const strict = merged.results.filter((item) => itemMatchesFilters(item, filters));
+    const relaxed =
+      strict.length > 0
+        ? strict
+        : merged.results.filter((item) => {
+            if (typeof filters.minScore === 'number' && filters.minScore > 0) {
+              if (!itemMatchesFilters(item, { minScore: filters.minScore })) return false;
+            }
+            if (g) {
+              const needles = genreNeedles(g);
+              const hay = `${item.genre || ''} ${item.description || ''}`.toLowerCase();
+              if (!needles.some((nd) => hay.includes(nd))) return false;
+            }
+            return true;
+          });
+    // Sort exact studio/cast/genre matches ahead of broader provider hits
+    const ranked = relaxed.sort((a, b) => {
+      const am = itemMatchesFilters(a, filters) ? 1 : 0;
+      const bm = itemMatchesFilters(b, filters) ? 1 : 0;
+      return bm - am;
+    });
+    return { results: ranked, sources: merged.sources, exhausted: !hasTmdb && wave >= 1, hasEndlessPages: hasTmdb };
+  }
+
+  // 4) ALL OTHER MEDIA (Games, Books, Comics, Music, Podcasts, Audiobooks)
+  // Run targeted upstream search combining query + active filter keywords, then rank strict matches first
+  const combinedQuery = [query.trim(), s, c, g, l].filter(Boolean).join(' ').trim();
+  const baseWave = await fetchCatalogWave(type, combinedQuery, mode, wave, platform);
+  const strict = baseWave.results.filter((item) => itemMatchesFilters(item, filters));
+  const useResults =
+    strict.length > 0
+      ? strict
+      : baseWave.results.filter((item) =>
+          typeof filters.minScore === 'number' && filters.minScore > 0
+            ? itemMatchesFilters(item, { minScore: filters.minScore })
+            : true
+        );
+  return {
+    results: useResults,
+    sources: baseWave.sources,
+    exhausted: baseWave.exhausted || wave >= 1,
+    hasEndlessPages: false,
+  };
+}
+
 async function runCatalogQuery(
   type: string,
   query: string,
@@ -2189,13 +3060,18 @@ async function runCatalogQuery(
   offset: number,
   limit: number,
   coversOnly: boolean,
-  platform = 'all'
+  platform = 'all',
+  filters?: CatalogFilters
 ) {
   const normPlatform = type === 'Game' ? normalizeGamePlatform(platform) : 'all';
   const rawQuery = query.trim();
+  const activeFilter = hasAnyFilter(filters);
+  const filterKey = activeFilter
+    ? `|f:${(filters?.genre || '').trim().toLowerCase()}|${(filters?.studio || '').trim().toLowerCase()}|${(filters?.cast || '').trim().toLowerCase()}|${(filters?.language || '').trim().toLowerCase()}|${filters?.minScore ?? ''}`
+    : '';
   const expanded = rawQuery ? expandSearchQuery(rawQuery) : { primary: '', alternates: [], isAliasHit: false };
   const effectiveQuery = expanded.isAliasHit ? expanded.primary : rawQuery;
-  const poolKey = `pool-v4|${type}|${normPlatform}|${mode}|${rawQuery.toLowerCase()}`;
+  const poolKey = `pool-v5|${type}|${normPlatform}|${mode}|${rawQuery.toLowerCase()}${filterKey}`;
   let pool = getCached<CatalogPoolState>(poolKey);
   if (!pool) {
     pool = {
@@ -2204,7 +3080,7 @@ async function runCatalogQuery(
       sources: [],
       nextWave: 0,
       exhausted: false,
-      hasEndlessPages: !rawQuery,
+      hasEndlessPages: !rawQuery && !activeFilter,
     };
   }
 
@@ -2215,9 +3091,11 @@ async function runCatalogQuery(
 
   // Automatically fetch upstream waves until the requested slice is filled or we hit a safety cap
   let wavesFetched = 0;
-  const MAX_WAVES_PER_REQ = 3;
+  const MAX_WAVES_PER_REQ = activeFilter ? 3 : 3;
   while (countMatching() < offset + limit && !pool.exhausted && wavesFetched < MAX_WAVES_PER_REQ && pool.results.length < 3500) {
-    const wave = await fetchCatalogWave(type, effectiveQuery, mode, pool.nextWave, normPlatform);
+    const wave = activeFilter
+      ? await fetchFilteredCatalogWave(type, effectiveQuery, mode, pool.nextWave, normPlatform, filters!)
+      : await fetchCatalogWave(type, effectiveQuery, mode, pool.nextWave, normPlatform);
     pool.nextWave += 1;
     wavesFetched += 1;
     if (wave.exhausted) pool.exhausted = true;
@@ -2873,9 +3751,19 @@ async function startServer() {
     const coversOnlyRaw = String(req.query.coversOnly || 'false').toLowerCase();
     const coversOnly = coversOnlyRaw === 'true' || coversOnlyRaw === '1';
     const platform = String(req.query.platform || 'all');
+    const minScoreRaw = req.query.minScore !== undefined && String(req.query.minScore).trim() !== ''
+      ? Number(req.query.minScore)
+      : null;
+    const filters: CatalogFilters = {
+      genre: String(req.query.genre || '').slice(0, 60),
+      studio: String(req.query.studio || '').slice(0, 80),
+      cast: String(req.query.cast || '').slice(0, 80),
+      language: String(req.query.language || '').slice(0, 40),
+      minScore: minScoreRaw !== null && Number.isFinite(minScoreRaw) ? minScoreRaw : null,
+    };
 
     try {
-      const data = await runCatalogQuery(type, q, mode, offset, limit, coversOnly, platform);
+      const data = await runCatalogQuery(type, q, mode, offset, limit, coversOnly, platform, filters);
       res.json(data);
     } catch (err: any) {
       res.status(502).json({
@@ -3160,6 +4048,96 @@ async function startServer() {
     }
 
     res.json({ playtimes: results });
+  });
+
+  // --- Universal Multi-Candidate Poster Resolver (retries subtitle-stripped & fallback types, never gives up on 1 host) ---
+  app.get('/api/catalog/poster', async (req, res) => {
+    const rawType = String(req.query.type || 'Movie').trim();
+    const title = String(req.query.title || '').trim().slice(0, 140);
+    const yearNum = Number(req.query.year);
+    const year = Number.isFinite(yearNum) && yearNum > 1850 && yearNum < 2100 ? yearNum : null;
+    if (!title) {
+      res.json({ poster: '', banner: '', candidates: [] });
+      return;
+    }
+    const cacheKey = `poster-v2|${rawType}|${title.toLowerCase()}|${year || ''}`;
+    const cached = getCached<{ poster: string; banner: string; candidates: string[] }>(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
+    const collectFromResults = (list: CatalogResult[], out: string[], seen: Set<string>) => {
+      const needle = normalizeTitleKey(title);
+      const ranked = [...list].sort((a, b) => {
+        const aExact = normalizeTitleKey(a.title) === needle ? 2 : 0;
+        const bExact = normalizeTitleKey(b.title) === needle ? 2 : 0;
+        const aYear = year && a.year === year ? 1 : 0;
+        const bYear = year && b.year === year ? 1 : 0;
+        return bExact + bYear - (aExact + aYear);
+      });
+      for (const r of ranked) {
+        for (const rawUrl of [r.poster, r.banner]) {
+          const u = safeHttps(rawUrl || '');
+          if (u && !seen.has(u)) {
+            seen.add(u);
+            out.push(u);
+          }
+          if (out.length >= 6) return;
+        }
+      }
+    };
+
+    try {
+      const candidates: string[] = [];
+      const seen = new Set<string>();
+      const primary = await runCatalogQuery(rawType, title, 'search', 0, 10, true, 'all');
+      collectFromResults(Array.isArray(primary?.results) ? primary.results : [], candidates, seen);
+
+      // Clean subtitle / curly punctuation retry when first query yields < 2 artwork candidates
+      const simplified = title
+        .replace(/[’‘`]/g, "'")
+        .split(/[:\-–—]/)[0]
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (candidates.length < 2 && simplified && simplified.toLowerCase() !== title.toLowerCase()) {
+        const secondary = await runCatalogQuery(rawType, simplified, 'search', 0, 8, true, 'all');
+        collectFromResults(Array.isArray(secondary?.results) ? secondary.results : [], candidates, seen);
+      }
+
+      // Cross-type fallback if still empty (e.g. Comic <-> Book <-> Manga, Movie <-> Anime/TV)
+      if (candidates.length === 0) {
+        const fallbackType =
+          rawType === 'Comic'
+            ? 'Book'
+            : rawType === 'Manga'
+              ? 'Book'
+              : rawType === 'Book'
+                ? 'Audiobook'
+                : rawType === 'Movie'
+                  ? 'TV'
+                  : rawType === 'TV'
+                    ? 'Movie'
+                    : rawType === 'Anime'
+                      ? 'Manga'
+                      : '';
+        if (fallbackType) {
+          const fb = await runCatalogQuery(fallbackType, simplified || title, 'search', 0, 6, true, 'all');
+          collectFromResults(Array.isArray(fb?.results) ? fb.results : [], candidates, seen);
+        }
+      }
+
+      const result = {
+        poster: candidates[0] || '',
+        banner: candidates[1] || candidates[0] || '',
+        candidates,
+      };
+      // Short TTL for empty results so transient rate limits heal automatically within seconds
+      setCached(cacheKey, result, candidates.length > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS);
+      res.json(result);
+    } catch {
+      res.json({ poster: '', banner: '', candidates: [] });
+    }
   });
 
   // --- Lightweight Keyless Trailer Preview Endpoint (HLS + YouTube + MP4) ---

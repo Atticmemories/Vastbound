@@ -67,6 +67,8 @@ import {
   type PageId,
   type PosterLayoutStyle,
   type PosterSize,
+  type TextScale,
+  type DisplayScale,
   type RatingScale,
   type RubricCriterion,
   type SurfaceTexture,
@@ -1450,38 +1452,113 @@ export const StudioPage: React.FC<StudioPageProps> = ({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
-                {(['small', 'medium', 'large'] as PosterSize[]).map((sz) => (
-                  <button
-                    key={sz}
-                    onClick={() => onUpdateSettings({ posterSize: sz })}
-                    className={`px-2.5 py-1 text-xs font-medium capitalize ${
-                      settings.posterSize === sz
-                        ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
-                        : 'text-[var(--vb-muted)]'
-                    }`}
-                    style={{ borderRadius: '6px' }}
-                  >
-                    {sz}
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
-                {(['compact', 'cozy', 'spacious'] as DensityMode[]).map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => onUpdateSettings({ density: d })}
-                    className={`px-2.5 py-1 text-xs font-medium capitalize ${
-                      settings.density === d
-                        ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
-                        : 'text-[var(--vb-muted)]'
-                    }`}
-                    style={{ borderRadius: '6px' }}
-                  >
-                    {d}
-                  </button>
-                ))}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="space-y-1.5">
+                  <span className="block font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">
+                    Poster Size
+                  </span>
+                  <div className="flex gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
+                    {([
+                      ['small', 'Small'],
+                      ['medium', 'Medium'],
+                      ['large', 'Large'],
+                      ['xlarge', 'Extra Large'],
+                    ] as Array<[PosterSize, string]>).map(([sz, label]) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => onUpdateSettings({ posterSize: sz })}
+                        className={`px-2.5 py-1 text-xs font-medium ${
+                          settings.posterSize === sz
+                            ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
+                            : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                        }`}
+                        style={{ borderRadius: '6px' }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">
+                    Text Size
+                  </span>
+                  <div className="flex gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
+                    {([
+                      ['compact', 'Compact'],
+                      ['default', 'Default'],
+                      ['large', 'Large'],
+                      ['xlarge', 'XL'],
+                    ] as Array<[TextScale, string]>).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => onUpdateSettings({ textScale: val })}
+                        className={`px-2.5 py-1 text-xs font-medium ${
+                          (settings.textScale || 'default') === val
+                            ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
+                            : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                        }`}
+                        style={{ borderRadius: '6px' }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">
+                    Display Width
+                  </span>
+                  <div className="flex gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
+                    {([
+                      ['standard', 'Standard'],
+                      ['wide', 'Wide'],
+                      ['theater', 'Full Theater'],
+                    ] as Array<[DisplayScale, string]>).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => onUpdateSettings({ displayScale: val })}
+                        className={`px-2.5 py-1 text-xs font-medium ${
+                          (settings.displayScale || 'standard') === val
+                            ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
+                            : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                        }`}
+                        style={{ borderRadius: '6px' }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">
+                    Spacing
+                  </span>
+                  <div className="flex gap-1 bg-[var(--vb-surface-2)] p-1" style={{ borderRadius: '8px' }}>
+                    {(['compact', 'cozy', 'spacious'] as DensityMode[]).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => onUpdateSettings({ density: d })}
+                        className={`px-2.5 py-1 text-xs font-medium capitalize ${
+                          settings.density === d
+                            ? 'bg-[var(--vb-surface)] text-[var(--vb-accent)]'
+                            : 'text-[var(--vb-muted)] hover:text-[var(--vb-text)]'
+                        }`}
+                        style={{ borderRadius: '6px' }}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
               <div
                 className="flex gap-1 bg-[var(--vb-surface-2)] p-1"

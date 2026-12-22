@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { MediaType } from '../types/vastbound';
+import {
+  getCachedPosterCandidates,
+  resolvePosterCandidatesUniversal,
+} from '../lib/posterResolver';
 
 interface PosterArtProps {
   src?: string;
@@ -69,14 +73,24 @@ export const PosterArt: React.FC<PosterArtProps> = ({
   priority = false,
   onAspectDetected,
 }) => {
+  const [autoList, setAutoList] = useState<string[]>(() => {
+    if (isUsableImageUrl(src) || isUsableImageUrl(fallbackSrc)) return [];
+    return getCachedPosterCandidates(type, title, year);
+  });
+  const [autoTried, setAutoTried] = useState(false);
+
   const candidates = useMemo(() => {
     const out: string[] = [];
-    if (isUsableImageUrl(src)) out.push(src!.trim());
-    if (isUsableImageUrl(fallbackSrc) && fallbackSrc!.trim() !== src?.trim()) {
-      out.push(fallbackSrc!.trim());
-    }
+    const pushUnique = (url?: string) => {
+      if (!isUsableImageUrl(url)) return;
+      const clean = url!.trim();
+      if (!out.includes(clean)) out.push(clean);
+    };
+    pushUnique(src);
+    pushUnique(fallbackSrc);
+    for (const u of autoList) pushUnique(u);
     return out;
-  }, [src, fallbackSrc]);
+  }, [src, fallbackSrc, autoList]);
 
   const [attemptIdx, setAttemptIdx] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -87,7 +101,32 @@ export const PosterArt: React.FC<PosterArtProps> = ({
     setAttemptIdx(0);
     setLoaded(false);
     setRatio(null);
-  }, [src, fallbackSrc]);
+    setAutoTried(false);
+    if (!isUsableImageUrl(src) && !isUsableImageUrl(fallbackSrc)) {
+      setAutoList(getCachedPosterCandidates(type, title, year));
+    } else {
+      setAutoList([]);
+    }
+  }, [src, fallbackSrc, title, type, year]);
+
+  // Universal auto-resolver: whenever no image exists OR all current candidates failed to load,
+  // fetch up to 6 diverse fallback URLs across providers (with automatic retry & backoff).
+  useEffect(() => {
+    if (attemptIdx < candidates.length || autoTried || !title.trim()) return;
+    let cancelled = false;
+    setAutoTried(true);
+    resolvePosterCandidatesUniversal(type, title, year).then((resolved) => {
+      if (cancelled || resolved.length === 0) return;
+      setAutoList((prev) => {
+        const merged = [...prev];
+        for (const u of resolved) if (!merged.includes(u)) merged.push(u);
+        return merged;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [attemptIdx, candidates.length, autoTried, title, type, year]);
 
   const activeUrl = attemptIdx < candidates.length ? candidates[attemptIdx] : null;
 
@@ -97,12 +136,12 @@ export const PosterArt: React.FC<PosterArtProps> = ({
     setAttemptIdx((prev) => prev + 1);
   };
 
-  // Bail out if a slow external image host stalls (>4.5s) instead of pulsing forever
+  // Bail out gracefully if an external host stalls (>9s) and move straight to the next candidate URL
   useEffect(() => {
     if (!activeUrl || loaded) return;
     const timer = window.setTimeout(() => {
       advanceFallback();
-    }, 4500);
+    }, 9000);
     return () => window.clearTimeout(timer);
   }, [activeUrl, loaded, attemptIdx]);
 
@@ -126,7 +165,7 @@ export const PosterArt: React.FC<PosterArtProps> = ({
         {!loaded && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 animate-pulse"
+            className="absolute inset-0"
             style={{ background: `linear-gradient(135deg, ${g1}, ${g2})` }}
           />
         )}
@@ -135,7 +174,7 @@ export const PosterArt: React.FC<PosterArtProps> = ({
           alt={`${title} cover art`}
           referrerPolicy="no-referrer"
           loading={priority ? 'eager' : 'lazy'}
-          decoding={priority ? 'sync' : 'async'}
+          decoding="async"
           fetchPriority={priority ? 'high' : 'auto'}
           onLoad={(e) => {
             const img = e.currentTarget;
@@ -158,7 +197,7 @@ export const PosterArt: React.FC<PosterArtProps> = ({
           onError={advanceFallback}
           className={`${
             naturalAspect && !clampedRatio ? 'w-full h-auto block' : 'h-full w-full'
-          } ${fit === 'contain' ? 'object-contain' : 'object-cover'} transition-opacity duration-400 ease-out ${
+          } ${fit === 'contain' ? 'object-contain' : 'object-cover'} transition-opacity duration-200 ease-out ${
             loaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
@@ -200,7 +239,7 @@ export const PosterArt: React.FC<PosterArtProps> = ({
         <line x1="0" y1="220" x2="200" y2="165" stroke="white" strokeWidth="0.5" />
       </svg>
 
-      <div className="relative z-10 flex items-center justify-between text-[10px] tracking-[0.14em] text-white/60 font-mono-num">
+      <div className="relative z-10 flex items-center justify-between text-[11px] tracking-[0.12em] text-white/75 font-mono-num">
         <span>{TYPE_MONOS[type]}</span>
         {year ? <span>{year}</span> : null}
       </div>

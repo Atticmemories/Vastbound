@@ -15,6 +15,7 @@ import {
   Music2,
   Network,
   Pencil,
+  Play,
   Quote,
   Radio,
   Repeat,
@@ -72,6 +73,7 @@ import { getEnabledModules } from '../lib/modules';
 import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
 import { RubricRadarChart } from './RubricRadarChart';
 import { IdentifyModal } from './IdentifyModal';
+import { CinemaTrailerPlayer, TRAILER_SUPPORTED_TYPES, useTrailerLookup } from './CinemaTrailerPlayer';
 
 interface LivingDossierModalProps {
   world: WorldItem;
@@ -124,6 +126,18 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
   const modules = useMemo(() => getEnabledModules(state.settings), [state.settings]);
   const [editingPoster, setEditingPoster] = useState(false);
   const [identifyOpen, setIdentifyOpen] = useState(false);
+  const [showTrailer, setShowTrailer] = useState(false);
+  const canWatchTrailer = TRAILER_SUPPORTED_TYPES.has(world.type);
+  const { trailer: dossierTrailer, loading: dossierTrailerLoading } = useTrailerLookup(
+    showTrailer,
+    {
+      provider: world.provider,
+      id: world.providerId,
+      title: world.title,
+      type: world.type,
+      year: world.year,
+    }
+  );
   const [posterUrlDraft, setPosterUrlDraft] = useState(world.poster || '');
   const [posterError, setPosterError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -200,6 +214,8 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
   useEffect(() => {
     setTab('overview');
     setEditingPoster(false);
+    setIdentifyOpen(false);
+    setShowTrailer(false);
     setEditingRubric(false);
     setConfirmDelete(false);
     setPosterError('');
@@ -763,6 +779,21 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
 
                 {/* Primary Monograph Actions */}
                 <div className="flex flex-wrap items-center gap-2">
+                  {canWatchTrailer && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTrailer((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
+                        showTrailer
+                          ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
+                          : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface)] text-[var(--vb-text)] hover:border-[var(--vb-accent)]'
+                      }`}
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <Play className="h-3.5 w-3.5" fill={showTrailer ? 'currentColor' : 'none'} />
+                      {showTrailer ? 'Hide Trailer' : 'Watch Trailer'}
+                    </button>
+                  )}
                   <button
                     onClick={() => setTab('chronicle')}
                     title="Optional: manually record or override time spent"
@@ -874,6 +905,22 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
 
           {/* MONOGRAPH BODY */}
           <div className="px-6 py-7 md:px-9 md:py-8">
+            {showTrailer && canWatchTrailer && (
+              <div
+                className="mb-6 overflow-hidden border border-[var(--vb-border-strong)] bg-black"
+                style={{ borderRadius: 'var(--vb-radius)' }}
+              >
+                <CinemaTrailerPlayer
+                  trailer={dossierTrailer}
+                  loading={dossierTrailerLoading}
+                  title={world.title}
+                  posterUrl={world.banner || world.poster}
+                  defaultMuted={false}
+                  showClose
+                  onClose={() => setShowTrailer(false)}
+                />
+              </div>
+            )}
             {tab === 'overview' && (
               <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.25fr_0.95fr]">
                 {/* LEFT COLUMN: Editorial Narrative, Metadata & Episode/Chapter Grid */}

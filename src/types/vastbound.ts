@@ -480,7 +480,9 @@ export type NarrativeTone = 'reflective' | 'playful' | 'minimal' | 'off';
 export type DensityMode = 'compact' | 'cozy' | 'spacious';
 export type CardShape = 'sharp' | 'soft' | 'rounded';
 export type FontStyle = 'editorial' | 'modern' | 'archival';
-export type PosterSize = 'small' | 'medium' | 'large';
+export type PosterSize = 'small' | 'medium' | 'large' | 'xlarge';
+export type TextScale = 'compact' | 'default' | 'large' | 'xlarge';
+export type DisplayScale = 'standard' | 'wide' | 'theater';
 export type PosterLayoutStyle = 'adaptive-bento' | 'uniform-grid' | 'list' | 'table';
 export type CardHoverStyle = 'spotlight' | 'trailer' | 'sheen' | 'quiet';
 export type LibraryViewMode = 'grid' | 'physical' | 'list' | 'table' | 'shelf';
@@ -588,6 +590,8 @@ export interface AppearanceSettings {
   backdropOpacity?: number; // 0-60 hero ambient intensity
   fontStyle: FontStyle;
   posterSize: PosterSize;
+  textScale?: TextScale;
+  displayScale?: DisplayScale;
   posterLayout?: PosterLayoutStyle;
   hoverStyle?: CardHoverStyle;
   posterFit?: 'natural' | 'uniform';

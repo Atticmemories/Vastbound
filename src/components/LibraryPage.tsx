@@ -296,9 +296,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const gridColsClass =
     state.settings.posterSize === 'small'
       ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-6'
-      : state.settings.posterSize === 'large'
-        ? 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-4'
-        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+      : state.settings.posterSize === 'xlarge'
+        ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+        : state.settings.posterSize === 'large'
+          ? 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-4'
+          : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
 
   return (
     <div className="space-y-6">
@@ -810,8 +812,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           className={
             gridStyle === 'mixed'
               ? 'grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 grid-flow-dense items-start gap-x-4 gap-y-6'
-              : `grid gap-x-5 gap-y-7 ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`
+              : `grid ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`
           }
+          style={{ gap: 'var(--vb-grid-gap, 20px)' }}
         >
           {filtered.map((world, idx) => {
             const checked = selectedIds.has(world.id);
