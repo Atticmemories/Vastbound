@@ -6,11 +6,12 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const isDemoBuild = process.env.VITE_DEMO_MODE === 'true';
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
+      ...(isDemoBuild ? [] : [VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
@@ -82,7 +83,7 @@ export default defineConfig(() => {
           enabled: false,
           type: 'module',
         },
-      }),
+      })]),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

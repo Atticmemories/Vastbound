@@ -150,7 +150,10 @@
         <a href="#statuses">Formats</a>
         <a href="#self-host">Self-Host</a>
       </nav>
-      <a class="btn btn-primary" href="https://github.com/Atticmemories/Vastbound" target="_blank" rel="noopener">★ GitHub Repo</a>
+      <div style="display:flex;gap:10px;align-items:center;">
+        <a class="btn" href="https://github.com/Atticmemories/Vastbound" target="_blank" rel="noopener">★ GitHub</a>
+        <a class="btn btn-primary" href="app/">Try Live Demo →</a>
+      </div>
     </div>
   </header>
 
@@ -162,10 +165,13 @@
         Track Movies, TV, Anime, Manga, Games, Books, Comics, Music, Podcasts, and Audiobooks in one fast, local-first app—with keyless discovery, brandless trailers, and atomic JSON storage you actually own.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="#self-host">Run with Docker in 30s</a>
+        <a class="btn btn-primary" href="app/">▶ Launch Live Interactive Demo</a>
+        <a class="btn" href="#self-host">Run with Docker in 30s</a>
         <a class="btn" href="https://github.com/Atticmemories/Vastbound" target="_blank" rel="noopener">View Source on GitHub</a>
-        <a class="btn" href="vastbound-demo.mp4" download>Download 1080p Demo</a>
       </div>
+      <p style="font-size:13.5px;color:var(--muted);margin:-24px auto 34px;max-width:680px;">
+        Test the full Vastbound interface directly in your browser (pre-loaded sample library, saved locally in your browser, live AniList &amp; TVmaze discovery). Self-host with Docker for Wikidata/IMDb/Steam HLS trailers &amp; Jellyfin sync.
+      </p>
       <div class="video-shell">
         <video controls playsinline preload="metadata" poster="banner.jpg">
           <source src="vastbound-demo.mp4" type="video/mp4" />

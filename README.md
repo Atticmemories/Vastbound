@@ -52,8 +52,9 @@
 
 Like [Tonkatsu Box](https://github.com/hacan359/tonkatsu_box), Vastbound runs an Express backend for keyless API proxying, HLTB lookups, Jellyfin webhooks, and atomic local JSON storage—so the **full app is self-hosted via Docker or Node.js**, while **GitHub Pages** hosts the public showcase site & interactive preview:
 
-- **Showcase URL:** [https://atticmemories.github.io/Vastbound/](https://atticmemories.github.io/Vastbound/)
-- **Source:** [`docs/index.html`](docs/index.html) deployed automatically by [`.github/workflows/pages.yml`](.github/workflows/pages.yml)
+- **Try the Interactive App in Browser:** **[https://atticmemories.github.io/Vastbound/app/](https://atticmemories.github.io/Vastbound/app/)** *(pre-loaded sample library, saved locally in your browser, zero install — self-host for full backend, Wikidata/IMDb/Steam HLS trailers & Jellyfin sync)*
+- **Showcase & Video Site:** [https://atticmemories.github.io/Vastbound/](https://atticmemories.github.io/Vastbound/)
+- **Source:** [`docs/index.html`](docs/index.html) + built static preview [`docs/app/`](docs/app/), published automatically when GitHub Pages is enabled.
 - **One-time activation on GitHub:** Open **Repository Settings → Pages → Build and deployment → Source** and select **GitHub Actions** (or **Deploy from a branch → `main` / `/docs`**).
 
 ---
