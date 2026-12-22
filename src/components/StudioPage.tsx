@@ -1615,7 +1615,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             {(
               [
                 ['spotlight', 'Spotlight Pane', 'Calm upward glide plus a wide floating preview pane showing synopsis, rating, and quick actions.'],
-                ['trailer', 'Trailer Preview', 'Wide floating preview pane that plays direct game trailers (muted) or links cleanly to official trailers.'],
+                ['trailer', 'Trailer Preview', 'Non-blocking corner preview that plays muted trailers for Games, Anime, Movies & TV (spotlight art for books, manga & comics).'],
                 ['sheen', 'Warm Sheen', 'Gentle lift, warm accent rim, and a smooth diagonal light sweep across the poster surface.'],
                 ['quiet', 'Quiet & Still', 'Zero hover movement — crisp border focus only for ultra-calm browsing.'],
               ] as Array<[CardHoverStyle, string, string]>

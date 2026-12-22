@@ -385,14 +385,28 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     });
   }, [loadingMore, loading, hasMore, fetchCatalog, activeType, gamePlatform, submittedQuery, browseMode, offset, batchLimit, autoCoversOnly]);
 
-  // Smooth automatic infinite scroll as user approaches the bottom of the feed
+  const lastAutoOffsetRef = useRef<number>(-1);
+  const hasActiveClientFilters =
+    hideOwned ||
+    [genreFilter, studioFilter, castFilter, languageFilter, minScoreFilter].some((v) => v.trim().length > 0);
+
+  // Reset auto-scroll offset tracker whenever the underlying query/category changes
+  useEffect(() => {
+    lastAutoOffsetRef.current = -1;
+  }, [activeType, gamePlatform, browseMode, submittedQuery, batchLimit]);
+
+  // Smooth automatic infinite scroll as user approaches the bottom of the feed.
+  // IMPORTANT: Pause auto-loading whenever client-side filters or "Hide saved" are active so filtering
+  // down to 0 matches (e.g. Studio = "marvel") can NEVER pull the sentinel into view and trigger a search loop.
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || !hasMore || loading || loadingMore || results.length === 0) return;
+    if (!el || !hasMore || loading || loadingMore || results.length === 0 || hasActiveClientFilters) return;
+    if (offset <= lastAutoOffsetRef.current) return;
     if (typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
+          lastAutoOffsetRef.current = offset;
           handleLoadMore();
         }
       },
@@ -400,7 +414,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasMore, loading, loadingMore, results.length, handleLoadMore]);
+  }, [hasMore, loading, loadingMore, results.length, hasActiveClientFilters, offset, handleLoadMore]);
 
   const handleToggleSort = (key: TableSortKey) => {
     if (sortKey === key) {
@@ -860,6 +874,25 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 : `Try another search phrase or add “${query || activeType}” directly to your archive manually.`}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {(studioFilter.trim() || castFilter.trim() || genreFilter.trim()) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const term = (studioFilter.trim() || castFilter.trim() || genreFilter.trim());
+                  setGenreFilter('');
+                  setStudioFilter('');
+                  setCastFilter('');
+                  setLanguageFilter('');
+                  setMinScoreFilter('');
+                  setQuery(term);
+                  setSubmittedQuery(term);
+                }}
+                className="border border-[var(--vb-accent)]/50 bg-[var(--vb-accent-soft)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent)] hover:border-[var(--vb-accent)]"
+                style={{ borderRadius: '8px' }}
+              >
+                Search catalog for “{studioFilter.trim() || castFilter.trim() || genreFilter.trim()}”
+              </button>
+            )}
             {activeAdvancedFilterCount > 0 && (
               <button
                 type="button"

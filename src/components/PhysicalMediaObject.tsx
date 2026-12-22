@@ -117,7 +117,7 @@ export const PhysicalMediaObject: React.FC<PhysicalMediaObjectProps> = ({
           />
           {indexLabel && (
             <span
-              className="pointer-events-none absolute left-2 top-2 bg-black/75 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)] backdrop-blur-sm"
+              className="pointer-events-none absolute left-2 top-2 bg-black/85 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)]"
               style={{ borderRadius: '3px' }}
             >
               {indexLabel}
@@ -172,7 +172,7 @@ export const PhysicalMediaObject: React.FC<PhysicalMediaObjectProps> = ({
 
           {indexLabel && (
             <span
-              className="pointer-events-none absolute left-3 top-2 bg-black/75 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)] backdrop-blur-sm"
+              className="pointer-events-none absolute left-3 top-2 bg-black/85 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)]"
               style={{ borderRadius: '3px' }}
             >
               {indexLabel}
@@ -236,7 +236,7 @@ export const PhysicalMediaObject: React.FC<PhysicalMediaObjectProps> = ({
 
           {indexLabel && (
             <span
-              className="pointer-events-none absolute left-2.5 top-2.5 bg-black/75 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)] backdrop-blur-sm"
+              className="pointer-events-none absolute left-2.5 top-2.5 bg-black/85 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)]"
               style={{ borderRadius: '3px' }}
             >
               {indexLabel}
@@ -285,7 +285,7 @@ export const PhysicalMediaObject: React.FC<PhysicalMediaObjectProps> = ({
         {/* Delicate Criterion-inspired corner index hairline */}
         {indexLabel && (
           <span
-            className="pointer-events-none absolute left-2.5 top-2.5 bg-black/75 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)] backdrop-blur-sm"
+            className="pointer-events-none absolute left-2.5 top-2.5 bg-black/85 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-accent)]"
             style={{ borderRadius: '3px' }}
           >
             {indexLabel}

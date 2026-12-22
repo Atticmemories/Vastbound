@@ -903,7 +903,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   <button
                     onClick={() => toggleSelect(world.id)}
                     aria-label={`Select ${world.title}`}
-                    className={`absolute left-2.5 top-2.5 p-1 text-white/90 bg-black/55 backdrop-blur-sm transition-opacity ${
+                    className={`absolute left-2.5 top-2.5 p-1 text-white/90 bg-black/75 transition-opacity ${
                       checked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
                     }`}
                     style={{ borderRadius: '6px' }}
@@ -1005,7 +1005,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       <button
                         onClick={() => toggleSelect(world.id)}
                         aria-label={`Select ${world.title}`}
-                        className={`absolute left-2 top-2 z-20 p-1 text-white/90 bg-black/55 backdrop-blur-sm transition-opacity ${
+                        className={`absolute left-2 top-2 z-20 p-1 text-white/90 bg-black/75 transition-opacity ${
                           checked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
                         }`}
                         style={{ borderRadius: '5px' }}

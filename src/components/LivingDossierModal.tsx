@@ -539,7 +539,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
 
   return (
     <div
-      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-5 backdrop-blur-sm"
+      className="vb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label={`${world.title} collector monograph`}
@@ -550,8 +550,18 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
         style={{ borderRadius: 'calc(var(--vb-radius) + 4px)' }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Pinned Close Button (never moves while scrolling inside details) */}
+        <button
+          onClick={onClose}
+          aria-label="Close monograph"
+          className="absolute right-4 top-4 z-30 flex h-9 w-9 items-center justify-center border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
+          style={{ borderRadius: '8px' }}
+        >
+          <X className="h-4 w-4" />
+        </button>
+
         {/* Scrollable Collector's Monograph Canvas */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto overscroll-contain">
           {/* FULL-BLEED CHAMELEON ATMOSPHERIC HEADER */}
           <div className="relative overflow-hidden border-b border-[var(--vb-border)]">
             {backdropSrc && (
@@ -560,8 +570,9 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                 alt=""
                 aria-hidden="true"
                 referrerPolicy="no-referrer"
-                className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover object-center blur-2xl"
-                style={{ opacity: 0.24 }}
+                decoding="async"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+                style={{ opacity: 0.14 }}
               />
             )}
             {/* Chameleon cover-art ambient wash + readability scrim */}
@@ -570,20 +581,10 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
               className="pointer-events-none absolute inset-0"
               style={{
                 background: chameleonEnabled
-                  ? `radial-gradient(ellipse at 18% 15%, ${chameleon.glow} 0%, transparent 62%), linear-gradient(180deg, transparent 0%, var(--vb-surface) 96%)`
+                  ? `radial-gradient(ellipse at 18% 15%, ${chameleon.glow} 0%, transparent 62%), linear-gradient(180deg, rgba(12,15,21,0.35) 0%, var(--vb-surface) 94%)`
                   : 'linear-gradient(180deg, var(--vb-surface-2) 0%, var(--vb-surface) 96%)',
               }}
             />
-
-            {/* Floating Close Button */}
-            <button
-              onClick={onClose}
-              aria-label="Close monograph"
-              className="absolute right-4 top-4 z-20 flex h-9 w-9 items-center justify-center border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/85 text-[var(--vb-muted)] backdrop-blur-md transition-colors hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
-              style={{ borderRadius: '8px' }}
-            >
-              <X className="h-4 w-4" />
-            </button>
 
             <div className="relative z-10 grid grid-cols-1 gap-6 px-6 pb-6 pt-7 md:grid-cols-[176px_1fr] md:items-end md:gap-8 md:px-9 md:pb-7 md:pt-9">
               {/* Physical Media Object Showcase */}
@@ -622,7 +623,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
 
                 {editingPoster && (
                   <div
-                    className="space-y-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]/95 p-2.5 shadow-lg backdrop-blur-md"
+                    className="space-y-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] p-2.5 shadow-lg"
                     style={{ borderRadius: '8px' }}
                   >
                     <input
@@ -2723,7 +2724,7 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
         {/* Lightbox Preview (accessible from both Monograph preview and Scrapbook tab) */}
         {lightboxImage && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-6 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/92 p-6"
             onClick={() => setLightboxImage(null)}
           >
             <div className="relative max-h-[90vh] max-w-4xl space-y-3" onClick={(e) => e.stopPropagation()}>

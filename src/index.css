@@ -157,11 +157,11 @@ body {
 @keyframes vb-modal-in {
   from {
     opacity: 0;
-    transform: translateY(16px) scale(0.975);
+    transform: translateY(10px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
@@ -203,11 +203,11 @@ body {
 }
 
 .vb-modal-enter {
-  animation: vb-modal-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: vb-modal-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .vb-backdrop-enter {
-  animation: vb-backdrop-in 0.2s ease-out both;
+  animation: vb-backdrop-in 0.16s ease-out forwards;
 }
 
 .vb-bar-fill {
@@ -215,23 +215,18 @@ body {
   animation: vb-bar-grow 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Tactile, low-hardware GPU-only button & card micro-interactions */
+/* Tactile, zero-jitter button feedback (no vertical jumping under scroll cursors) */
 button:not(:disabled) {
   transition:
-    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease,
-    opacity 160ms ease,
-    box-shadow 180ms ease;
-}
-
-button:not(:disabled):hover {
-  transform: translateY(-1px);
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease,
+    box-shadow 150ms ease;
 }
 
 button:not(:disabled):active {
-  transform: scale(0.97);
+  opacity: 0.88;
 }
 
 button:not(:disabled):focus-visible {
@@ -240,7 +235,7 @@ button:not(:disabled):focus-visible {
 }
 
 button.bg-\[var\(--vb-accent\)\]:not(:disabled):hover {
-  box-shadow: 0 6px 20px -4px color-mix(in srgb, var(--vb-accent) 45%, transparent);
+  box-shadow: 0 4px 16px -4px color-mix(in srgb, var(--vb-accent) 45%, transparent);
 }
 
 .vb-card-hover {

@@ -3162,55 +3162,202 @@ async function startServer() {
     res.json({ playtimes: results });
   });
 
-  // --- Lightweight Keyless Trailer Preview Endpoint ---
+  // --- Lightweight Keyless Trailer Preview Endpoint (HLS + YouTube + MP4) ---
   app.get('/api/catalog/trailer', async (req, res) => {
     const provider = String(req.query.provider || '').toLowerCase();
     const id = String(req.query.id || '').slice(0, 64);
     const title = String(req.query.title || '').trim().slice(0, 140);
     const type = String(req.query.type || 'Movie').trim();
+    if (!['Movie', 'TV', 'Anime', 'Game'].includes(type)) {
+      res.json({ videoUrl: '', posterUrl: '', searchUrl: '' });
+      return;
+    }
     const year = String(req.query.year || '').trim().slice(0, 8);
     const searchQuery = [title, year, type === 'Game' ? 'gameplay trailer' : 'official trailer']
       .filter(Boolean)
       .join(' ');
     const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`;
 
-    const cacheKey = `trailer|${provider}|${id}|${title.toLowerCase()}`;
+    const cacheKey = `trailer-v3|${provider}|${id}|${type}|${title.toLowerCase()}`;
     const cached = getCached<any>(cacheKey);
     if (cached) {
       res.json(cached);
       return;
     }
 
-    let videoUrl = '';
-    let posterUrl = '';
+    const extractSteamTrailer = async (steamAppId: string) => {
+      const raw = await fetchJson(`https://store.steampowered.com/api/appdetails?appids=${steamAppId}&filters=movies,basic&l=english`);
+      const entry = raw?.[steamAppId]?.data;
+      const movies: any[] = Array.isArray(entry?.movies) ? entry.movies : [];
+      const movie = movies.find((m) => m?.highlight) || movies[0];
+      if (!movie) return null;
+      const hlsUrl = safeHttps(movie?.hls_h264 || '');
+      const mp4Url = safeHttps(movie?.mp4?.['480'] || movie?.mp4?.max || movie?.webm?.['480'] || movie?.webm?.max || '');
+      const posterUrl = safeHttps(movie?.thumbnail || entry?.header_image || '');
+      if (hlsUrl || mp4Url) {
+        return {
+          videoUrl: mp4Url || hlsUrl,
+          streamType: mp4Url ? 'mp4' : 'hls',
+          posterUrl,
+          searchUrl,
+        };
+      }
+      return posterUrl ? { videoUrl: '', posterUrl, searchUrl } : null;
+    };
+
+    const sanitizeYtId = (rawId: unknown): string => {
+      const cleaned = String(rawId || '').trim();
+      return /^[A-Za-z0-9_-]{6,16}$/.test(cleaned) ? cleaned : '';
+    };
+
+    let fallbackPosterUrl = '';
+
+    const fetchYoutubeTrailerId = async (q: string): Promise<string> => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const r = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (!r.ok) return '';
+        const html = await r.text();
+        const matches = html.match(/"videoId":"([A-Za-z0-9_-]{11})"/g) || [];
+        for (const m of matches) {
+          const idMatch = m.match(/"videoId":"([A-Za-z0-9_-]{11})"/);
+          if (idMatch?.[1]) return idMatch[1];
+        }
+        return '';
+      } catch {
+        return '';
+      }
+    };
 
     try {
-      // Real direct playable MP4/WebM trailers for Steam/CheapShark games
+      // 1) Direct Steam App ID lookup (Steam, CheapShark, Steam-indexed games)
       if ((provider === 'steam' || provider === 'cheapshark') && /^\d+$/.test(id)) {
-        const raw = await fetchJson(`https://store.steampowered.com/api/appdetails?appids=${id}&l=english`);
-        const entry = raw?.[id]?.data;
-        const movie = Array.isArray(entry?.movies) ? entry.movies[0] : null;
-        if (movie) {
-          videoUrl =
-            safeHttps(movie?.mp4?.['480'] || movie?.mp4?.max || movie?.webm?.['480'] || movie?.webm?.max) || '';
-          posterUrl = safeHttps(movie?.thumbnail || entry?.header_image || '');
+        const hit = await extractSteamTrailer(id);
+        if (hit?.videoUrl) {
+          const ytBackup = title ? await fetchYoutubeTrailerId(searchQuery) : '';
+          const payload = ytBackup ? { ...hit, youtubeId: ytBackup } : hit;
+          setCached(cacheKey, payload);
+          res.json(payload);
+          return;
+        }
+        if (hit?.posterUrl) fallbackPosterUrl = hit.posterUrl;
+      }
+
+      // 2) For ANY Game without direct Steam trailer, search Steam Store by title
+      if (type === 'Game' && title) {
+        const steamSearch = await fetchJson(
+          `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(title)}&l=english&cc=US`
+        );
+        const candidates: any[] = Array.isArray(steamSearch?.items) ? steamSearch.items : [];
+        const needle = normalizeTitleKey(title);
+        const best =
+          candidates.find((c) => normalizeTitleKey(c?.name || '') === needle) ||
+          candidates.find((c) => normalizeTitleKey(c?.name || '').includes(needle) || needle.includes(normalizeTitleKey(c?.name || ''))) ||
+          candidates[0];
+        if (best?.id && /^\d+$/.test(String(best.id))) {
+          const hit = await extractSteamTrailer(String(best.id));
+          if (hit?.videoUrl) {
+            setCached(cacheKey, hit);
+            res.json(hit);
+            return;
+          }
+          if (hit?.posterUrl && !fallbackPosterUrl) fallbackPosterUrl = hit.posterUrl;
         }
       }
-      // AniList trailer shortcut when available
-      if (!videoUrl && provider === 'anilist' && /^\d+$/.test(id)) {
+
+      // 3) AniList YouTube trailer (direct ID for AniList, or title search for any Anime)
+      if (provider === 'anilist' && /^\d+$/.test(id)) {
         const ql = `query ($id: Int) { Media(id: $id) { trailer { id site } bannerImage } }`;
         const json = await fetchJson('https://graphql.anilist.co', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query: ql, variables: { id: Number(id) } }),
         });
-        const tr = json?.data?.Media?.trailer;
-        if (tr?.site === 'youtube' && tr?.id) {
+        const ytId = json?.data?.Media?.trailer?.site === 'youtube' ? sanitizeYtId(json?.data?.Media?.trailer?.id) : '';
+        if (ytId) {
           const payload = {
             videoUrl: '',
             posterUrl: safeHttps(json?.data?.Media?.bannerImage || ''),
-            youtubeId: String(tr.id),
-            searchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(String(tr.id))}`,
+            youtubeId: ytId,
+            searchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`,
+          };
+          setCached(cacheKey, payload);
+          res.json(payload);
+          return;
+        }
+      } else if (type === 'Anime' && title) {
+        const ql = `query ($search: String) { Media(search: $search, type: ANIME) { trailer { id site } bannerImage } }`;
+        const json = await fetchJson('https://graphql.anilist.co', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: ql, variables: { search: title } }),
+        });
+        const ytId = json?.data?.Media?.trailer?.site === 'youtube' ? sanitizeYtId(json?.data?.Media?.trailer?.id) : '';
+        if (ytId) {
+          const payload = {
+            videoUrl: '',
+            posterUrl: safeHttps(json?.data?.Media?.bannerImage || ''),
+            youtubeId: ytId,
+            searchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`,
+          };
+          setCached(cacheKey, payload);
+          res.json(payload);
+          return;
+        }
+      }
+
+      // 4) Optional server-side TMDB trailer for Movies/TV when TMDB_API_KEY is configured
+      const tmdbKey = process.env.TMDB_API_KEY;
+      if (tmdbKey && (type === 'Movie' || type === 'TV')) {
+        const mediaKind = type === 'Movie' ? 'movie' : 'tv';
+        let tmdbId = provider === 'tmdb' && /^\d+$/.test(id) ? id : '';
+        if (!tmdbId && title) {
+          const s = await fetchJson(
+            `https://api.themoviedb.org/3/search/${mediaKind}?api_key=${encodeURIComponent(tmdbKey)}&query=${encodeURIComponent(title)}${year ? `&year=${encodeURIComponent(year)}` : ''}`
+          );
+          tmdbId = s?.results?.[0]?.id ? String(s.results[0].id) : '';
+        }
+        if (tmdbId) {
+          const vids = await fetchJson(
+            `https://api.themoviedb.org/3/${mediaKind}/${tmdbId}/videos?api_key=${encodeURIComponent(tmdbKey)}`
+          );
+          const list: any[] = Array.isArray(vids?.results) ? vids.results : [];
+          const picked =
+            list.find((v) => v?.site === 'YouTube' && v?.type === 'Trailer' && v?.official) ||
+            list.find((v) => v?.site === 'YouTube' && v?.type === 'Trailer') ||
+            list.find((v) => v?.site === 'YouTube');
+          const ytId = sanitizeYtId(picked?.key);
+          if (ytId) {
+            const payload = {
+              videoUrl: '',
+              posterUrl: fallbackPosterUrl,
+              youtubeId: ytId,
+              searchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`,
+            };
+            setCached(cacheKey, payload);
+            res.json(payload);
+            return;
+          }
+        }
+      }
+
+      // 5) Keyless YouTube official trailer fallback for Movies, TV, Anime & non-Steam Games
+      if (title) {
+        const ytId = await fetchYoutubeTrailerId(searchQuery);
+        if (ytId) {
+          const payload = {
+            videoUrl: '',
+            posterUrl: fallbackPosterUrl,
+            youtubeId: ytId,
+            searchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`,
           };
           setCached(cacheKey, payload);
           res.json(payload);
@@ -3218,10 +3365,10 @@ async function startServer() {
         }
       }
     } catch {
-      // Fallback cleanly to searchUrl
+      // Fall back cleanly to searchUrl
     }
 
-    const payload = { videoUrl, posterUrl, searchUrl };
+    const payload = { videoUrl: '', posterUrl: fallbackPosterUrl, searchUrl };
     setCached(cacheKey, payload);
     res.json(payload);
   });
