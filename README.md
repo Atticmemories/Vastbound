@@ -37,13 +37,13 @@
 
 <div align="center">
 
-<a href="https://github.com/Atticmemories/Vastbound/raw/main/docs/vastbound-demo.mp4">
-  <img src="docs/banner.jpg" alt="Watch the Vastbound 1080p showcase video (1:22)" width="100%" />
+<a href="https://atticmemories.github.io/Vastbound/">
+  <img src="docs/vastbound-demo-preview.gif" alt="Vastbound animated showcase preview — click for full 1080p video with audio" width="100%" />
 </a>
 
-**▶ [Watch / Download Full Showcase Video (`docs/vastbound-demo.mp4`, 1080p · 1:22)](docs/vastbound-demo.mp4)**
+**🔊 [Play Full 1080p Video with Audio on Showcase Site](https://atticmemories.github.io/Vastbound/)** · **[Download `docs/vastbound-demo.mp4` (1:22 · 23 MB)](docs/vastbound-demo.mp4)**
 
-*Opens with the "7-tab crisis" & self-hosted tracker comparison, then tours live keyless discovery, universal filters, brandless trailers, Living Dossier, Undo safety net, Constellation graph, Trophy Vault unlock ceremony, themes, Jellyfin sync, and Docker setup.*
+*Note: GitHub strips `<video>` tags referencing repo files in Markdown READMEs—the preview above plays inline automatically, and the showcase site hosts the full 1080p video player with sound. (You can also drag-and-drop `docs/vastbound-demo.mp4` straight into GitHub's README editor to get a native inline MP4 player with audio.)*
 
 </div>
 
