@@ -4065,7 +4065,7 @@ async function startServer() {
       res.json({ poster: '', banner: '', candidates: [] });
       return;
     }
-    const cacheKey = `poster-v3|${rawType}|${normalizeTitleKey(title)}|${year || ''}`;
+    const cacheKey = `poster-v4|${rawType}|${normalizeTitleKey(title)}|${year || ''}`;
     const cached = getCached<{ poster: string; banner: string; candidates: string[] }>(cacheKey);
     if (cached) {
       res.json(cached);
@@ -4075,6 +4075,8 @@ async function startServer() {
     const needle = normalizeTitleKey(title);
     const needleNoThe = needle.replace(/^the\s+/, '');
     const needleTokens = needleNoThe.split(/\s+/).filter(Boolean);
+    // Print/audio formats routinely return newer edition/reprint years (e.g. Dune 1965 -> 2020 edition)
+    const allowEditionYearDrift = ['Book', 'Comic', 'Audiobook', 'Podcast', 'Music'].includes(rawType);
 
     const scoreCandidate = (candTitle: string, candYear: number | null | undefined): number => {
       const cNorm = normalizeTitleKey(candTitle);
@@ -4086,15 +4088,23 @@ async function startServer() {
       const hasCandYear = typeof candYear === 'number' && Number.isFinite(candYear) && candYear > 1850 && candYear < 2100;
       const yearDiff = year && hasCandYear ? Math.abs(Math.round(candYear) - year) : null;
 
-      // Hard-reject clear wrong-year entries (e.g. Spider-Man 2026 for Spider-Man 2001/2002)
-      if (yearDiff !== null && yearDiff >= 2) {
+      // Hard-reject clear wrong-year entries for Movie/TV/Anime/Game (e.g. Spider-Man 2026 for Spider-Man 2001/2002)
+      if (!allowEditionYearDrift && yearDiff !== null && yearDiff >= 2) {
         return -1;
       }
 
       if (exactTitle) {
         if (yearDiff === 0) return 1000;
-        if (yearDiff === 1) return 850;
+        if (yearDiff === 1) return 880;
+        if (allowEditionYearDrift) return yearDiff === null ? 760 : Math.max(620, 820 - Math.min(yearDiff, 60) * 3);
         return 600;
+      }
+
+      // Allow creator-prefixed exact titles for Podcasts/Music (e.g. "Dan Carlin's Hardcore History" for "Hardcore History")
+      if ((rawType === 'Podcast' || rawType === 'Music' || rawType === 'Audiobook') && needleNoThe.length >= 4) {
+        if (cNoThe.endsWith(` ${needleNoThe}`) || cNoThe.includes(` ${needleNoThe} `)) {
+          return 720;
+        }
       }
 
       // Reject sequel/subtitle expansions when the user asked for the base title
@@ -4106,8 +4116,8 @@ async function startServer() {
         needleTokens.every((t, idx) => cTokens[idx] === t);
 
       if (isPrefixExpansion) {
-        // Only allow a subtitle expansion if the release year matches EXACTLY (e.g., query omitted subtitle like "Frieren" -> "Frieren: Beyond Journey's End" 2023)
-        if (year && yearDiff === 0) return 450;
+        if (year && yearDiff === 0) return 480;
+        if (allowEditionYearDrift && needleTokens.length >= 2) return 420;
         if (!year && needleTokens.length >= 2) return 220;
         return -1;
       }
@@ -4117,7 +4127,7 @@ async function startServer() {
         needleTokens.length > cTokens.length &&
         cTokens.length >= 1 &&
         cTokens.every((t, idx) => needleTokens[idx] === t);
-      if (isQueryExpansion && year && yearDiff !== null && yearDiff <= 1) {
+      if (isQueryExpansion && ((year && yearDiff !== null && yearDiff <= 1) || allowEditionYearDrift)) {
         return 350;
       }
 
@@ -4128,7 +4138,7 @@ async function startServer() {
       if (ratio >= 0.8 && needleTokens.length >= 2) {
         if (yearDiff === 0) return 500;
         if (yearDiff === 1) return 380;
-        if (!year) return 260;
+        if (!year || allowEditionYearDrift) return 260;
       }
 
       return -1;
@@ -4191,6 +4201,25 @@ async function startServer() {
       }
     };
 
+    const fetchOpenLibraryCovers = async (queryText: string): Promise<Array<{ title: string; year?: number | null; poster?: string; banner?: string }>> => {
+      try {
+        const data = await fetchJson(
+          `https://openlibrary.org/search.json?title=${encodeURIComponent(queryText)}&limit=10&fields=title,first_publish_year,cover_i`
+        );
+        const docs = Array.isArray(data?.docs) ? data.docs : [];
+        return docs
+          .filter((d: any) => d?.cover_i)
+          .map((d: any) => ({
+            title: String(d?.title || ''),
+            year: typeof d?.first_publish_year === 'number' ? d.first_publish_year : null,
+            poster: `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg`,
+            banner: '',
+          }));
+      } catch {
+        return [];
+      }
+    };
+
     try {
       const candidates: string[] = [];
       const seen = new Set<string>();
@@ -4200,8 +4229,8 @@ async function startServer() {
       const primary = await runCatalogQuery(rawType, title, 'search', 0, 12, true, 'all');
       collectFromResults(Array.isArray(primary?.results) ? primary.results : [], bestScoreRef, candidates, seen);
 
-      // 2) Year-augmented search when release year is known and exact title+year hit wasn't found
-      if (year && bestScoreRef.value < 850) {
+      // 2) Year-augmented search when release year is known and exact title+year hit wasn't found (non-print formats)
+      if (!allowEditionYearDrift && year && bestScoreRef.value < 850) {
         const yearQuery = await runCatalogQuery(rawType, `${title} ${year}`, 'search', 0, 10, true, 'all');
         const nextCands: string[] = [];
         const nextSeen = new Set<string>();
@@ -4240,6 +4269,12 @@ async function startServer() {
             }
           }
         }
+      }
+
+      // 3b) Direct Open Library cover lookup for Book / Comic / Audiobook / Manga
+      if (['Book', 'Comic', 'Audiobook', 'Manga'].includes(rawType) && candidates.length < 3) {
+        const olRows = await fetchOpenLibraryCovers(title);
+        collectFromResults(olRows, bestScoreRef, candidates, seen);
       }
 
       // 4) Subtitle-cleaned retry ONLY when we still have 0 verified matches

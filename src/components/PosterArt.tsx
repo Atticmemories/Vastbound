@@ -3,6 +3,7 @@ import type { MediaType } from '../types/vastbound';
 import {
   getCachedPosterCandidates,
   resolvePosterCandidatesUniversal,
+  subscribePosterCandidates,
 } from '../lib/posterResolver';
 
 interface PosterArtProps {
@@ -77,7 +78,6 @@ export const PosterArt: React.FC<PosterArtProps> = ({
     if (isUsableImageUrl(src) || isUsableImageUrl(fallbackSrc)) return [];
     return getCachedPosterCandidates(type, title, year);
   });
-  const [autoTried, setAutoTried] = useState(false);
 
   const candidates = useMemo(() => {
     const out: string[] = [];
@@ -101,7 +101,6 @@ export const PosterArt: React.FC<PosterArtProps> = ({
     setAttemptIdx(0);
     setLoaded(false);
     setRatio(null);
-    setAutoTried(false);
     if (!isUsableImageUrl(src) && !isUsableImageUrl(fallbackSrc)) {
       setAutoList(getCachedPosterCandidates(type, title, year));
     } else {
@@ -109,24 +108,32 @@ export const PosterArt: React.FC<PosterArtProps> = ({
     }
   }, [src, fallbackSrc, title, type, year]);
 
-  // Universal auto-resolver: whenever no image exists OR all current candidates failed to load,
-  // fetch up to 6 diverse fallback URLs across providers (with automatic retry & backoff).
+  // Persistent exact-poster resolver: whenever no image exists OR all current candidates failed to load,
+  // subscribe and keep retrying with progressive backoff until the exact media poster arrives.
   useEffect(() => {
-    if (attemptIdx < candidates.length || autoTried || !title.trim()) return;
+    if (attemptIdx < candidates.length || !title.trim()) return;
     let cancelled = false;
-    setAutoTried(true);
-    resolvePosterCandidatesUniversal(type, title, year).then((resolved) => {
+    const mergeResolved = (resolved: string[]) => {
       if (cancelled || resolved.length === 0) return;
       setAutoList((prev) => {
         const merged = [...prev];
-        for (const u of resolved) if (!merged.includes(u)) merged.push(u);
-        return merged;
+        let added = false;
+        for (const u of resolved) {
+          if (!merged.includes(u)) {
+            merged.push(u);
+            added = true;
+          }
+        }
+        return added ? merged : prev;
       });
-    });
+    };
+    const unsubscribe = subscribePosterCandidates(type, title, year, mergeResolved);
+    resolvePosterCandidatesUniversal(type, title, year).then(mergeResolved);
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [attemptIdx, candidates.length, autoTried, title, type, year]);
+  }, [attemptIdx, candidates.length, title, type, year]);
 
   const activeUrl = attemptIdx < candidates.length ? candidates[attemptIdx] : null;
 

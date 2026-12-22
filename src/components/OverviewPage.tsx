@@ -542,7 +542,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           {world.title}
                         </button>
                         <p className="font-mono-num text-xs text-[var(--vb-muted)]">
-                          {world.progressCurrent !== null && world.progressTotal
+                          {world.type !== 'Movie' && world.progressCurrent !== null && world.progressTotal && world.progressTotal > 1
                             ? `${world.progressCurrent} of ${world.progressTotal} ${world.progressUnit} (${world.progress}%)`
                             : `${world.progress}% complete`}
                         </p>
@@ -1098,6 +1098,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               alt=""
               aria-hidden="true"
               referrerPolicy="no-referrer"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
               className={`pointer-events-none absolute inset-0 h-full w-full object-cover object-center ${
                 settings.customHeroImage ? 'blur-[2px] scale-102' : 'blur-xl scale-110'
               }`}
@@ -1250,6 +1253,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               alt=""
               aria-hidden="true"
               referrerPolicy="no-referrer"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
               className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-35"
             />
           ) : null}

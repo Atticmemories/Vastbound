@@ -5,32 +5,52 @@ interface CacheEntry {
   at: number;
 }
 
-const STORAGE_KEY = 'vb-poster-cache-v3';
-const LEGACY_KEYS = ['vb-poster-cache-v1', 'vb-poster-cache-v2'];
-const HIT_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days for verified artwork lists
-const RETRY_COOLDOWN_MS = 1000 * 15; // 15 seconds in-memory only for misses (never persisted!)
-const MAX_CACHE_ENTRIES = 450;
-const MAX_CONCURRENT = 4;
+const STORAGE_KEY = 'vb-poster-cache-v4';
+const LEGACY_KEYS = ['vb-poster-cache-v1', 'vb-poster-cache-v2', 'vb-poster-cache-v3'];
+const HIT_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days for verified exact artwork lists
+const MAX_CACHE_ENTRIES = 500;
+const MAX_CONCURRENT = 6;
 const MAX_FETCH_ATTEMPTS = 3;
+const RETRY_DELAYS_MS = [2000, 4000, 8000, 15000, 25000, 35000, 45000, 60000];
 
 const memoryCache = new Map<string, CacheEntry>();
+const missRetryCount = new Map<string, number>();
 const missRetryAt = new Map<string, number>();
+const missTimers = new Map<string, number>();
+const listeners = new Map<string, Set<(candidates: string[]) => void>>();
 const inflight = new Map<string, Promise<string[]>>();
 const queue: Array<() => void> = [];
 let activeCount = 0;
 let hydrated = false;
+let onlineBound = false;
 let persistTimer: number | null = null;
 
 function hydrateAndClean() {
-  if (hydrated || typeof window === 'undefined') return;
+  if (typeof window === 'undefined') return;
+  if (!onlineBound) {
+    onlineBound = true;
+    window.addEventListener('online', () => {
+      // As soon as connectivity returns, reset backoff so missing posters retry immediately
+      missRetryCount.clear();
+      missRetryAt.clear();
+      for (const [key, subs] of listeners.entries()) {
+        if (subs.size === 0) continue;
+        const parts = key.split('|');
+        const type = parts[0] as MediaType;
+        const year = parts[2] ? Number(parts[2]) : null;
+        if (parts[1]) void resolvePosterCandidatesUniversal(type, parts[1], year, true);
+      }
+    });
+  }
+  if (hydrated) return;
   hydrated = true;
 
-  // Automatic garbage collection: purge old poisoned v1 cache & empty session entries
+  // Automatic garbage collection: purge poisoned legacy caches & empty session entries
   try {
     for (const k of LEGACY_KEYS) localStorage.removeItem(k);
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const sk = sessionStorage.key(i);
-      if (sk && sk.startsWith('vb-rec-poster:') && !sessionStorage.getItem(sk)) {
+      if (sk && (sk.startsWith('vb-rec-poster:') || (sk.startsWith('vb-rec-poster-v3:') && !sessionStorage.getItem(sk)))) {
         sessionStorage.removeItem(sk);
       }
     }
@@ -93,6 +113,70 @@ function isUsableUrl(url: string): boolean {
   return t.startsWith('https://') || t.startsWith('http://');
 }
 
+function notifyListeners(key: string, candidates: string[]) {
+  const subs = listeners.get(key);
+  if (!subs || subs.size === 0) return;
+  for (const cb of subs) {
+    try {
+      cb(candidates);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+function scheduleBackgroundRetry(key: string, type: MediaType, title: string, year?: number | null) {
+  if (typeof window === 'undefined') return;
+  if (missTimers.has(key)) return;
+  const subs = listeners.get(key);
+  if (!subs || subs.size === 0) return;
+
+  const attemptNum = missRetryCount.get(key) || 0;
+  if (attemptNum >= RETRY_DELAYS_MS.length) return;
+  const delay = RETRY_DELAYS_MS[attemptNum];
+  missRetryCount.set(key, attemptNum + 1);
+  missRetryAt.set(key, Date.now() + delay);
+
+  const tid = window.setTimeout(() => {
+    missTimers.delete(key);
+    const activeSubs = listeners.get(key);
+    if (!activeSubs || activeSubs.size === 0) return;
+    void resolvePosterCandidatesUniversal(type, title, year, true);
+  }, delay);
+  missTimers.set(key, tid);
+}
+
+export function subscribePosterCandidates(
+  type: MediaType,
+  title: string,
+  year: number | null | undefined,
+  onUpdate: (candidates: string[]) => void
+): () => void {
+  const cleanTitle = title.trim();
+  if (!cleanTitle || typeof window === 'undefined') return () => {};
+  hydrateAndClean();
+  const key = makeKey(type, cleanTitle, year);
+  let set = listeners.get(key);
+  if (!set) {
+    set = new Set();
+    listeners.set(key, set);
+  }
+  set.add(onUpdate);
+  return () => {
+    const s = listeners.get(key);
+    if (!s) return;
+    s.delete(onUpdate);
+    if (s.size === 0) {
+      listeners.delete(key);
+      const t = missTimers.get(key);
+      if (t !== undefined) {
+        window.clearTimeout(t);
+        missTimers.delete(key);
+      }
+    }
+  };
+}
+
 export function getCachedPosterCandidates(type: MediaType, title: string, year?: number | null): string[] {
   hydrateAndClean();
   const key = makeKey(type, title, year);
@@ -123,11 +207,17 @@ export function resolvePosterCandidatesUniversal(
     }
     const cooldown = missRetryAt.get(key);
     if (cooldown && Date.now() < cooldown) {
+      scheduleBackgroundRetry(key, type, cleanTitle, year);
       return Promise.resolve([]);
     }
   } else {
     memoryCache.delete(key);
     missRetryAt.delete(key);
+    const t = missTimers.get(key);
+    if (t !== undefined) {
+      window.clearTimeout(t);
+      missTimers.delete(key);
+    }
   }
 
   const existing = inflight.get(key);
@@ -179,10 +269,12 @@ export function resolvePosterCandidatesUniversal(
           if (candidates.length > 0) {
             memoryCache.set(key, { candidates, at: Date.now() });
             missRetryAt.delete(key);
+            missRetryCount.delete(key);
             schedulePersist();
+            notifyListeners(key, candidates);
           } else {
-            // Never permanently cache misses — allow retrying again after short cooldown
-            missRetryAt.set(key, Date.now() + RETRY_COOLDOWN_MS);
+            // Never permanently cache misses — keep retrying in background with progressive backoff
+            scheduleBackgroundRetry(key, type, cleanTitle, year);
           }
           resolve(candidates);
         })

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Star, X } from 'lucide-react';
 import type { CardHoverStyle, MediaType } from '../types/vastbound';
 import { CinemaTrailerPlayer, TRAILER_SUPPORTED_TYPES, useTrailerLookup } from './CinemaTrailerPlayer';
+import { PosterArt } from './PosterArt';
 
 export interface HoverPreviewData {
   id: string;
@@ -269,19 +270,15 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                 />
               ) : (
                 <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
-                  {artUrl ? (
-                    <img
-                      src={artUrl}
-                      alt={`${data.title} preview`}
-                      referrerPolicy="no-referrer"
-                      decoding="async"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-[var(--vb-surface-2)] font-display text-lg text-[var(--vb-muted)]">
-                      {data.title}
-                    </div>
-                  )}
+                  <PosterArt
+                    src={artUrl}
+                    fallbackSrc={data.poster}
+                    title={data.title}
+                    type={data.type}
+                    year={data.year}
+                    className="h-full w-full"
+                    priority
+                  />
                 </div>
               )}
 

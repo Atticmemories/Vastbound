@@ -547,8 +547,10 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
   };
 
   const supportsUnitGrid =
-    world.progressTotal !== null ||
-    ['TV', 'Anime', 'Manga', 'Comic', 'Podcast', 'Book', 'Music', 'Audiobook'].includes(world.type);
+    ['TV', 'Anime', 'Manga', 'Comic', 'Podcast', 'Music'].includes(world.type) &&
+    (world.progressTotal === null || world.progressTotal > 1);
+
+  const supportsLiveTracking = ['TV', 'Anime', 'Podcast'].includes(world.type);
 
   const backdropSrc = world.banner || world.poster;
   const editionLabel = getPhysicalEditionLabel(world.type);
@@ -587,6 +589,9 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                 aria-hidden="true"
                 referrerPolicy="no-referrer"
                 decoding="async"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
                 style={{ opacity: 0.14 }}
               />
@@ -751,9 +756,13 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   <div>
                     <span className="block text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Progress</span>
                     <span className="font-mono-num font-semibold text-[var(--vb-text)]">
-                      {world.progressCurrent !== null && world.progressTotal
-                        ? `${world.progressCurrent}/${world.progressTotal} ${world.progressUnit}`
-                        : `${world.progress}%`}
+                      {world.type === 'Movie'
+                        ? world.status === 'Completed' || world.progress >= 100
+                          ? 'Watched'
+                          : `${world.progress}%`
+                        : world.progressCurrent !== null && world.progressTotal && world.progressTotal > 1
+                          ? `${world.progressCurrent}/${world.progressTotal} ${world.progressUnit}`
+                          : `${world.progress}%`}
                     </span>
                   </div>
                   <div className="h-6 w-px bg-[var(--vb-border)]" aria-hidden="true" />
@@ -1021,7 +1030,8 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                         )}
                       </div>
                     )}
-                    {/* Live Platform Playback / Season-Episode / Playtime Tracker */}
+                    {/* Live Platform Playback / Season-Episode Tracker (TV, Anime & Podcasts only) */}
+                    {supportsLiveTracking && (
                     <div
                       className="mb-3 space-y-3 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)]/50 p-3.5"
                       style={{ borderRadius: '8px' }}
@@ -1058,6 +1068,59 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                           ))}
                         </select>
                       </div>
+
+                      {world.type === 'Podcast' && (() => {
+                        const curE = world.currentEpisode || 1;
+                        const epPct = world.episodeProgressPct ?? 0;
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <label className="inline-flex items-center gap-1 text-[var(--vb-muted)]">
+                              <span>Episode</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={9999}
+                                value={curE}
+                                onChange={(e) =>
+                                  onSaveWorld({
+                                    id: world.id,
+                                    title: world.title,
+                                    type: world.type,
+                                    currentEpisode: Math.max(1, Number(e.target.value) || 1),
+                                    playbackState: 'playing',
+                                    status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
+                                    lastSyncedAt: new Date().toISOString(),
+                                  })
+                                }
+                                className="w-14 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-1.5 py-0.5 font-mono-num text-[var(--vb-text)]"
+                                style={{ borderRadius: '5px' }}
+                              />
+                            </label>
+                            <span className="font-mono-num font-semibold text-[var(--vb-text)]">
+                              Ep {curE} · {epPct}% listened
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSaveWorld({
+                                  id: world.id,
+                                  title: world.title,
+                                  type: world.type,
+                                  currentEpisode: curE + 1,
+                                  episodeProgressPct: 0,
+                                  playbackState: 'playing',
+                                  status: 'In progress',
+                                  lastSyncedAt: new Date().toISOString(),
+                                })
+                              }
+                              className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                              style={{ borderRadius: '5px' }}
+                            >
+                              Next Ep
+                            </button>
+                          </div>
+                        );
+                      })()}
 
                       {(world.type === 'TV' || world.type === 'Anime') && (() => {
                         const curS = world.currentSeason || 1;
@@ -1192,7 +1255,11 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                         );
                       })()}
 
-                      {world.type === 'Game' && (() => {
+                    </div>
+                    )}
+
+                    {/* Minimal Hours Played strip for Games (no streaming/episode tracking chrome) */}
+                    {world.type === 'Game' && (() => {
                         const hrs = world.hoursPlayed ?? (world.progressUnit === 'hours' ? world.progressCurrent || 0 : 0);
                         const targetHrs =
                           world.progressUnit === 'hours' && world.progressTotal
@@ -1202,62 +1269,62 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                               : null;
                         const pct = targetHrs ? Math.min(100, Math.round((hrs / targetHrs) * 100)) : world.progress;
                         return (
-                          <div className="space-y-2 text-[11px]">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-mono-num font-semibold text-[var(--vb-text)]">
-                                {hrs}h played{targetHrs ? ` / ${targetHrs}h avg (${pct}%)` : ''}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nextH = Math.round((hrs + 1) * 10) / 10;
-                                    const nextPct = targetHrs ? Math.min(100, Math.round((nextH / targetHrs) * 100)) : world.progress;
-                                    onSaveWorld({
-                                      id: world.id,
-                                      title: world.title,
-                                      type: world.type,
-                                      hoursPlayed: nextH,
-                                      progressCurrent: world.progressUnit === 'hours' ? nextH : world.progressCurrent,
-                                      progress: nextPct,
-                                      playbackState: 'playing',
-                                      status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
-                                      lastSyncedAt: new Date().toISOString(),
-                                    });
-                                  }}
-                                  className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                                  style={{ borderRadius: '5px' }}
-                                >
-                                  +1h
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nextH = Math.round((hrs + 5) * 10) / 10;
-                                    const nextPct = targetHrs ? Math.min(100, Math.round((nextH / targetHrs) * 100)) : world.progress;
-                                    onSaveWorld({
-                                      id: world.id,
-                                      title: world.title,
-                                      type: world.type,
-                                      hoursPlayed: nextH,
-                                      progressCurrent: world.progressUnit === 'hours' ? nextH : world.progressCurrent,
-                                      progress: nextPct,
-                                      playbackState: 'playing',
-                                      status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
-                                      lastSyncedAt: new Date().toISOString(),
-                                    });
-                                  }}
-                                  className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                                  style={{ borderRadius: '5px' }}
-                                >
-                                  +5h
-                                </button>
-                              </div>
+                          <div
+                            className="mb-3 flex flex-wrap items-center justify-between gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)]/50 px-3.5 py-2.5 text-[11px]"
+                            style={{ borderRadius: '8px' }}
+                          >
+                            <span className="font-mono-num font-semibold text-[var(--vb-text)]">
+                              {hrs}h played{targetHrs ? ` / ${targetHrs}h avg (${pct}%)` : ''}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextH = Math.round((hrs + 1) * 10) / 10;
+                                  const nextPct = targetHrs ? Math.min(100, Math.round((nextH / targetHrs) * 100)) : world.progress;
+                                  onSaveWorld({
+                                    id: world.id,
+                                    title: world.title,
+                                    type: world.type,
+                                    hoursPlayed: nextH,
+                                    progressCurrent: world.progressUnit === 'hours' ? nextH : world.progressCurrent,
+                                    progress: nextPct,
+                                    playbackState: 'playing',
+                                    status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
+                                    lastSyncedAt: new Date().toISOString(),
+                                  });
+                                }}
+                                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                                style={{ borderRadius: '5px' }}
+                              >
+                                +1h
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextH = Math.round((hrs + 5) * 10) / 10;
+                                  const nextPct = targetHrs ? Math.min(100, Math.round((nextH / targetHrs) * 100)) : world.progress;
+                                  onSaveWorld({
+                                    id: world.id,
+                                    title: world.title,
+                                    type: world.type,
+                                    hoursPlayed: nextH,
+                                    progressCurrent: world.progressUnit === 'hours' ? nextH : world.progressCurrent,
+                                    progress: nextPct,
+                                    playbackState: 'playing',
+                                    status: world.status === 'Planning' || world.status === 'Backlog' ? 'In progress' : world.status,
+                                    lastSyncedAt: new Date().toISOString(),
+                                  });
+                                }}
+                                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2 py-0.5 font-mono-num text-[10px] font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                                style={{ borderRadius: '5px' }}
+                              >
+                                +5h
+                              </button>
                             </div>
                           </div>
                         );
-                      })()}
-                    </div>
+                    })()}
 
                     {(world.imdbRating || world.rottenTomatoes || world.tmdbRating) && (
                       <div className="flex flex-wrap items-center gap-2 pb-1">
