@@ -201,16 +201,68 @@ npm start       # Launch Express production server on port 3000
 
 ## 🐳 Docker & Self-Hosting
 
-Spin up Vastbound with persistent local storage and automatic health checks in one command:
+Run Vastbound permanently on a home server, NAS, Raspberry Pi, or laptop with persistent local JSON storage and automatic health checks.
+
+### Option 1: Docker Compose *(Recommended)*
+
+1. **Make sure Docker Desktop (or Docker Engine + Compose v2) is installed**, then clone the repo:
+
+   ```bash
+   git clone https://github.com/Atticmemories/Vastbound.git
+   cd Vastbound
+   ```
+
+2. *(Optional)* **Customize timezone, port, or webhook secret** in `docker-compose.yml` (for example `TZ=Asia/Kolkata`, `TZ=America/New_York`, or uncomment `JELLYFIN_WEBHOOK_SECRET`).
+
+3. **Build and start in the background:**
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. **Verify it is running and healthy:**
+
+   ```bash
+   docker compose ps
+   curl http://localhost:3000/api/health
+   ```
+
+   Then open **[http://localhost:3000](http://localhost:3000)**. Your vault files are stored safely on the host inside `./vastbound-data/` (mapped to `/app/.vastbound-data` inside the container), so your data survives container rebuilds and updates.
+
+### Option 2: Plain `docker build` & `docker run`
+
+If you prefer not to use Compose:
 
 ```bash
-docker compose up -d --build
+git clone https://github.com/Atticmemories/Vastbound.git
+cd Vastbound
+
+docker build -t vastbound .
+docker run -d \
+  --name vastbound \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -v "$(pwd)/vastbound-data:/app/.vastbound-data" \
+  -e TZ=UTC \
+  vastbound
 ```
 
-- **App:** [http://localhost:3000](http://localhost:3000)
-- **Vault data:** `./vastbound-data` → `/app/.vastbound-data`
-- **Healthcheck:** `GET /api/health`
-- **Jellyfin sync:** Built-in inbound webhook (`PlaybackStop` / `ItemMarkedPlayed`) + one-click library pull. Check **[SELF_HOST_UBUNTU.md](SELF_HOST_UBUNTU.md)** for full Ubuntu + reverse-proxy setup.
+### Everyday Docker Commands
+
+| Task | Command |
+| --- | --- |
+| **View live logs** | `docker compose logs -f vastbound` |
+| **Update to latest version** | `git pull && docker compose up -d --build` |
+| **Restart container** | `docker compose restart vastbound` |
+| **Stop container** *(keeps data)* | `docker compose down` |
+| **Back up your vault** | `cp -r ./vastbound-data ./vastbound-backup-$(date +%F)` |
+
+### Tips for Home-Server Setups
+
+- **Change the port:** Replace `"3000:3000"` in `docker-compose.yml` with e.g. `"8080:3000"` to serve on `http://localhost:8080`.
+- **Connect Jellyfin on the same machine:** `docker-compose.yml` already maps `host.docker.internal:host-gateway`, so inside Vastbound's Jellyfin Pull settings you can enter `http://host.docker.internal:8096`.
+- **Optional API keys:** Vastbound needs **zero API keys**. If you want extra TMDB/OMDb/Google Books sources, add them via an `env_file: .env` block in `docker-compose.yml` (see `.env.example`).
+- **Reverse proxy & HTTPS (Ubuntu):** See **[SELF_HOST_UBUNTU.md](SELF_HOST_UBUNTU.md)** for full Ubuntu + reverse-proxy setup.
 
 ---
 
