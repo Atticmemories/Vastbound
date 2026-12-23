@@ -2489,22 +2489,42 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             className="space-y-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6 sm:p-7"
             style={{ borderRadius: 'var(--vb-radius)' }}
           >
-            <div className="space-y-1.5">
-              <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">
-                Live Metadata Sources & Optional .env Keys
-              </h2>
-              <p className="text-xs leading-relaxed text-[var(--vb-muted)]">
-                All built-in sources below work keyless out of the box. For security, optional API keys are configured
-                only in your server-side <code>.env</code> file (or Docker Compose environment) — never entered, displayed,
-                or stored in the browser. A green dot means active; a red dot means not configured on the server yet.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
+                  Live Metadata Sources & Optional .env Keys
+                  <HelpTip text="Built-in sources work without any keys. Optional provider keys stay strictly inside your server .env file or Docker Compose environment—never inside the browser—so secret keys can never be leaked from client code." />
+                </h2>
+                <p className="max-w-3xl text-xs leading-relaxed text-[var(--vb-muted)]">
+                  All built-in sources below work keyless out of the box. For security, optional API keys cannot be entered,
+                  viewed, or edited inside the browser UI—set them in your server&apos;s <code>.env</code> file (or Docker
+                  Compose environment) and restart. A green dot means active; a red dot means not configured yet.
+                </p>
+              </div>
+              {sourceStatus && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(
+                      sourceStatus.optionalEnvKeys.map((k) => `${k.envVar}=`).join('\n'),
+                      '.env key template'
+                    )
+                  }
+                  className="inline-flex shrink-0 items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                  style={{ borderRadius: '8px' }}
+                >
+                  <Copy className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
+                  Copy .env template
+                </button>
+              )}
             </div>
 
             {sourceStatus ? (
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                 <div className="space-y-2.5">
-                  <h3 className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
+                  <h3 className="flex items-center gap-1.5 font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
                     Active Keyless Sources ({sourceStatus.keylessSources.length})
+                    <HelpTip text="These free catalogs work automatically with zero API keys or setup." />
                   </h3>
                   <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50" style={{ borderRadius: '10px' }}>
                     {sourceStatus.keylessSources.map((src) => (
@@ -2522,8 +2542,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({
                 </div>
 
                 <div className="space-y-2.5">
-                  <h3 className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
+                  <h3 className="flex items-center gap-1.5 font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
                     Optional Server-Side .env Keys
+                    <HelpTip text="Click Copy next to any variable name to copy e.g. TMDB_API_KEY=, paste it into your server .env file (or Docker Compose environment), add your key after '=', and restart." />
                   </h3>
                   <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50" style={{ borderRadius: '10px' }}>
                     {sourceStatus.optionalEnvKeys.map((k) => (
@@ -2534,6 +2555,15 @@ export const StudioPage: React.FC<StudioPageProps> = ({
                             <code className="font-mono-num text-[11px] font-normal text-[var(--vb-muted)]">
                               {k.envVar}
                             </code>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(`${k.envVar}=`, `${k.envVar} line`)}
+                              title={`Copy ${k.envVar}=`}
+                              aria-label={`Copy ${k.envVar}=`}
+                              className="inline-flex items-center gap-1 text-[10.5px] font-normal text-[var(--vb-muted)] hover:text-[var(--vb-accent)]"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
                           </p>
                           <p className="text-[11px] text-[var(--vb-muted)]">{k.formats}</p>
                         </div>
