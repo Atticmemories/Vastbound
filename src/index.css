@@ -405,4 +405,22 @@ button.bg-\[var\(--vb-accent\)\]:not(:disabled):hover {
   background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.45' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
 }
 
+/* Custom Cinema Trailer Player center feedback pulse */
+@keyframes vb-player-pulse {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.84);
+  }
+  55% {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}
 
+.vb-player-pulse {
+  animation: vb-player-pulse 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

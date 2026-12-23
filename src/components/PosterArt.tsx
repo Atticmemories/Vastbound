@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { MediaType } from '../types/vastbound';
 import {
   getCachedPosterCandidates,
@@ -55,10 +55,48 @@ function defaultPlaceholderAspect(type: MediaType): string {
   return 'aspect-[2/3]';
 }
 
+const PROXYABLE_HOST_SUFFIXES = [
+  'uploads.mangadex.org',
+  '.mzstatic.com',
+  'covers.openlibrary.org',
+  '.archive.org',
+  'upload.wikimedia.org',
+  'media.kitsu.app',
+  'media.kitsu.io',
+  's4.anilist.co',
+  'shared.fastly.steamstatic.com',
+  'shared.akamai.steamstatic.com',
+  'cdn.cloudflare.steamstatic.com',
+  'images.gog-statics.com',
+  'www.freetogame.com',
+  'static.tvmaze.com',
+  'm.media-amazon.com',
+  'image.tmdb.org',
+  'cdn-images.dzcdn.net',
+  'coverartarchive.org',
+  'www.gutenberg.org',
+];
+
+function toProxyUrlIfEligible(url: string): string | null {
+  if (!url.startsWith('https://')) return null;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    const ok = PROXYABLE_HOST_SUFFIXES.some((s) => (s.startsWith('.') ? host.endsWith(s) : host === s));
+    return ok ? `/api/image-proxy?url=${encodeURIComponent(url)}` : null;
+  } catch {
+    return null;
+  }
+}
+
 function isUsableImageUrl(url?: string): boolean {
   if (!url) return false;
   const trimmed = url.trim();
-  return trimmed.startsWith('https://') || trimmed.startsWith('http://') || trimmed.startsWith('data:image/');
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('/api/image-proxy?')
+  );
 }
 
 export const PosterArt: React.FC<PosterArtProps> = ({
@@ -89,9 +127,16 @@ export const PosterArt: React.FC<PosterArtProps> = ({
     pushUnique(src);
     pushUnique(fallbackSrc);
     for (const u of autoList) pushUnique(u);
+    // Append allowlisted server-proxy fallbacks for direct HTTPS URLs that might fail browser CORS/403/hotlink checks
+    const directSnapshot = [...out];
+    for (const u of directSnapshot) {
+      const proxied = toProxyUrlIfEligible(u);
+      if (proxied && !out.includes(proxied)) out.push(proxied);
+    }
     return out;
   }, [src, fallbackSrc, autoList]);
 
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [attemptIdx, setAttemptIdx] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [ratio, setRatio] = useState<number | null>(null);
@@ -143,14 +188,29 @@ export const PosterArt: React.FC<PosterArtProps> = ({
     setAttemptIdx((prev) => prev + 1);
   };
 
-  // Bail out quickly if an external host stalls (>4.5s) and move straight to the next candidate URL
+  // Bail out if an external host stalls (>9s) and move straight to the next candidate / proxy URL
   useEffect(() => {
     if (!activeUrl || loaded) return;
+    // Immediately promote already-cached browser images if onLoad fired before React attached handler
+    const el = imgRef.current;
+    if (el && el.complete) {
+      if (el.naturalWidth >= 20 && el.naturalHeight >= 20) {
+        const detected = el.naturalWidth / el.naturalHeight;
+        if (naturalAspect) setRatio(detected);
+        onAspectDetected?.(detected, el.naturalWidth, el.naturalHeight);
+        setLoaded(true);
+        return;
+      }
+      if (el.naturalWidth > 0 && el.naturalWidth < 20) {
+        advanceFallback();
+        return;
+      }
+    }
     const timer = window.setTimeout(() => {
       advanceFallback();
-    }, 4500);
+    }, 9000);
     return () => window.clearTimeout(timer);
-  }, [activeUrl, loaded, attemptIdx]);
+  }, [activeUrl, loaded, attemptIdx, naturalAspect, onAspectDetected]);
 
   const placeholderAspect = naturalAspect ? defaultPlaceholderAspect(type) : '';
   const instantUnderlay =
@@ -163,7 +223,7 @@ export const PosterArt: React.FC<PosterArtProps> = ({
 
     return (
       <div
-        className={`relative overflow-hidden bg-[var(--vb-surface-2)] ${
+        className={`relative overflow-hidden ${
           naturalAspect && !clampedRatio ? placeholderAspect : ''
         } ${className}`}
         style={{
@@ -178,7 +238,7 @@ export const PosterArt: React.FC<PosterArtProps> = ({
             aria-hidden="true"
             referrerPolicy="no-referrer"
             decoding="async"
-            className="absolute inset-0 h-full w-full object-cover"
+            className="absolute inset-0 h-full w-full scale-105 object-cover opacity-75 blur-[3px]"
           />
         ) : !loaded ? (
           <div
@@ -188,6 +248,7 @@ export const PosterArt: React.FC<PosterArtProps> = ({
           />
         ) : null}
         <img
+          ref={imgRef}
           src={activeUrl}
           alt={`${title} cover art`}
           referrerPolicy="no-referrer"

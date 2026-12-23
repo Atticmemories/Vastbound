@@ -205,7 +205,9 @@ export const DiscoveryDossierModal: React.FC<DiscoveryDossierModalProps> = ({
                     loading={trailerLoading}
                     title={result.title}
                     posterUrl={result.banner || result.poster}
+                    instantFallbackUrl={result.poster}
                     defaultMuted={false}
+                    variant="full"
                     showClose
                     onClose={() => setShowTrailer(false)}
                   />

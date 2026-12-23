@@ -33,6 +33,7 @@ import {
 } from '../types/vastbound';
 import { formatRatingCompact, splitList, uid } from '../lib/core';
 import { getEnabledModules } from '../lib/modules';
+import { getPreferredArtwork, resolveBentoSlot } from '../lib/artwork';
 import { scoreSmartMatch } from '../lib/smartSearch';
 import { PosterArt } from './PosterArt';
 import { HoverPreviewCard } from './HoverPreviewCard';
@@ -811,7 +812,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         <div
           className={
             gridStyle === 'mixed'
-              ? 'grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 grid-flow-dense items-start gap-x-4 gap-y-6'
+              ? 'grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4'
               : `grid ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`
           }
           style={{ gap: 'var(--vb-grid-gap, 20px)' }}
@@ -819,31 +820,20 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           {filtered.map((world, idx) => {
             const checked = selectedIds.has(world.id);
             const staggerMs = Math.min(idx, 12) * 24;
-            const isSquareItem = world.type === 'Music' || world.type === 'Podcast' || world.type === 'Audiobook';
-            const detected = detectedRatios[world.id];
-            const primaryUrl = world.poster || world.banner;
-            const fallbackUrl = world.banner && world.banner !== primaryUrl ? world.banner : undefined;
-            const inferredWide =
-              gridStyle === 'mixed' &&
-              world.type === 'Game' &&
-              primaryUrl &&
-              !primaryUrl.includes('library_600x900');
-            const isLandscape =
-              gridStyle === 'mixed' && (detected ? detected >= 1.25 : Boolean(inferredWide));
-            const clampedAspect =
-              gridStyle === 'mixed'
-                ? detected
-                  ? isLandscape
-                    ? Math.max(1.33, Math.min(2.15, detected))
-                    : detected >= 0.85
-                      ? 1
-                      : Math.max(0.62, Math.min(0.85, detected))
-                  : isLandscape
-                    ? 16 / 9
-                    : isSquareItem
-                      ? 1
-                      : 2 / 3
-                : undefined;
+            const preferred = getPreferredArtwork({
+              type: world.type,
+              provider: world.provider,
+              id: world.providerId,
+              poster: world.poster,
+              banner: world.banner,
+            });
+            const slot = resolveBentoSlot({
+              detectedRatio: detectedRatios[world.id],
+              inferredLandscape: preferred.inferredLandscape,
+              isSquareType: preferred.isSquareType,
+            });
+            const isMixedLandscape = gridStyle === 'mixed' && slot.orientation === 'landscape';
+            const clampedAspect = gridStyle === 'mixed' ? slot.aspectRatio : undefined;
             const useNatural = gridStyle === 'uniform' && isNaturalFit;
             const liveEpLabel =
               world.currentSeason && world.currentEpisode
@@ -869,30 +859,33 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   studio: world.studio,
                   language: world.language,
                   description: world.description,
-                  poster: world.poster,
-                  banner: world.banner,
+                  poster: preferred.primaryUrl || world.poster,
+                  banner: preferred.previewBannerUrl || world.banner,
                   badgeText: liveEpLabel || world.trackingSource || world.platform || world.status,
                 }}
                 onInspect={() => onOpenWorld(world)}
                 className={`vb-card-enter flex flex-col min-w-0 ${
-                  isLandscape ? 'col-span-2' : 'col-span-1'
+                  isMixedLandscape ? 'col-span-2' : 'col-span-1'
                 }`}
                 style={{ ['--vb-delay' as string]: `${staggerMs}ms` }}
               >
                 <div
-                  className={`relative w-full overflow-hidden bg-[var(--vb-surface)] ${
+                  className={`relative w-full overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] shadow-sm ${
                     gridStyle === 'uniform' && !isNaturalFit ? 'aspect-[2/3]' : ''
                   } ${checked ? 'ring-2 ring-[var(--vb-accent)]' : ''}`}
                   style={{
                     borderRadius: 'var(--vb-radius)',
-                    boxShadow: '0 10px 26px rgba(0,0,0,0.28)',
-                    ...(clampedAspect ? { aspectRatio: `${clampedAspect}` } : {}),
+                    ...(clampedAspect ? { aspectRatio: clampedAspect } : {}),
                   }}
                 >
-                  <button onClick={() => onOpenWorld(world)} className={`block w-full text-left ${useNatural ? '' : 'h-full'}`}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenWorld(world)}
+                    className={`block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--vb-accent)] ${useNatural ? '' : 'h-full'}`}
+                  >
                     <PosterArt
-                      src={primaryUrl}
-                      fallbackSrc={fallbackUrl}
+                      src={preferred.primaryUrl}
+                      fallbackSrc={preferred.fallbackUrl}
                       title={world.title}
                       type={world.type}
                       year={world.year}
@@ -904,12 +897,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => toggleSelect(world.id)}
                     aria-label={`Select ${world.title}`}
-                    className={`absolute left-2.5 top-2.5 p-1 text-white/90 bg-black/75 transition-opacity ${
+                    className={`absolute left-2.5 top-2.5 p-1 text-white/90 bg-black/75 transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] ${
                       checked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
                     }`}
-                    style={{ borderRadius: '6px' }}
+                    style={{ borderRadius: 'var(--vb-radius-sm, 6px)' }}
                   >
                     {checked ? (
                       <CheckSquare className="h-4 w-4 text-[var(--vb-accent)]" />
@@ -933,19 +927,21 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     </div>
                   )}
 
-                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1.5 bg-gradient-to-t from-black/90 via-black/65 to-transparent p-3 pt-8 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1.5 bg-gradient-to-t from-black/90 via-black/65 to-transparent p-3 pt-8 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100">
                     <button
+                      type="button"
                       onClick={() => onLogSession(world)}
-                      className="inline-flex items-center gap-1 bg-white/15 px-2 py-1 text-[11px] font-medium text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] transition-colors"
-                      style={{ borderRadius: '6px' }}
+                      className="inline-flex items-center gap-1 bg-white/15 px-2 py-1 text-[11px] font-medium text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] transition-colors"
+                      style={{ borderRadius: 'var(--vb-radius-sm, 6px)' }}
                     >
                       <Clock className="h-3 w-3" /> Log
                     </button>
                     {world.status !== 'Completed' ? (
                       <button
+                        type="button"
                         onClick={(e) => handleStepProgress(world, e)}
-                        className="bg-white/15 px-2 py-1 font-mono-num text-[11px] font-medium text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] transition-colors"
-                        style={{ borderRadius: '6px' }}
+                        className="bg-white/15 px-2 py-1 font-mono-num text-[11px] font-medium text-white backdrop-blur-sm hover:bg-[var(--vb-accent)] hover:text-[var(--vb-accent-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] transition-colors"
+                        style={{ borderRadius: 'var(--vb-radius-sm, 6px)' }}
                       >
                         {world.progressTotal ? '+1' : '+10%'}
                       </button>
@@ -956,10 +952,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 </div>
 
                 {/* Unboxed typographic metadata beneath poster */}
-                <div className="mt-2.5 space-y-0.5 px-0.5">
+                <div className="mt-2.5 min-w-0 space-y-0.5 px-0.5">
                   <button
+                    type="button"
                     onClick={() => onOpenWorld(world)}
-                    className="block w-full truncate text-left text-sm font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] transition-colors"
+                    className="block w-full truncate text-left text-sm font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] transition-colors"
                   >
                     {world.title}
                   </button>
@@ -1041,10 +1038,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                         {world.title}
                       </button>
                       <button
+                        type="button"
                         onClick={() => onLogSession(world)}
                         title="Log session"
                         aria-label={`Log session for ${world.title}`}
-                        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 text-[var(--vb-muted)] hover:text-[var(--vb-accent)]"
+                        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] text-[var(--vb-muted)] hover:text-[var(--vb-accent)]"
                       >
                         <Clock className="h-3.5 w-3.5" />
                       </button>

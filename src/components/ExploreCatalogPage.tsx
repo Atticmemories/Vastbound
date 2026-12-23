@@ -25,6 +25,7 @@ import { PosterArt } from './PosterArt';
 import { AddStatusMenu } from './AddStatusMenu';
 import { HoverPreviewCard } from './HoverPreviewCard';
 import { scoreSmartMatch } from '../lib/smartSearch';
+import { getPreferredArtwork, resolveBentoSlot, SQUARE_MEDIA_TYPES } from '../lib/artwork';
 
 interface ExploreCatalogPageProps {
   mode: 'explore' | 'catalog';
@@ -62,7 +63,7 @@ const GAME_PLATFORMS: Array<[GamePlatformFilter, string]> = [
 ];
 
 const GRID_COLUMNS_BASELINE = 5;
-const SQUARE_TYPES = new Set<MediaType>(['Music', 'Podcast', 'Audiobook']);
+const SQUARE_TYPES = SQUARE_MEDIA_TYPES;
 
 const PROVIDER_HINTS: Record<MediaType, string> = {
   Movie: 'TMDB (opt.) · Apple Top Movies · IMDb',
@@ -817,25 +818,14 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       {loading && results.length === 0 ? (
         layout === 'bento' ? (
           <div
-            className="grid grid-cols-2 items-stretch lg:grid-cols-4"
+            className="grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4"
             style={{ gap: 'var(--vb-grid-gap, 16px)' }}
           >
-            {Array.from({ length: Math.min(skeletonCount, 7) }).map((_, idx) => {
-              const pos = idx % 7;
-              const isHero = pos === 0;
-              const isTall = pos === 1 || pos === 2;
-              return (
-                <div
-                  key={`bs-${idx}`}
-                  className={isHero ? 'col-span-2' : 'col-span-1'}
-                >
-                  <GridSkeletonCard
-                    square={false}
-                    wide={isHero || (!isTall && pos >= 3)}
-                  />
-                </div>
-              );
-            })}
+            {Array.from({ length: Math.min(skeletonCount, 8) }).map((_, idx) => (
+              <div key={`bs-${idx}`} className="col-span-1">
+                <GridSkeletonCard square={isSquare} wide={false} />
+              </div>
+            ))}
           </div>
         ) : layout === 'grid' ? (
           <div
@@ -946,26 +936,29 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         </div>
       ) : layout === 'bento' ? (
         <div
-          className="grid grid-cols-2 items-stretch lg:grid-cols-4"
+          className="grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4"
           style={{ gap: 'var(--vb-grid-gap, 16px)' }}
         >
           {displayedResults.map((item, idx) => {
             const saved = isOwned(item);
             const scoreText = formatScore(item.score);
-            const staggerMs = Math.min(idx % 7, 6) * 24;
+            const staggerMs = Math.min(idx % 8, 7) * 24;
             const itemKey = `${item.provider}-${item.id}`;
-            const cyclePos = idx % 7;
-            const isHero = cyclePos === 0;
-            const isTallPortrait = cyclePos === 1 || cyclePos === 2;
-            const isItemSquare = SQUARE_TYPES.has(item.type);
 
-            // Pick best artwork per slot: wide hero & bottom row prefer banner/landscape; tall pair prefers poster
-            const primaryUrl = isTallPortrait
-              ? item.poster || item.banner
-              : item.banner || item.poster;
-            const fallbackUrl = isTallPortrait
-              ? item.banner && item.banner !== primaryUrl ? item.banner : undefined
-              : item.poster && item.poster !== primaryUrl ? item.poster : undefined;
+            // Strict portrait-first selection: wide slots are ONLY used when no portrait poster exists
+            // or the real loaded artwork is genuinely landscape (naturalWidth / naturalHeight > 1.2).
+            const preferred = getPreferredArtwork({
+              type: item.type,
+              provider: item.provider,
+              id: item.id,
+              poster: item.poster,
+              banner: item.banner,
+            });
+            const slot = resolveBentoSlot({
+              detectedRatio: detectedRatios[itemKey],
+              inferredLandscape: preferred.inferredLandscape,
+              isSquareType: preferred.isSquareType,
+            });
 
             const hoverCardData = {
               id: item.id,
@@ -979,8 +972,8 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               studio: item.studio,
               language: item.language,
               description: item.description,
-              poster: item.poster,
-              banner: item.banner,
+              poster: preferred.primaryUrl || item.poster,
+              banner: preferred.previewBannerUrl || item.banner,
               badgeText: item.providerLabel,
             };
 
@@ -996,8 +989,8 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               />
             );
 
-            // Tall full-bleed portrait cards flanking the 2-column featured hero (matching Row 1 height)
-            if (isTallPortrait) {
+            // Portrait card: full-bleed artwork with bottom scrim & hover/focus quick-add
+            if (slot.orientation === 'portrait') {
               return (
                 <HoverPreviewCard
                   key={itemKey}
@@ -1006,27 +999,32 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                   data={hoverCardData}
                   onInspect={() => onInspectResult(item)}
                   actionSlot={hoverAction}
-                  className="vb-card-enter col-span-1 flex h-full flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                  className="vb-card-enter col-span-1 flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
                   style={{
                     borderRadius: 'var(--vb-radius)',
                     ['--vb-delay' as string]: `${staggerMs}ms`,
                   }}
                 >
-                  <button
-                    type="button"
-                    onClick={() => onInspectResult(item)}
-                    className="relative flex h-full min-h-[290px] w-full flex-1 flex-col text-left overflow-hidden bg-[var(--vb-surface-2)] aspect-[2/3] lg:aspect-auto"
+                  <div
+                    className="relative w-full overflow-hidden bg-[var(--vb-surface-2)]"
+                    style={{ aspectRatio: slot.aspectRatio }}
                   >
-                    <PosterArt
-                      src={primaryUrl}
-                      fallbackSrc={fallbackUrl}
-                      title={item.title}
-                      type={item.type}
-                      year={item.year}
-                      priority={idx < 7}
-                      onAspectDetected={(r) => recordAspect(itemKey, r)}
-                      className="h-full w-full"
-                    />
+                    <button
+                      type="button"
+                      onClick={() => onInspectResult(item)}
+                      className="block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--vb-accent)]"
+                    >
+                      <PosterArt
+                        src={preferred.primaryUrl}
+                        fallbackSrc={preferred.fallbackUrl}
+                        title={item.title}
+                        type={item.type}
+                        year={item.year}
+                        priority={idx < 8}
+                        onAspectDetected={(r) => recordAspect(itemKey, r)}
+                        className="h-full w-full"
+                      />
+                    </button>
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-0"
@@ -1046,97 +1044,23 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                         <Check className="h-3 w-3" /> Saved
                       </span>
                     )}
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 p-4">
-                      <p className="font-display line-clamp-2 text-[15px] font-semibold leading-snug text-white">
-                        {item.title}
-                      </p>
-                      <p className="mt-1 truncate text-xs text-white/75">
-                        {[item.genre || item.studio || item.creator, item.year].filter(Boolean).join(' · ')}
-                      </p>
-                    </div>
-                  </button>
-                </HoverPreviewCard>
-              );
-            }
-
-            // Featured 2-column landscape hero card (Row 1 left)
-            if (isHero) {
-              return (
-                <HoverPreviewCard
-                  key={itemKey}
-                  hoverStyle={hoverStyle}
-                  reducedMotion={state.settings.reducedMotion}
-                  data={hoverCardData}
-                  onInspect={() => onInspectResult(item)}
-                  actionSlot={hoverAction}
-                  className="vb-card-enter col-span-2 flex h-full flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
-                  style={{
-                    borderRadius: 'var(--vb-radius)',
-                    ['--vb-delay' as string]: `${staggerMs}ms`,
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onInspectResult(item)}
-                    className="relative block w-full overflow-hidden bg-[var(--vb-surface-2)] aspect-[16/9]"
-                  >
-                    <PosterArt
-                      src={primaryUrl}
-                      fallbackSrc={fallbackUrl}
-                      title={item.title}
-                      type={item.type}
-                      year={item.year}
-                      priority={idx < 7}
-                      onAspectDetected={(r) => recordAspect(itemKey, r)}
-                      className="h-full w-full"
-                    />
-                    {scoreText && (
-                      <span className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-amber-300 backdrop-blur-sm">
-                        <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
-                        {scoreText}
-                      </span>
-                    )}
-                  </button>
-                  <div className="flex flex-1 flex-col justify-between gap-2.5 p-4">
-                    <div className="space-y-1">
-                      <button
-                        type="button"
-                        onClick={() => onInspectResult(item)}
-                        className="line-clamp-1 text-left font-display text-lg font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
-                      >
-                        {item.title}
-                      </button>
-                      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--vb-muted)]">
-                        {scoreText && (
-                          <span className="inline-flex items-center gap-1 font-mono-num font-medium text-amber-300">
-                            <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
-                            {scoreText}
-                          </span>
-                        )}
-                        {scoreText && <span aria-hidden="true">·</span>}
-                        <span>{item.providerLabel}</span>
-                        {(item.studio || item.creator) && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{item.studio || item.creator}</span>
-                          </>
-                        )}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 border-t border-[var(--vb-border)]/70 pt-2.5">
-                      <span className="truncate text-xs text-[var(--vb-muted)]">
-                        {[item.genre || item.type, item.year].filter(Boolean).join(' · ')}
-                      </span>
-                      {saved ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] shrink-0">
-                          <Check className="h-3.5 w-3.5" /> Saved
-                        </span>
-                      ) : (
-                        <AddStatusMenu
-                          compact
-                          mediaType={item.type}
-                          onSelect={(status) => onQuickSaveResult(item, status)}
-                        />
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-display line-clamp-2 text-[15px] font-semibold leading-snug text-white">
+                          {item.title}
+                        </p>
+                        <p className="mt-1 truncate text-xs text-white/75">
+                          {[item.genre || item.studio || item.creator, item.year].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
+                      {!saved && (
+                        <div className="pointer-events-auto shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+                          <AddStatusMenu
+                            compact
+                            mediaType={item.type}
+                            onSelect={(status) => onQuickSaveResult(item, status)}
+                          />
+                        </div>
                       )}
                     </div>
                   </div>
@@ -1144,7 +1068,9 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               );
             }
 
-            // Bottom balanced 4-across compact landscape cards
+            // Truly landscape card (col-span-2) or square audio card (col-span-1):
+            // Structured footer below artwork so logos, edge titles, and album typography are never cropped or covered.
+            const isLandscape = slot.orientation === 'landscape';
             return (
               <HoverPreviewCard
                 key={itemKey}
@@ -1153,7 +1079,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 data={hoverCardData}
                 onInspect={() => onInspectResult(item)}
                 actionSlot={hoverAction}
-                className="vb-card-enter col-span-1 flex h-full flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                className={`vb-card-enter ${slot.colSpanClass} flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]`}
                 style={{
                   borderRadius: 'var(--vb-radius)',
                   ['--vb-delay' as string]: `${staggerMs}ms`,
@@ -1162,54 +1088,74 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 <button
                   type="button"
                   onClick={() => onInspectResult(item)}
-                  className={`relative block w-full overflow-hidden bg-[var(--vb-surface-2)] ${
-                    isItemSquare ? 'aspect-square' : 'aspect-[16/9]'
-                  }`}
+                  className="relative block w-full overflow-hidden bg-[var(--vb-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--vb-accent)]"
+                  style={{ aspectRatio: slot.aspectRatio }}
                 >
                   <PosterArt
-                    src={primaryUrl}
-                    fallbackSrc={fallbackUrl}
+                    src={preferred.primaryUrl}
+                    fallbackSrc={preferred.fallbackUrl}
                     title={item.title}
                     type={item.type}
                     year={item.year}
-                    priority={idx < 7}
+                    priority={idx < 8}
                     onAspectDetected={(r) => recordAspect(itemKey, r)}
                     className="h-full w-full"
                   />
                   {scoreText && (
-                    <span className="pointer-events-none absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-amber-300 backdrop-blur-sm">
+                    <span className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-amber-300 backdrop-blur-sm">
                       <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
                       {scoreText}
                     </span>
                   )}
                 </button>
-                <div className="flex flex-1 flex-col justify-between gap-1.5 p-3">
-                  <div>
+                <div className={`flex flex-1 flex-col justify-between gap-2 ${isLandscape ? 'p-4' : 'p-3.5'}`}>
+                  <div className="min-w-0 space-y-1">
                     <button
                       type="button"
                       onClick={() => onInspectResult(item)}
-                      className="line-clamp-1 text-left text-sm font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                      className={`line-clamp-1 w-full text-left font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] ${
+                        isLandscape ? 'font-display text-lg' : 'text-sm'
+                      }`}
                     >
                       {item.title}
                     </button>
-                    <p className="mt-0.5 truncate text-xs text-[var(--vb-muted)]">
-                      {[item.studio || item.creator || item.genre || item.type, item.year].filter(Boolean).join(' · ')}
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 truncate text-xs text-[var(--vb-muted)]">
+                      {isLandscape && scoreText && (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-mono-num font-medium text-amber-400">
+                            <Star className="h-3 w-3" fill="currentColor" />
+                            {scoreText}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span className="truncate">
+                        {isLandscape
+                          ? [item.providerLabel, item.studio || item.creator].filter(Boolean).join(' · ')
+                          : [item.studio || item.creator || item.genre || item.type, item.year]
+                              .filter(Boolean)
+                              .join(' · ')}
+                      </span>
                     </p>
                   </div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="truncate text-[11px] text-[var(--vb-muted)]">
-                      {item.genre || item.providerLabel}
+                  <div className="flex min-w-0 items-center justify-between gap-3 border-t border-[var(--vb-border)]/70 pt-2.5">
+                    <span className="min-w-0 truncate text-xs text-[var(--vb-muted)]">
+                      {isLandscape
+                        ? [item.genre || item.type, item.year].filter(Boolean).join(' · ')
+                        : item.genre || item.providerLabel}
                     </span>
                     {saved ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--vb-accent)] shrink-0">
-                        <Check className="h-3 w-3" /> Saved
+                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--vb-accent)]">
+                        <Check className="h-3.5 w-3.5" /> Saved
                       </span>
                     ) : (
-                      <AddStatusMenu
-                        compact
-                        mediaType={item.type}
-                        onSelect={(status) => onQuickSaveResult(item, status)}
-                      />
+                      <div className="shrink-0">
+                        <AddStatusMenu
+                          compact
+                          mediaType={item.type}
+                          onSelect={(status) => onQuickSaveResult(item, status)}
+                        />
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1219,7 +1165,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           {loadingMore &&
             Array.from({ length: Math.min(skeletonCount, 4) }).map((_, idx) => (
               <div key={`bm-${idx}`} className="col-span-1">
-                <GridSkeletonCard square={isSquare} wide={!isSquare} />
+                <GridSkeletonCard square={isSquare} wide={false} />
               </div>
             ))}
         </div>

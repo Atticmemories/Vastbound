@@ -253,11 +253,10 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="vb-preview-pane fixed bottom-4 z-50 w-[min(372px,calc(100vw-32px))] overflow-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)]"
+            className="vb-preview-pane fixed bottom-4 z-50 max-h-[calc(100vh-32px)] w-[min(372px,calc(100vw-32px))] overflow-y-auto overflow-x-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-2xl"
             style={{
               [dockSide]: '16px',
               borderRadius: 'calc(var(--vb-radius) + 2px)',
-              boxShadow: '0 22px 48px -12px rgba(0, 0, 0, 0.78)',
             }}
             onPointerEnter={() => {
               if (closeTimerRef.current) {
@@ -277,6 +276,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                   posterUrl={artUrl}
                   instantFallbackUrl={data.poster}
                   defaultMuted
+                  variant="compact"
                 />
               ) : (
                 <div className="relative aspect-[16/9] w-full overflow-hidden bg-black">
@@ -297,7 +297,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                 className="pointer-events-none absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(to top, var(--vb-surface) 0%, rgba(12,15,21,0.12) 40%, transparent 100%)',
+                    'linear-gradient(to top, var(--vb-surface) 0%, color-mix(in srgb, var(--vb-surface) 14%, transparent) 42%, transparent 100%)',
                 }}
               />
 
@@ -326,7 +326,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                     dismissImmediately(true);
                   }}
                   aria-label="Dismiss preview"
-                  className="flex h-8 w-8 items-center justify-center rounded-md bg-black/80 text-white/90 hover:text-white"
+                  className="flex h-8 w-8 items-center justify-center rounded-md bg-black/80 text-white/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -335,14 +335,14 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
 
             {/* Compact metadata & quick actions (zero third-party video branding/links) */}
             <div className="space-y-2.5 p-4 pt-2.5">
-              <div className="space-y-0.5">
+              <div className="min-w-0 space-y-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     dismissImmediately(true);
                     onInspect();
                   }}
-                  className="line-clamp-1 text-left font-display text-base font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                  className="line-clamp-1 w-full text-left font-display text-base font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)]"
                 >
                   {data.title}
                 </button>
@@ -366,8 +366,8 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                     dismissImmediately(true);
                     onInspect();
                   }}
-                  className="bg-[var(--vb-accent)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--vb-accent-fg)]"
-                  style={{ borderRadius: '6px' }}
+                  className="bg-[var(--vb-accent)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--vb-accent-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--vb-surface)]"
+                  style={{ borderRadius: 'var(--vb-radius-sm, 6px)' }}
                 >
                   Open details
                 </button>

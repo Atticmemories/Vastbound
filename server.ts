@@ -1772,8 +1772,8 @@ async function fetchMangaDexBatch(query: string, mode: string, offset = 0): Prom
           genre: tags || 'Manga',
           language: isoToLanguageName(attr.originalLanguage),
           description: stripHtml(desc).slice(0, 320),
-          poster: fileName ? `https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg` : '',
-          banner: fileName ? `https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg` : '',
+          poster: fileName ? `/api/image-proxy?url=${encodeURIComponent(`https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg`)}` : '',
+          banner: fileName ? `/api/image-proxy?url=${encodeURIComponent(`https://uploads.mangadex.org/covers/${m.id}/${fileName}.512.jpg`)}` : '',
           totalUnits: Number(attr.lastChapter) || null,
           progressUnit: 'chapters',
           releaseDate: year ? `${year}-01-01` : '',
@@ -4666,6 +4666,111 @@ async function startServer() {
     res.json({ playtimes: results });
   });
 
+  // --- Safe Allowlisted Image Proxy (bypasses CDN hotlink/403/CORP blocks for verified media covers) ---
+  const imageProxyCache = new Map<string, { data: Buffer; contentType: string; expiresAt: number }>();
+  const ALLOWED_IMAGE_HOST_SUFFIXES = [
+    'uploads.mangadex.org',
+    '.mzstatic.com',
+    'covers.openlibrary.org',
+    '.archive.org',
+    'upload.wikimedia.org',
+    'media.kitsu.app',
+    'media.kitsu.io',
+    's4.anilist.co',
+    'shared.fastly.steamstatic.com',
+    'shared.akamai.steamstatic.com',
+    'cdn.cloudflare.steamstatic.com',
+    'images.gog-statics.com',
+    'www.freetogame.com',
+    'static.tvmaze.com',
+    'm.media-amazon.com',
+    'image.tmdb.org',
+    'cdn-images.dzcdn.net',
+    'coverartarchive.org',
+    'www.gutenberg.org',
+  ];
+  const isAllowedImageHost = (hostname: string): boolean => {
+    const h = hostname.toLowerCase();
+    return ALLOWED_IMAGE_HOST_SUFFIXES.some((s) => (s.startsWith('.') ? h.endsWith(s) : h === s));
+  };
+
+  app.get('/api/image-proxy', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl || rawUrl.length > 1000) {
+      res.status(400).end();
+      return;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).end();
+      return;
+    }
+    if (parsed.protocol !== 'https:' || !isAllowedImageHost(parsed.hostname)) {
+      res.status(403).end();
+      return;
+    }
+
+    const now = Date.now();
+    const cached = imageProxyCache.get(rawUrl);
+    if (cached && cached.expiresAt > now) {
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.send(cached.data);
+      return;
+    }
+
+    try {
+      // MangaDex rejects spoofed Mozilla User-Agents from datacenters; use a neutral UA there
+      const isMangaDex = parsed.hostname.toLowerCase() === 'uploads.mangadex.org';
+      const upstream = await fetch(parsed.toString(), {
+        headers: isMangaDex ? { Accept: 'image/*' } : { 'User-Agent': 'Vastbound/1.0', Accept: 'image/*' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status === 404 ? 404 : 502).end();
+        return;
+      }
+      try {
+        const finalUrl = new URL(upstream.url);
+        if (finalUrl.protocol !== 'https:' || !isAllowedImageHost(finalUrl.hostname)) {
+          res.status(403).end();
+          return;
+        }
+      } catch {
+        res.status(502).end();
+        return;
+      }
+      const ct = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!ct.startsWith('image/')) {
+        res.status(415).end();
+        return;
+      }
+      const arr = await upstream.arrayBuffer();
+      if (arr.byteLength < 64 || arr.byteLength > 4 * 1024 * 1024) {
+        res.status(502).end();
+        return;
+      }
+      const buf = Buffer.from(arr);
+      if (buf.byteLength <= 900 * 1024) {
+        if (imageProxyCache.size >= 120) {
+          const oldestKey = imageProxyCache.keys().next().value;
+          if (oldestKey) imageProxyCache.delete(oldestKey);
+        }
+        imageProxyCache.set(rawUrl, { data: buf, contentType: ct, expiresAt: now + 1000 * 60 * 60 });
+      }
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.send(buf);
+    } catch {
+      res.status(502).end();
+    }
+  });
+
   // --- Universal Year- & Title-Strict Poster Resolver (never mixes sequels/wrong years) ---
   app.get('/api/catalog/poster', async (req, res) => {
     const rawType = String(req.query.type || 'Movie').trim();
@@ -4842,7 +4947,7 @@ async function startServer() {
 
       const [primary, directImdbRows, directOlRows] = await Promise.all([
         runCatalogQuery(rawType, title, 'search', 0, 12, true, 'all'),
-        isVisualType ? fetchImdbExactPoster(year ? `${title} ${year}` : title) : Promise.resolve([]),
+        isVisualType ? fetchImdbExactPoster(title) : Promise.resolve([]),
         isPrintOrAudio ? fetchOpenLibraryCovers(title) : Promise.resolve([]),
       ]);
 

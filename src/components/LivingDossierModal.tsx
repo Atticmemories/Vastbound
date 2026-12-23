@@ -924,7 +924,9 @@ export const LivingDossierModal: React.FC<LivingDossierModalProps> = ({
                   loading={dossierTrailerLoading}
                   title={world.title}
                   posterUrl={world.banner || world.poster}
+                  instantFallbackUrl={world.poster}
                   defaultMuted={false}
+                  variant="full"
                   showClose
                   onClose={() => setShowTrailer(false)}
                 />

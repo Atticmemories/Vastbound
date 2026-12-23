@@ -110,7 +110,7 @@ function pumpQueue() {
 
 function isUsableUrl(url: string): boolean {
   const t = url.trim();
-  return t.startsWith('https://') || t.startsWith('http://');
+  return t.startsWith('https://') || t.startsWith('http://') || t.startsWith('/api/image-proxy?');
 }
 
 function notifyListeners(key: string, candidates: string[]) {
@@ -231,7 +231,7 @@ export function resolvePosterCandidatesUniversal(
         year: year ? String(year) : '',
       });
       const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 5500);
+      const timeoutId = window.setTimeout(() => controller.abort(), 12000);
       const res = await fetch(`/api/catalog/poster?${params.toString()}`, { signal: controller.signal }).finally(() => {
         window.clearTimeout(timeoutId);
       });
