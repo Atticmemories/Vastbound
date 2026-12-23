@@ -815,7 +815,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               ? 'grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4'
               : `grid ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`
           }
-          style={{ gap: 'var(--vb-grid-gap, 20px)' }}
+          style={{ gap: 'var(--vb-grid-gap, 22px)' }}
         >
           {filtered.map((world, idx) => {
             const checked = selectedIds.has(world.id);
@@ -890,7 +890,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       type={world.type}
                       year={world.year}
                       naturalAspect={useNatural}
-                      priority={idx < 10}
+                      priority={idx < 20}
                       onAspectDetected={(r) => recordAspect(world.id, r)}
                       className={useNatural ? 'w-full' : 'h-full w-full'}
                     />

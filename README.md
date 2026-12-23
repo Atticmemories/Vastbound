@@ -136,18 +136,27 @@ Most trackers split your life across five different apps — one for movies, one
 
 ## 🌐 Live Data Sources
 
-Every lookup runs server-side through Express (`server.ts`) with bounded LRU caching and automatic garbage collection — **zero API keys required** (optional `TMDB_API_KEY` / `OMDB_API_KEY` / `GOOGLE_BOOKS_API_KEY` unlock extra sources if you add them to `.env`):
+Every lookup runs server-side through Express (`server.ts`) with bounded LRU caching, an allowlisted `/api/image-proxy` fallback for hotlink-blocked covers (such as MangaDex), and strict per-type rating isolation (so Anime scores never leak onto Manga, or Movie scores onto Books/Games). **Zero API keys are required** — optional keys (such as `TMDB_API_KEY`, `OMDB_API_KEY`, `RAWG_API_KEY`, `GOOGLE_BOOKS_API_KEY`) are configured strictly server-side in `.env`, never in browser UI:
 
-| Format | Keyless Public Sources |
-| --- | --- |
-| 🎬 **Movies** | Wikidata SPARQL (Actor / Studio / Language) · Apple Top Movies & Genre RSS · IMDb Suggestion Index |
-| 📺 **TV** | TVmaze Shows Catalog (300+ pages, genre/language/network) · TVmaze Cast Credits · Airing Schedules |
-| 🍜 **Anime & Manga** | AniList GraphQL (native Studio / Genre / Country queries) · Kitsu Public API · MangaDex |
-| 🎮 **Games** | CheapShark / Metacritic · Steam Store & HLS Trailers · FreeToGame · **HowLongToBeat** playtimes |
-| 📚 **Books** | Apple Books Charts & Search · Project Gutenberg (Gutendex) · Open Library |
-| 💥 **Comics** | Apple Books Graphic Novels & Comics Search |
-| 🎵 **Music** | Apple Music Most-Played · iTunes Top Albums · Deezer Charts & Search |
-| 🎙️ **Podcasts & Audio** | Apple Marketing Tools Charts · iTunes RSS & Search |
+| Format | Keyless Public Sources | Rating Coverage |
+| --- | --- | --- |
+| 🎬 **Movies** | Apple Top Movies & Genre RSS · IMDb Suggestion Index · Wikidata SPARQL · Internet Archive | Keyless charts omit scores; TMDB / OMDb keys add ratings |
+| 📺 **TV** | TVmaze Shows Catalog & Cast Credits · IMDb TV · Apple TV | TVmaze community scores (`/10`) |
+| 🍜 **Anime** | AniList GraphQL (`type: ANIME`) · Kitsu `/anime` | AniList & Kitsu anime-only scores |
+| 📖 **Manga** | AniList GraphQL (`type: MANGA`) · Kitsu `/manga` · MangaDex | AniList, Kitsu & **MangaDex `/statistics/manga`** Bayesian scores |
+| 🎮 **Games** | CheapShark / Metacritic · Steam Store & HLS Trailers · FreeToGame · GOG Catalog · App Store · **HowLongToBeat** | Metacritic, GOG & Steam metascore when available |
+| 📚 **Books** | Apple Books Charts & Search · Project Gutenberg (Gutendex) · Open Library | Apple Books user ratings when available |
+| 💥 **Comics** | Apple Books Graphic Novels & Comics · Internet Archive | Apple Books user ratings when available |
+| 🎵 **Music** | Apple Music Most-Played · iTunes Top Albums · Deezer · MusicBrainz / Cover Art Archive | Keyless chart ranking (no public `/10` score API) |
+| 🎙️ **Podcasts & Audio** | Apple Marketing Tools Charts · iTunes RSS & Search · Internet Archive / LibriVox | Keyless chart ranking (no public `/10` score API) |
+
+### ✨ Recent Highlights
+
+- **Portrait-first orientation bento grid:** Discover and Library never force wide `16:9` frames by index — Steam/CheapShark prefer `library_600x900_2x.jpg` portraits, FreeToGame claims `col-span-2` landscape slots immediately with zero late widening, and all other formats widen only when no portrait exists or the loaded image is genuinely landscape (`ratio > 1.2`).
+- **Custom brandless cinema trailer player:** Unified UI over both direct HLS/MP4 streams and the YouTube IFrame API (`controls: 0`) featuring a scrubbing seekbar with buffered progress and hover timestamp, Play/Pause, `-10s/+10s` skip, expandable volume slider, loop, playback speed (`0.5×`–`2×`), ambient glow, PiP (direct streams), fullscreen, keyboard shortcuts, and a compact hover-preview mode.
+- **Fast poster pipeline:** Lighter Retina Apple artwork (`480x720`/`480x480`), eager loading for the first 20 cards, 12s lookup / 9s image timeouts, cached `img.complete` fast-path, and `/api/image-proxy` with redirect host verification to eliminate MangaDex `403` blocks.
+- **Full backup, snapshot deletion & factory reset:** Auto-backup scheduling (hourly/daily/weekly), individual or bulk recovery snapshot deletion, full `.json` import/export (including self-import), and a dedicated **Factory reset everything** control.
+- **Spacious 8px-grid breathing room:** Comfortable viewport padding (`px-6 py-8 md:px-10 md:py-10`), wider bento gutters (`20px–22px`), and calmer toolbar pacing to avoid cramped panels.
 
 ---
 

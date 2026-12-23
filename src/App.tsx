@@ -877,14 +877,14 @@ export default function App() {
   const isHub = layoutMode === 'hub';
 
   const densityPad = isCommand
-    ? 'px-4 py-4 md:px-6 md:py-5'
+    ? 'px-5 py-5 md:px-7 md:py-6'
     : isGallery
-      ? 'px-6 py-9 md:px-14 md:py-12'
+      ? 'px-7 py-10 md:px-14 md:py-12'
       : state.settings.density === 'compact'
-        ? 'px-4 py-5 md:px-7 md:py-6'
+        ? 'px-5 py-6 md:px-8 md:py-7'
         : state.settings.density === 'spacious'
-          ? 'px-6 py-8 md:px-12 md:py-10'
-          : 'px-5 py-6 md:px-9 md:py-8';
+          ? 'px-7 py-10 md:px-14 md:py-12'
+          : 'px-6 py-8 md:px-10 md:py-10';
 
   const mainMaxWidth =
     state.settings.displayScale === 'theater'
@@ -1186,7 +1186,7 @@ export default function App() {
       {/* Main Column */}
       <div className={`flex min-w-0 flex-1 flex-col transition-[padding] duration-200 ${mainOffsetClass}`}>
         {/* Top Bar (becomes primary horizontal nav bar in Top Navigation layout mode) */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[var(--vb-border)] bg-[var(--vb-bg)]/92 px-4 backdrop-blur-md md:px-8">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[var(--vb-border)] bg-[var(--vb-bg)]/92 px-5 backdrop-blur-md md:px-10">
           <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setMobileMenuOpen(true)}

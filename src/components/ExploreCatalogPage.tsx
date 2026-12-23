@@ -512,14 +512,14 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   const listSkeletonCount = loadingMore ? Math.min(batchRows * 2, 8) : Math.min(batchRows * 2, 10);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">
             Discover
           </h1>
-          <p className="mt-1 text-sm text-[var(--vb-muted)]">
+          <p className="mt-1.5 text-sm text-[var(--vb-muted)]">
             Multi-source keyless discovery across ten formats—deduplicated, chart-ranked, and filtered for artwork.
           </p>
         </div>
@@ -535,7 +535,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
 
       {/* Category Strip + Search + Controls */}
       <div
-        className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-4"
+        className="space-y-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-5 sm:p-6"
         style={{ borderRadius: 'var(--vb-radius)' }}
       >
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -819,7 +819,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         layout === 'bento' ? (
           <div
             className="grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4"
-            style={{ gap: 'var(--vb-grid-gap, 16px)' }}
+            style={{ gap: 'var(--vb-grid-gap, 20px)' }}
           >
             {Array.from({ length: Math.min(skeletonCount, 8) }).map((_, idx) => (
               <div key={`bs-${idx}`} className="col-span-1">
@@ -937,7 +937,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       ) : layout === 'bento' ? (
         <div
           className="grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4"
-          style={{ gap: 'var(--vb-grid-gap, 16px)' }}
+          style={{ gap: 'var(--vb-grid-gap, 20px)' }}
         >
           {displayedResults.map((item, idx) => {
             const saved = isOwned(item);
@@ -1020,7 +1020,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                         title={item.title}
                         type={item.type}
                         year={item.year}
-                        priority={idx < 8}
+                        priority={idx < 20}
                         onAspectDetected={(r) => recordAspect(itemKey, r)}
                         className="h-full w-full"
                       />
@@ -1097,7 +1097,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                     title={item.title}
                     type={item.type}
                     year={item.year}
-                    priority={idx < 8}
+                    priority={idx < 20}
                     onAspectDetected={(r) => recordAspect(itemKey, r)}
                     className="h-full w-full"
                   />

@@ -143,7 +143,9 @@ interface ProviderBatch {
 function upgradeAppleArt(url: unknown, size: '600x900' | '600x600'): string {
   const s = safeHttps(url);
   if (!s) return '';
-  return s.replace(/\/\d+x\d+bb[^/]*\.(png|jpg|jpeg|webp)$/i, `/${size}bb.jpg`);
+  // Crisp Retina dimensions (~2x card display width) with ~50% fewer bytes for instant scroll loading
+  const fastSize = size === '600x900' ? '480x720' : '480x480';
+  return s.replace(/\/\d+x\d+bb[^/]*\.(png|jpg|jpeg|webp)$/i, `/${fastSize}bb.jpg`);
 }
 
 function upgradeImdbArt(url: unknown): string {
@@ -168,6 +170,8 @@ function normalizeTitleKey(title: string): string {
 }
 
 function mergeCatalogEntries(base: CatalogResult, extra: CatalogResult): CatalogResult {
+  // Never merge metadata or ratings across different media formats (e.g., Anime rating leaking onto Manga)
+  if (base.type !== extra.type) return base;
   return {
     ...base,
     poster: base.poster || extra.poster,
@@ -1782,6 +1786,24 @@ async function fetchMangaDexBatch(query: string, mode: string, offset = 0): Prom
         };
       })
       .filter((x) => Boolean(x.title));
+
+    // Fetch real Manga-only Bayesian ratings in ONE batch request (never leaks Anime scores)
+    if (results.length > 0) {
+      try {
+        const qs = results.map((r) => `manga[]=${encodeURIComponent(r.id)}`).join('&');
+        const stats = await fetchJson(`https://api.mangadex.org/statistics/manga?${qs}`, undefined, 4500);
+        const map = stats?.statistics || {};
+        for (const r of results) {
+          const bayes = Number(map?.[r.id]?.rating?.bayesian ?? map?.[r.id]?.rating?.average);
+          if (Number.isFinite(bayes) && bayes > 0) {
+            r.score = Number(Math.max(1, Math.min(10, bayes)).toFixed(1));
+          }
+        }
+      } catch {
+        // Non-fatal: keep Manga entries without rating if statistics endpoint is slow
+      }
+    }
+
     const total = Number(json?.total) || 0;
     return { source: 'MangaDex', results, hasMore: offset + rows.length < total };
   } catch {

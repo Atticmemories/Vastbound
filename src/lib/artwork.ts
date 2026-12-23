@@ -3,7 +3,7 @@ import type { MediaType } from '../types/vastbound';
 export const SQUARE_MEDIA_TYPES = new Set<MediaType>(['Music', 'Podcast', 'Audiobook']);
 
 const LANDSCAPE_URL_HINTS =
-  /header\.jpg|capsule_|_landscape|backdrop|widescreen|16x9|hero|banner/i;
+  /header\.jpg|capsule_|_landscape|backdrop|widescreen|16x9|hero|banner|freetogame\.com\/g\//i;
 
 export function isPortraitSteamUrl(url?: string): boolean {
   return Boolean(url && url.includes('library_600x900'));
