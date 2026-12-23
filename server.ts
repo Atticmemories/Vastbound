@@ -4836,11 +4836,42 @@ async function startServer() {
       const seen = new Set<string>();
       const bestScoreRef = { value: -1 };
 
-      // 1) Primary catalog search
-      const primary = await runCatalogQuery(rawType, title, 'search', 0, 12, true, 'all');
+      // 1) Run primary catalog search IN PARALLEL with direct exact source lookup (IMDb or Open Library)
+      const isVisualType = ['Movie', 'TV', 'Anime', 'Game'].includes(rawType);
+      const isPrintOrAudio = ['Book', 'Comic', 'Audiobook', 'Manga'].includes(rawType);
+
+      const [primary, directImdbRows, directOlRows] = await Promise.all([
+        runCatalogQuery(rawType, title, 'search', 0, 12, true, 'all'),
+        isVisualType ? fetchImdbExactPoster(year ? `${title} ${year}` : title) : Promise.resolve([]),
+        isPrintOrAudio ? fetchOpenLibraryCovers(title) : Promise.resolve([]),
+      ]);
+
       collectFromResults(Array.isArray(primary?.results) ? primary.results : [], bestScoreRef, candidates, seen);
 
-      // 2) Year-augmented search when release year is known and exact title+year hit wasn't found (non-print formats)
+      if (directImdbRows.length > 0) {
+        const imdbCands: string[] = [];
+        const imdbSeen = new Set<string>();
+        const prevBest = bestScoreRef.value;
+        collectFromResults(directImdbRows, bestScoreRef, imdbCands, imdbSeen);
+        if (bestScoreRef.value > prevBest && imdbCands.length > 0) {
+          candidates.splice(0, candidates.length, ...imdbCands);
+          seen.clear();
+          imdbCands.forEach((u) => seen.add(u));
+        } else if (imdbCands.length > 0 && bestScoreRef.value === prevBest && candidates.length < 6) {
+          for (const u of imdbCands) {
+            if (!seen.has(u) && candidates.length < 6) {
+              seen.add(u);
+              candidates.push(u);
+            }
+          }
+        }
+      }
+
+      if (directOlRows.length > 0 && candidates.length < 3) {
+        collectFromResults(directOlRows, bestScoreRef, candidates, seen);
+      }
+
+      // 2) Year-augmented search ONLY when release year is known and exact title+year hit wasn't found yet
       if (!allowEditionYearDrift && year && bestScoreRef.value < 850) {
         const yearQuery = await runCatalogQuery(rawType, `${title} ${year}`, 'search', 0, 10, true, 'all');
         const nextCands: string[] = [];
@@ -4859,33 +4890,6 @@ async function startServer() {
             }
           });
         }
-      }
-
-      // 3) Direct IMDb suggestion lookup for Movie / TV / Anime / Game when exact hit is still missing
-      if (['Movie', 'TV', 'Anime', 'Game'].includes(rawType) && bestScoreRef.value < 850) {
-        const imdbRows = await fetchImdbExactPoster(year ? `${title} ${year}` : title);
-        const imdbCands: string[] = [];
-        const imdbSeen = new Set<string>();
-        const prevBest = bestScoreRef.value;
-        collectFromResults(imdbRows, bestScoreRef, imdbCands, imdbSeen);
-        if (bestScoreRef.value > prevBest && imdbCands.length > 0) {
-          candidates.splice(0, candidates.length, ...imdbCands);
-          seen.clear();
-          imdbCands.forEach((u) => seen.add(u));
-        } else if (imdbCands.length > 0 && bestScoreRef.value === prevBest && candidates.length < 6) {
-          for (const u of imdbCands) {
-            if (!seen.has(u) && candidates.length < 6) {
-              seen.add(u);
-              candidates.push(u);
-            }
-          }
-        }
-      }
-
-      // 3b) Direct Open Library cover lookup for Book / Comic / Audiobook / Manga
-      if (['Book', 'Comic', 'Audiobook', 'Manga'].includes(rawType) && candidates.length < 3) {
-        const olRows = await fetchOpenLibraryCovers(title);
-        collectFromResults(olRows, bestScoreRef, candidates, seen);
       }
 
       // 4) Subtitle-cleaned retry ONLY when we still have 0 verified matches
@@ -4987,7 +4991,7 @@ async function startServer() {
     const fetchYoutubeTrailerId = async (q: string): Promise<string> => {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
+        const timer = setTimeout(() => controller.abort(), 3000);
         const r = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, {
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -5010,14 +5014,12 @@ async function startServer() {
     };
 
     try {
-      // 1) Direct Steam App ID lookup (Steam, CheapShark, Steam-indexed games)
+      // 1) Direct Steam App ID lookup — return MP4/HLS immediately (never block on YouTube scraping!)
       if ((provider === 'steam' || provider === 'cheapshark') && /^\d+$/.test(id)) {
         const hit = await extractSteamTrailer(id);
         if (hit?.videoUrl) {
-          const ytBackup = title ? await fetchYoutubeTrailerId(searchQuery) : '';
-          const payload = ytBackup ? { ...hit, youtubeId: ytBackup } : hit;
-          setCached(cacheKey, payload);
-          res.json(payload);
+          setCached(cacheKey, hit);
+          res.json(hit);
           return;
         }
         if (hit?.posterUrl) fallbackPosterUrl = hit.posterUrl;

@@ -143,16 +143,18 @@ export const PosterArt: React.FC<PosterArtProps> = ({
     setAttemptIdx((prev) => prev + 1);
   };
 
-  // Bail out gracefully if an external host stalls (>9s) and move straight to the next candidate URL
+  // Bail out quickly if an external host stalls (>4.5s) and move straight to the next candidate URL
   useEffect(() => {
     if (!activeUrl || loaded) return;
     const timer = window.setTimeout(() => {
       advanceFallback();
-    }, 9000);
+    }, 4500);
     return () => window.clearTimeout(timer);
   }, [activeUrl, loaded, attemptIdx]);
 
   const placeholderAspect = naturalAspect ? defaultPlaceholderAspect(type) : '';
+  const instantUnderlay =
+    !loaded && isUsableImageUrl(fallbackSrc) && fallbackSrc!.trim() !== activeUrl ? fallbackSrc!.trim() : '';
 
   if (activeUrl) {
     // Clamp extreme outlier aspect ratios so no single strip/banner breaks column flow
@@ -169,13 +171,22 @@ export const PosterArt: React.FC<PosterArtProps> = ({
           ...(clampedRatio ? { aspectRatio: `${clampedRatio}` } : {}),
         }}
       >
-        {!loaded && (
+        {instantUnderlay ? (
+          <img
+            src={instantUnderlay}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : !loaded ? (
           <div
             aria-hidden="true"
             className="absolute inset-0"
             style={{ background: `linear-gradient(135deg, ${g1}, ${g2})` }}
           />
-        )}
+        ) : null}
         <img
           src={activeUrl}
           alt={`${title} cover art`}

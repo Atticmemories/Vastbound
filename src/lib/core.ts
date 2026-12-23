@@ -93,6 +93,10 @@ export function defaultSettings(): AppearanceSettings {
     insightHidden: [],
     demo: true,
     lastBackupAt: '',
+    autoBackupEnabled: true,
+    autoBackupInterval: 'daily',
+    autoBackupDownload: false,
+    lastAutoBackupAt: '',
   };
 }
 
@@ -3102,6 +3106,23 @@ export function normalizeImportedState(raw: any): VastboundState {
               )
             )
           : {},
+      autoBackupEnabled:
+        typeof rawSettings.autoBackupEnabled === 'boolean'
+          ? rawSettings.autoBackupEnabled
+          : baseSettings.autoBackupEnabled,
+      autoBackupInterval:
+        rawSettings.autoBackupInterval === 'off' ||
+        rawSettings.autoBackupInterval === 'hourly' ||
+        rawSettings.autoBackupInterval === 'daily' ||
+        rawSettings.autoBackupInterval === 'weekly'
+          ? rawSettings.autoBackupInterval
+          : baseSettings.autoBackupInterval,
+      autoBackupDownload:
+        typeof rawSettings.autoBackupDownload === 'boolean'
+          ? rawSettings.autoBackupDownload
+          : baseSettings.autoBackupDownload,
+      lastAutoBackupAt:
+        typeof rawSettings.lastAutoBackupAt === 'string' ? rawSettings.lastAutoBackupAt : '',
     },
   };
 }

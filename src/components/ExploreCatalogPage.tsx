@@ -817,21 +817,22 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
       {loading && results.length === 0 ? (
         layout === 'bento' ? (
           <div
-            className={`grid grid-flow-dense items-start gap-4 ${
-              state.settings.posterSize === 'small'
-                ? 'grid-cols-2 md:grid-cols-5 xl:grid-cols-7'
-                : state.settings.posterSize === 'xlarge'
-                  ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
-                  : state.settings.posterSize === 'large'
-                    ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
-                    : 'grid-cols-2 md:grid-cols-4 xl:grid-cols-6'
-            }`}
+            className="grid grid-cols-2 items-stretch lg:grid-cols-4"
+            style={{ gap: 'var(--vb-grid-gap, 16px)' }}
           >
-            {Array.from({ length: Math.min(skeletonCount, 12) }).map((_, idx) => {
-              const isWide = idx % 3 === 1;
+            {Array.from({ length: Math.min(skeletonCount, 7) }).map((_, idx) => {
+              const pos = idx % 7;
+              const isHero = pos === 0;
+              const isTall = pos === 1 || pos === 2;
               return (
-                <div key={`bs-${idx}`} className={isWide ? 'col-span-2' : 'col-span-1'}>
-                  <GridSkeletonCard square={isSquare && !isWide} wide={isWide} />
+                <div
+                  key={`bs-${idx}`}
+                  className={isHero ? 'col-span-2' : 'col-span-1'}
+                >
+                  <GridSkeletonCard
+                    square={false}
+                    wide={isHero || (!isTall && pos >= 3)}
+                  />
                 </div>
               );
             })}
@@ -945,82 +946,214 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         </div>
       ) : layout === 'bento' ? (
         <div
-          className={`grid grid-flow-dense items-start ${
-            state.settings.posterSize === 'small'
-              ? 'grid-cols-2 md:grid-cols-5 xl:grid-cols-7'
-              : state.settings.posterSize === 'xlarge'
-                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
-                : state.settings.posterSize === 'large'
-                  ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
-                  : 'grid-cols-2 md:grid-cols-4 xl:grid-cols-6'
-          }`}
+          className="grid grid-cols-2 items-stretch lg:grid-cols-4"
           style={{ gap: 'var(--vb-grid-gap, 16px)' }}
         >
           {displayedResults.map((item, idx) => {
             const saved = isOwned(item);
             const scoreText = formatScore(item.score);
-            const staggerMs = Math.min(idx % 12, 10) * 24;
+            const staggerMs = Math.min(idx % 7, 6) * 24;
             const itemKey = `${item.provider}-${item.id}`;
-            const detected = detectedRatios[itemKey];
+            const cyclePos = idx % 7;
+            const isHero = cyclePos === 0;
+            const isTallPortrait = cyclePos === 1 || cyclePos === 2;
             const isItemSquare = SQUARE_TYPES.has(item.type);
 
-            // True natural-ratio Adaptive Mixed Bento: NEVER crop portraits into landscape or vice versa.
-            // Media whose actual loaded image is landscape (>= 1.25) spans 2 columns cleanly; portrait/square span 1.
-            const primaryUrl = item.poster || item.banner;
-            const fallbackUrl = item.banner && item.banner !== primaryUrl ? item.banner : undefined;
-            const inferredLandscape =
-              item.type === 'Game' && primaryUrl && !primaryUrl.includes('library_600x900');
-            const isLandscape = detected ? detected >= 1.25 : Boolean(inferredLandscape);
-            const clampedAspect = detected
-              ? isLandscape
-                ? Math.max(1.33, Math.min(2.15, detected))
-                : detected >= 0.85
-                  ? 1
-                  : Math.max(0.62, Math.min(0.85, detected))
-              : isLandscape
-                ? 16 / 9
-                : isItemSquare
-                  ? 1
-                  : 2 / 3;
+            // Pick best artwork per slot: wide hero & bottom row prefer banner/landscape; tall pair prefers poster
+            const primaryUrl = isTallPortrait
+              ? item.poster || item.banner
+              : item.banner || item.poster;
+            const fallbackUrl = isTallPortrait
+              ? item.banner && item.banner !== primaryUrl ? item.banner : undefined
+              : item.poster && item.poster !== primaryUrl ? item.poster : undefined;
 
+            const hoverCardData = {
+              id: item.id,
+              provider: item.provider,
+              title: item.title,
+              type: item.type,
+              year: item.year,
+              score: item.score,
+              genre: item.genre,
+              creator: item.creator,
+              studio: item.studio,
+              language: item.language,
+              description: item.description,
+              poster: item.poster,
+              banner: item.banner,
+              badgeText: item.providerLabel,
+            };
+
+            const hoverAction = saved ? (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)]">
+                <Check className="h-3.5 w-3.5" /> Saved
+              </span>
+            ) : (
+              <AddStatusMenu
+                compact
+                mediaType={item.type}
+                onSelect={(status) => onQuickSaveResult(item, status)}
+              />
+            );
+
+            // Tall full-bleed portrait cards flanking the 2-column featured hero (matching Row 1 height)
+            if (isTallPortrait) {
+              return (
+                <HoverPreviewCard
+                  key={itemKey}
+                  hoverStyle={hoverStyle}
+                  reducedMotion={state.settings.reducedMotion}
+                  data={hoverCardData}
+                  onInspect={() => onInspectResult(item)}
+                  actionSlot={hoverAction}
+                  className="vb-card-enter col-span-1 flex h-full flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                  style={{
+                    borderRadius: 'var(--vb-radius)',
+                    ['--vb-delay' as string]: `${staggerMs}ms`,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onInspectResult(item)}
+                    className="relative flex h-full min-h-[290px] w-full flex-1 flex-col text-left overflow-hidden bg-[var(--vb-surface-2)] aspect-[2/3] lg:aspect-auto"
+                  >
+                    <PosterArt
+                      src={primaryUrl}
+                      fallbackSrc={fallbackUrl}
+                      title={item.title}
+                      type={item.type}
+                      year={item.year}
+                      priority={idx < 7}
+                      onAspectDetected={(r) => recordAspect(itemKey, r)}
+                      className="h-full w-full"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(to top, rgba(7,10,16,0.92) 0%, rgba(7,10,16,0.42) 34%, transparent 62%)',
+                      }}
+                    />
+                    {scoreText && (
+                      <span className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-amber-300 backdrop-blur-sm">
+                        <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
+                        {scoreText}
+                      </span>
+                    )}
+                    {saved && (
+                      <span className="pointer-events-none absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 text-[11px] font-medium text-[var(--vb-accent)] backdrop-blur-sm">
+                        <Check className="h-3 w-3" /> Saved
+                      </span>
+                    )}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 p-4">
+                      <p className="font-display line-clamp-2 text-[15px] font-semibold leading-snug text-white">
+                        {item.title}
+                      </p>
+                      <p className="mt-1 truncate text-xs text-white/75">
+                        {[item.genre || item.studio || item.creator, item.year].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                  </button>
+                </HoverPreviewCard>
+              );
+            }
+
+            // Featured 2-column landscape hero card (Row 1 left)
+            if (isHero) {
+              return (
+                <HoverPreviewCard
+                  key={itemKey}
+                  hoverStyle={hoverStyle}
+                  reducedMotion={state.settings.reducedMotion}
+                  data={hoverCardData}
+                  onInspect={() => onInspectResult(item)}
+                  actionSlot={hoverAction}
+                  className="vb-card-enter col-span-2 flex h-full flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                  style={{
+                    borderRadius: 'var(--vb-radius)',
+                    ['--vb-delay' as string]: `${staggerMs}ms`,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onInspectResult(item)}
+                    className="relative block w-full overflow-hidden bg-[var(--vb-surface-2)] aspect-[16/9]"
+                  >
+                    <PosterArt
+                      src={primaryUrl}
+                      fallbackSrc={fallbackUrl}
+                      title={item.title}
+                      type={item.type}
+                      year={item.year}
+                      priority={idx < 7}
+                      onAspectDetected={(r) => recordAspect(itemKey, r)}
+                      className="h-full w-full"
+                    />
+                    {scoreText && (
+                      <span className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-amber-300 backdrop-blur-sm">
+                        <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
+                        {scoreText}
+                      </span>
+                    )}
+                  </button>
+                  <div className="flex flex-1 flex-col justify-between gap-2.5 p-4">
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => onInspectResult(item)}
+                        className="line-clamp-1 text-left font-display text-lg font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                      >
+                        {item.title}
+                      </button>
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--vb-muted)]">
+                        {scoreText && (
+                          <span className="inline-flex items-center gap-1 font-mono-num font-medium text-amber-300">
+                            <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
+                            {scoreText}
+                          </span>
+                        )}
+                        {scoreText && <span aria-hidden="true">·</span>}
+                        <span>{item.providerLabel}</span>
+                        {(item.studio || item.creator) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{item.studio || item.creator}</span>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 border-t border-[var(--vb-border)]/70 pt-2.5">
+                      <span className="truncate text-xs text-[var(--vb-muted)]">
+                        {[item.genre || item.type, item.year].filter(Boolean).join(' · ')}
+                      </span>
+                      {saved ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] shrink-0">
+                          <Check className="h-3.5 w-3.5" /> Saved
+                        </span>
+                      ) : (
+                        <AddStatusMenu
+                          compact
+                          mediaType={item.type}
+                          onSelect={(status) => onQuickSaveResult(item, status)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </HoverPreviewCard>
+              );
+            }
+
+            // Bottom balanced 4-across compact landscape cards
             return (
               <HoverPreviewCard
                 key={itemKey}
                 hoverStyle={hoverStyle}
                 reducedMotion={state.settings.reducedMotion}
-                data={{
-                  id: item.id,
-                  provider: item.provider,
-                  title: item.title,
-                  type: item.type,
-                  year: item.year,
-                  score: item.score,
-                  genre: item.genre,
-                  creator: item.creator,
-                  studio: item.studio,
-                  language: item.language,
-                  description: item.description,
-                  poster: item.poster,
-                  banner: item.banner,
-                  badgeText: item.providerLabel,
-                }}
+                data={hoverCardData}
                 onInspect={() => onInspectResult(item)}
-                actionSlot={
-                  saved ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)]">
-                      <Check className="h-3.5 w-3.5" /> Saved
-                    </span>
-                  ) : (
-                    <AddStatusMenu
-                      compact
-                      mediaType={item.type}
-                      onSelect={(status) => onQuickSaveResult(item, status)}
-                    />
-                  )
-                }
-                className={`vb-card-enter flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] ${
-                  isLandscape ? 'col-span-2' : 'col-span-1'
-                }`}
+                actionSlot={hoverAction}
+                className="vb-card-enter col-span-1 flex h-full flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
                 style={{
                   borderRadius: 'var(--vb-radius)',
                   ['--vb-delay' as string]: `${staggerMs}ms`,
@@ -1029,8 +1162,9 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 <button
                   type="button"
                   onClick={() => onInspectResult(item)}
-                  className="relative block w-full text-left overflow-hidden bg-[var(--vb-surface-2)]"
-                  style={{ aspectRatio: `${clampedAspect}` }}
+                  className={`relative block w-full overflow-hidden bg-[var(--vb-surface-2)] ${
+                    isItemSquare ? 'aspect-square' : 'aspect-[16/9]'
+                  }`}
                 >
                   <PosterArt
                     src={primaryUrl}
@@ -1038,40 +1172,37 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                     title={item.title}
                     type={item.type}
                     year={item.year}
-                    priority={idx < 10}
+                    priority={idx < 7}
                     onAspectDetected={(r) => recordAspect(itemKey, r)}
                     className="h-full w-full"
                   />
                   {scoreText && (
-                    <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded bg-black/75 px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-white">
+                    <span className="pointer-events-none absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-md bg-black/75 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-amber-300 backdrop-blur-sm">
                       <Star className="h-3 w-3 text-amber-400" fill="currentColor" />
                       {scoreText}
                     </span>
                   )}
-                  {item.year && (
-                    <span className="pointer-events-none absolute right-2 bottom-2 rounded bg-black/70 px-1.5 py-0.5 font-mono-num text-[10px] font-medium text-white/90">
-                      {item.year}
-                    </span>
-                  )}
                 </button>
-                <div className="flex flex-1 flex-col gap-1.5 p-3">
-                  <button
-                    type="button"
-                    onClick={() => onInspectResult(item)}
-                    className="line-clamp-2 text-left text-sm font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
-                  >
-                    {item.title}
-                  </button>
-                  <p className="truncate text-xs text-[var(--vb-muted)]">
-                    {item.studio || item.creator || item.genre || item.providerLabel}
-                  </p>
-                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-[var(--vb-border)]/70 pt-2">
-                    <span className="truncate text-[11px] uppercase tracking-[0.06em] text-[var(--vb-muted)]">
-                      {item.providerLabel}
+                <div className="flex flex-1 flex-col justify-between gap-1.5 p-3">
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => onInspectResult(item)}
+                      className="line-clamp-1 text-left text-sm font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
+                    >
+                      {item.title}
+                    </button>
+                    <p className="mt-0.5 truncate text-xs text-[var(--vb-muted)]">
+                      {[item.studio || item.creator || item.genre || item.type, item.year].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="truncate text-[11px] text-[var(--vb-muted)]">
+                      {item.genre || item.providerLabel}
                     </span>
                     {saved ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--vb-accent)] shrink-0">
-                        <Check className="h-3.5 w-3.5" /> Saved
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--vb-accent)] shrink-0">
+                        <Check className="h-3 w-3" /> Saved
                       </span>
                     ) : (
                       <AddStatusMenu
@@ -1086,9 +1217,9 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
             );
           })}
           {loadingMore &&
-            Array.from({ length: Math.min(skeletonCount, 8) }).map((_, idx) => (
-              <div key={`bm-${idx}`} className={idx % 3 === 1 ? 'col-span-2' : 'col-span-1'}>
-                <GridSkeletonCard square={isSquare && idx % 3 !== 1} wide={idx % 3 === 1} />
+            Array.from({ length: Math.min(skeletonCount, 4) }).map((_, idx) => (
+              <div key={`bm-${idx}`} className="col-span-1">
+                <GridSkeletonCard square={isSquare} wide={!isSquare} />
               </div>
             ))}
         </div>

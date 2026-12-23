@@ -560,6 +560,8 @@ export interface ExtensionManifest {
   installedAt: string;
 }
 
+export type AutoBackupInterval = 'off' | 'hourly' | 'daily' | 'weekly';
+
 export interface AppearanceSettings {
   profilePreset?: AdaptivePresetId;
   enabledModules?: Partial<EnabledModules>;
@@ -608,6 +610,10 @@ export interface AppearanceSettings {
   insightHidden: InsightPanelId[];
   demo: boolean;
   lastBackupAt: string;
+  autoBackupEnabled?: boolean;
+  autoBackupInterval?: AutoBackupInterval;
+  autoBackupDownload?: boolean;
+  lastAutoBackupAt?: string;
 }
 
 export interface VastboundState {

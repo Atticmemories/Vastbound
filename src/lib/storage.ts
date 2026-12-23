@@ -323,6 +323,98 @@ export async function restoreSnapshotById(id: string): Promise<VastboundState | 
   });
 }
 
+export async function deleteSnapshotById(id: string): Promise<boolean> {
+  const db = await openDatabase();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+      tx.objectStore(STORE_SNAPSHOTS).delete(id);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export async function clearSnapshots(vaultId?: string): Promise<number> {
+  const db = await openDatabase();
+  if (!db) return 0;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+      const store = tx.objectStore(STORE_SNAPSHOTS);
+      let removed = 0;
+
+      if (!vaultId) {
+        const countReq = store.count();
+        countReq.onsuccess = () => {
+          removed = Number(countReq.result) || 0;
+        };
+        store.clear();
+      } else {
+        const getAllReq = store.getAll();
+        getAllReq.onsuccess = () => {
+          const rows = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+          for (const row of rows) {
+            if ((row?.vaultId || 'main') === vaultId && row?.id) {
+              store.delete(row.id);
+              removed++;
+            }
+          }
+        };
+      }
+
+      tx.oncomplete = () => resolve(removed);
+      tx.onerror = () => resolve(0);
+      tx.onabort = () => resolve(0);
+    } catch {
+      resolve(0);
+    }
+  });
+}
+
+export function clearLocalVaultCaches(resetAll = false, vaultId?: string): void {
+  try {
+    if (resetAll) {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (
+          k.startsWith('vastbound:') ||
+          k.startsWith('vb-poster-cache')
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) localStorage.removeItem(k);
+    } else if (vaultId) {
+      localStorage.removeItem(lsKeyForVault(vaultId));
+    }
+  } catch {
+    // ignore storage cleanup errors
+  }
+}
+
+export async function clearAllIndexedDbPrimary(): Promise<boolean> {
+  const db = await openDatabase();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_PRIMARY, 'readwrite');
+      tx.objectStore(STORE_PRIMARY).clear();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
 function readLocalFallback(vaultId = 'main'): VastboundState | null {
   try {
     const raw = localStorage.getItem(lsKeyForVault(vaultId));

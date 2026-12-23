@@ -9,9 +9,9 @@ const STORAGE_KEY = 'vb-poster-cache-v4';
 const LEGACY_KEYS = ['vb-poster-cache-v1', 'vb-poster-cache-v2', 'vb-poster-cache-v3'];
 const HIT_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days for verified exact artwork lists
 const MAX_CACHE_ENTRIES = 500;
-const MAX_CONCURRENT = 6;
+const MAX_CONCURRENT = 10;
 const MAX_FETCH_ATTEMPTS = 3;
-const RETRY_DELAYS_MS = [2000, 4000, 8000, 15000, 25000, 35000, 45000, 60000];
+const RETRY_DELAYS_MS = [900, 1800, 3500, 7000, 14000, 25000, 40000, 60000];
 
 const memoryCache = new Map<string, CacheEntry>();
 const missRetryCount = new Map<string, number>();
@@ -230,10 +230,14 @@ export function resolvePosterCandidatesUniversal(
         title: cleanTitle,
         year: year ? String(year) : '',
       });
-      const res = await fetch(`/api/catalog/poster?${params.toString()}`);
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 5500);
+      const res = await fetch(`/api/catalog/poster?${params.toString()}`, { signal: controller.signal }).finally(() => {
+        window.clearTimeout(timeoutId);
+      });
       if (res.status === 429 || res.status >= 500) {
         if (attempt < MAX_FETCH_ATTEMPTS) {
-          await new Promise((r) => window.setTimeout(r, 900 * attempt));
+          await new Promise((r) => window.setTimeout(r, 400 * attempt));
           return fetchWithRetry(attempt + 1);
         }
         return [];
@@ -248,13 +252,13 @@ export function resolvePosterCandidatesUniversal(
       if (typeof json?.banner === 'string' && isUsableUrl(json.banner)) rawList.push(json.banner.trim());
       const unique = Array.from(new Set(rawList)).slice(0, 6);
       if (unique.length === 0 && attempt < 2) {
-        await new Promise((r) => window.setTimeout(r, 700));
+        await new Promise((r) => window.setTimeout(r, 350));
         return fetchWithRetry(attempt + 1);
       }
       return unique;
     } catch {
       if (attempt < MAX_FETCH_ATTEMPTS) {
-        await new Promise((r) => window.setTimeout(r, 800 * attempt));
+        await new Promise((r) => window.setTimeout(r, 400 * attempt));
         return fetchWithRetry(attempt + 1);
       }
       return [];

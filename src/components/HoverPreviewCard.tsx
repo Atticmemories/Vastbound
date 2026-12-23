@@ -72,6 +72,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
   const dismissedByUserRef = useRef(false);
   const scrollStartYRef = useRef(0);
   const [paneOpen, setPaneOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [dockSide, setDockSide] = useState<'right' | 'left'>('right');
 
   const supportsTrailer = TRAILER_SUPPORTED_TYPES.has(data.type);
@@ -79,7 +80,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
   const floatingEnabled = !reducedMotion && (hoverStyle === 'spotlight' || hoverStyle === 'trailer');
 
   const { trailer, loading: trailerLoading } = useTrailerLookup(
-    paneOpen && trailerModeActive,
+    (paneOpen || hovered) && trailerModeActive,
     {
       provider: data.provider,
       id: data.id,
@@ -87,7 +88,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
       type: data.type,
       year: data.year,
     },
-    110
+    0
   );
 
   const clearTimers = () => {
@@ -192,6 +193,13 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
   const handlePointerEnter = () => {
     pointerInsideRef.current = true;
     dismissedByUserRef.current = false;
+    setHovered(true);
+    // Warm up the wide banner immediately on hover so the preview pane opens crisp and instant
+    if (data.banner && data.banner !== data.poster) {
+      const preload = new Image();
+      preload.referrerPolicy = 'no-referrer';
+      preload.src = data.banner;
+    }
     scheduleOpen();
   };
 
@@ -206,6 +214,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
   const handlePointerLeave = () => {
     pointerInsideRef.current = false;
     dismissedByUserRef.current = false;
+    setHovered(false);
     if (openTimerRef.current) {
       window.clearTimeout(openTimerRef.current);
       openTimerRef.current = null;
@@ -266,6 +275,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                   loading={trailerLoading}
                   title={data.title}
                   posterUrl={artUrl}
+                  instantFallbackUrl={data.poster}
                   defaultMuted
                 />
               ) : (

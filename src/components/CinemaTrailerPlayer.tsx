@@ -83,6 +83,7 @@ interface CinemaTrailerPlayerProps {
   loading?: boolean;
   title: string;
   posterUrl?: string;
+  instantFallbackUrl?: string;
   defaultMuted?: boolean;
   showClose?: boolean;
   onClose?: () => void;
@@ -99,6 +100,7 @@ export const CinemaTrailerPlayer: React.FC<CinemaTrailerPlayerProps> = ({
   loading = false,
   title,
   posterUrl,
+  instantFallbackUrl,
   defaultMuted = true,
   showClose = false,
   onClose,
@@ -215,13 +217,26 @@ export const CinemaTrailerPlayer: React.FC<CinemaTrailerPlayerProps> = ({
           className="pointer-events-none h-full w-full scale-[1.22] border-0 object-cover"
         />
       ) : art ? (
-        <img
-          src={art}
-          alt={`${title} preview`}
-          referrerPolicy="no-referrer"
-          decoding="async"
-          className="h-full w-full object-cover"
-        />
+        <div className="relative h-full w-full bg-[var(--vb-surface-2)]">
+          {instantFallbackUrl && instantFallbackUrl !== art && (
+            <img
+              src={instantFallbackUrl}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          )}
+          <img
+            src={art}
+            alt={`${title} preview`}
+            referrerPolicy="no-referrer"
+            decoding="async"
+            fetchPriority="high"
+            className="relative h-full w-full object-cover"
+          />
+        </div>
       ) : (
         <div className="flex h-full w-full items-center justify-center bg-[var(--vb-surface-2)] font-display text-lg text-[var(--vb-muted)]">
           {title}

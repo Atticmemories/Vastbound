@@ -25,6 +25,7 @@ import {
 import {
   createDemoState,
   createEmptyState,
+  createVerifiedBackup,
   deleteSessionEvent,
   deleteWorlds,
   evaluateAchievements,
@@ -38,6 +39,9 @@ import {
   type IdeaSuggestion,
 } from './lib/core';
 import {
+  clearAllIndexedDbPrimary,
+  clearLocalVaultCaches,
+  clearSnapshots,
   createVaultProfile,
   deleteVaultProfile,
   getActiveVaultId,
@@ -378,6 +382,83 @@ export default function App() {
   );
 
   useCouchNavigation(modules.couchMode && Boolean(state?.settings.couchMode));
+
+  const latestStateRef = useRef<VastboundState | null>(null);
+  useEffect(() => {
+    latestStateRef.current = state;
+  }, [state]);
+
+  // Automatic rolling recovery snapshot scheduler (plus optional auto-download JSON backup)
+  useEffect(() => {
+    if (!state) return;
+    const enabled = state.settings.autoBackupEnabled !== false;
+    const interval = state.settings.autoBackupInterval || 'daily';
+    if (!enabled || interval === 'off') return;
+
+    const intervalMs =
+      interval === 'hourly'
+        ? 60 * 60 * 1000
+        : interval === 'weekly'
+          ? 7 * 24 * 60 * 60 * 1000
+          : 24 * 60 * 60 * 1000;
+
+    const runCheck = async () => {
+      const current = latestStateRef.current;
+      if (!current) return;
+      const lastIso = current.settings.lastAutoBackupAt || '';
+      const lastMs = lastIso ? Date.parse(lastIso) : 0;
+      const nowMs = Date.now();
+      if (Number.isFinite(lastMs) && lastMs > 0 && nowMs - lastMs < intervalMs) return;
+
+      const nowIso = new Date(nowMs).toISOString();
+      const stamped: VastboundState = {
+        ...current,
+        settings: {
+          ...current.settings,
+          lastAutoBackupAt: nowIso,
+          ...(current.settings.autoBackupDownload ? { lastBackupAt: nowIso } : {}),
+        },
+      };
+
+      setState(stamped);
+      const res = await persistState(stamped, true, activeVaultId);
+      setServerVaultSynced(res.serverSynced);
+
+      if (current.settings.autoBackupDownload && current.items.length > 0) {
+        try {
+          const json = await createVerifiedBackup(stamped);
+          const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `vastbound-auto-backup-${nowIso.slice(0, 10)}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+        } catch {
+          // ignore download failure silently in background
+        }
+      }
+    };
+
+    const initTimer = window.setTimeout(() => {
+      void runCheck();
+    }, 8000);
+    const pollTimer = window.setInterval(() => {
+      void runCheck();
+    }, 5 * 60 * 1000);
+
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [
+    Boolean(state),
+    state?.settings.autoBackupEnabled,
+    state?.settings.autoBackupInterval,
+    state?.settings.autoBackupDownload,
+    state?.settings.lastAutoBackupAt,
+    activeVaultId,
+  ]);
 
   if (!state) {
     return (
@@ -723,6 +804,46 @@ export default function App() {
       ratingScale: state.settings.ratingScale,
     };
     commitState(clean, { toastMessage: 'Cleared sample data — your vault is now empty and ready.', snapshot: true, checkUnlocks: false });
+  };
+
+  const handleFactoryResetEverything = async () => {
+    // Delete any secondary vault profiles (cannot delete 'main')
+    try {
+      const existingVaults = await listVaultProfiles();
+      for (const v of existingVaults) {
+        if (v.id !== 'main') {
+          await deleteVaultProfile(v.id);
+        }
+      }
+    } catch {
+      // continue wiping active state regardless
+    }
+
+    // Wipe IndexedDB primary store, ALL rolling snapshots, localStorage fallbacks & poster cache
+    await clearSnapshots();
+    await clearAllIndexedDbPrimary();
+    clearLocalVaultCaches(true);
+
+    setActiveVaultId('main');
+    setActiveVaultIdState('main');
+    unlockedIdsRef.current = new Set();
+
+    const fresh = createEmptyState();
+    fresh.settings = {
+      ...fresh.settings,
+      demo: false,
+      setupDismissed: false,
+      lastBackupAt: '',
+      lastAutoBackupAt: '',
+    };
+
+    setState(fresh);
+    const res = await persistState(fresh, false, 'main');
+    setServerVaultSynced(res.serverSynced);
+    const refreshedVaults = await listVaultProfiles();
+    setVaults(refreshedVaults);
+    navigate('home');
+    showToast('Factory reset complete — library, settings, snapshots, and caches cleared.');
   };
 
   const openStudioTab = (tab: 'setup' | 'appearance' | 'library' | 'data' | 'selfhost') => {
@@ -1366,6 +1487,7 @@ export default function App() {
               onReplaceState={handleReplaceState}
               onResetToDemo={handleResetToDemo}
               onStartCleanLibrary={handleStartClean}
+              onFactoryResetEverything={handleFactoryResetEverything}
               onRefreshFromServerVault={handleRefreshFromServerVault}
             />
           )}

@@ -51,12 +51,20 @@ import {
 } from '../lib/core';
 import { compressImageFileToDataUrl } from '../lib/imageUtils';
 import { commitSmartImport, previewSmartImport, type ImportPreviewReport } from '../lib/importers';
-import { listSnapshots, restoreSnapshotById, type VaultSnapshotMeta } from '../lib/storage';
+import {
+  clearSnapshots,
+  deleteSnapshotById,
+  listSnapshots,
+  persistState,
+  restoreSnapshotById,
+  type VaultSnapshotMeta,
+} from '../lib/storage';
 import {
   MEDIA_TYPES,
   REGIONAL_PROVIDERS,
   TRACKING_PLATFORM_GROUPS,
   type AppearanceSettings,
+  type AutoBackupInterval,
   type CardHoverStyle,
   type CardShape,
   type DensityMode,
@@ -85,6 +93,7 @@ interface StudioPageProps {
   onReplaceState: (next: VastboundState, message: string) => void;
   onResetToDemo: () => void;
   onStartCleanLibrary: () => void;
+  onFactoryResetEverything: () => Promise<void>;
   onRefreshFromServerVault: () => Promise<void>;
 }
 
@@ -156,6 +165,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   onReplaceState,
   onResetToDemo,
   onStartCleanLibrary,
+  onFactoryResetEverything,
   onRefreshFromServerVault,
 }) => {
   const { settings } = state;
@@ -169,6 +179,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   const [snapshots, setSnapshots] = useState<VaultSnapshotMeta[]>([]);
   const [statusMessage, setStatusMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmFactoryReset, setConfirmFactoryReset] = useState(false);
+  const [confirmClearSnapshots, setConfirmClearSnapshots] = useState(false);
+  const [resettingAll, setResettingAll] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState('');
   const [testingJellyfin, setTestingJellyfin] = useState(false);
   const [jfServerUrl, setJfServerUrl] = useState('http://host.docker.internal:8096');
@@ -551,6 +564,43 @@ export const StudioPage: React.FC<StudioPageProps> = ({
     }
     onReplaceState(restored, 'Restored library from local rolling snapshot.');
     setStatusMessage({ ok: true, text: 'Restored library from rolling snapshot.' });
+  };
+
+  const handleDeleteSnapshot = async (snapId: string) => {
+    const ok = await deleteSnapshotById(snapId);
+    if (!ok) {
+      setStatusMessage({ ok: false, text: 'Could not delete snapshot from local IndexedDB.' });
+      return;
+    }
+    const refreshed = await listSnapshots(activeVaultId);
+    setSnapshots(refreshed);
+    setStatusMessage({ ok: true, text: 'Deleted recovery snapshot.' });
+  };
+
+  const handleClearAllSnapshots = async () => {
+    const removed = await clearSnapshots(activeVaultId);
+    setSnapshots([]);
+    setConfirmClearSnapshots(false);
+    setStatusMessage({
+      ok: true,
+      text: removed > 0 ? `Deleted ${removed} rolling recovery snapshot${removed === 1 ? '' : 's'}.` : 'No snapshots to delete.',
+    });
+  };
+
+  const handleTakeSnapshotNow = async () => {
+    const nowIso = new Date().toISOString();
+    const stamped: VastboundState = {
+      ...state,
+      settings: {
+        ...state.settings,
+        lastAutoBackupAt: nowIso,
+      },
+    };
+    await persistState(stamped, true, activeVaultId);
+    onUpdateSettings({ lastAutoBackupAt: nowIso });
+    const refreshed = await listSnapshots(activeVaultId);
+    setSnapshots(refreshed);
+    setStatusMessage({ ok: true, text: 'Saved a new rolling recovery snapshot.' });
   };
 
   return (
@@ -2079,9 +2129,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({
               Data Vault & Portable Backups
             </h2>
             <p className="mt-1 text-xs text-[var(--vb-muted)]">
-              Stored locally in IndexedDB with rolling snapshots
-              {serverVaultSynced ? ' and atomically synced to your server vault.' : '.'} Compatible with Vastbound
-              v0.2–v0.16 JSON and Yamtrack/Floppy CSV exports.
+              Full backups include <strong>everything</strong>: library, sessions, Life Eras, Goals, Trophy rules,
+              themes, modules, extensions, custom fields, rubrics, curator profile, and trophy media. Stored locally in
+              IndexedDB with rolling snapshots{serverVaultSynced ? ' and atomically synced to your server vault.' : '.'}
             </p>
           </div>
           {settings.lastBackupAt && (
@@ -2097,14 +2147,14 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             className="inline-flex items-center gap-2 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)]"
             style={{ borderRadius: '8px' }}
           >
-            <Download className="h-3.5 w-3.5" /> Download SHA-256 JSON backup
+            <Download className="h-3.5 w-3.5" /> Backup everything (SHA-256 JSON)
           </button>
           <button
             onClick={() => jsonInputRef.current?.click()}
             className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-4 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
             style={{ borderRadius: '8px' }}
           >
-            <Upload className="h-3.5 w-3.5" /> Restore JSON backup
+            <Upload className="h-3.5 w-3.5" /> Restore full backup (JSON)
           </button>
           <button
             onClick={() => verifyInputRef.current?.click()}
@@ -2133,67 +2183,243 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           <input ref={csvInputRef} type="file" accept=".csv,text/csv" hidden onChange={handleImportCsv} />
         </div>
 
-        {snapshots.length > 0 && (
-          <div className="space-y-2 border-t border-[var(--vb-border)] pt-4">
+        {/* Auto-Backup Schedule */}
+        <div
+          className="space-y-3 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] p-4"
+          style={{ borderRadius: '8px' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--vb-text)]">
+                <RefreshCw className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
+                <span>Automatic backups</span>
+              </div>
+              <p className="text-[11px] text-[var(--vb-muted)]">
+                Automatically saves rolling recovery snapshots (library + all settings & personalizations) on schedule.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--vb-text)]">
+                <input
+                  type="checkbox"
+                  checked={settings.autoBackupEnabled !== false}
+                  onChange={(e) => onUpdateSettings({ autoBackupEnabled: e.target.checked })}
+                  className="accent-[var(--vb-accent)]"
+                />
+                Enabled
+              </label>
+              <select
+                value={settings.autoBackupInterval || 'daily'}
+                disabled={settings.autoBackupEnabled === false}
+                onChange={(e) => onUpdateSettings({ autoBackupInterval: e.target.value as AutoBackupInterval })}
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-2.5 py-1.5 text-xs text-[var(--vb-text)] disabled:opacity-50"
+                style={{ borderRadius: '6px' }}
+              >
+                <option value="hourly">Hourly</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+              </select>
+              <button
+                onClick={handleTakeSnapshotNow}
+                className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                style={{ borderRadius: '6px' }}
+              >
+                <History className="h-3.5 w-3.5" /> Snapshot now
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--vb-border)] pt-2.5 text-[11px]">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--vb-muted)]">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.autoBackupDownload)}
+                disabled={settings.autoBackupEnabled === false}
+                onChange={(e) => onUpdateSettings({ autoBackupDownload: e.target.checked })}
+                className="accent-[var(--vb-accent)]"
+              />
+              Also auto-download a SHA-256 verified <code className="text-[var(--vb-text)]">.json</code> file on schedule
+            </label>
+            <span className="font-mono-num text-[var(--vb-muted)]">
+              {settings.lastAutoBackupAt
+                ? `Last auto-backup: ${settings.lastAutoBackupAt.slice(0, 16).replace('T', ' ')}`
+                : 'No auto-backup recorded yet'}
+            </span>
+          </div>
+        </div>
+
+        {/* Rolling Local Recovery Snapshots (with individual & bulk delete) */}
+        <div className="space-y-2.5 border-t border-[var(--vb-border)] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-[var(--vb-text)]">
               <History className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
-              <span>Rolling local recovery snapshots (up to 12)</span>
+              <span>Rolling local recovery snapshots ({snapshots.length}/12)</span>
             </div>
+            {snapshots.length > 0 && !confirmClearSnapshots && (
+              <button
+                onClick={() => setConfirmClearSnapshots(true)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-red-400 hover:text-red-300"
+              >
+                <Trash2 className="h-3 w-3" /> Delete all snapshots
+              </button>
+            )}
+            {confirmClearSnapshots && (
+              <div className="flex items-center gap-2 text-[11px]">
+                <span className="text-red-400">Delete all {snapshots.length} snapshots?</span>
+                <button
+                  onClick={handleClearAllSnapshots}
+                  className="bg-red-600 px-2.5 py-1 font-semibold text-white"
+                  style={{ borderRadius: '5px' }}
+                >
+                  Confirm
+                </button>
+                <button
+                  onClick={() => setConfirmClearSnapshots(false)}
+                  className="px-1.5 py-1 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+
+          {snapshots.length === 0 ? (
+            <p className="text-xs text-[var(--vb-muted)]">
+              No recovery snapshots stored for this vault yet. Snapshots are created automatically on key edits or via auto-backup.
+            </p>
+          ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {snapshots.slice(0, 6).map((snap) => (
+              {snapshots.map((snap) => (
                 <div
                   key={snap.id}
                   className="flex items-center justify-between gap-2 border border-[var(--vb-border)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs"
                   style={{ borderRadius: '6px' }}
                 >
-                  <span className="font-mono-num text-[var(--vb-muted)]">
-                    {snap.savedAt.slice(0, 16).replace('T', ' ')} · {snap.itemCount} worlds
+                  <span className="font-mono-num text-[var(--vb-muted)] truncate">
+                    {snap.savedAt.slice(0, 16).replace('T', ' ')} · {snap.itemCount} worlds · {snap.sessionCount} sessions
                   </span>
-                  <button
-                    onClick={() => handleRestoreSnapshot(snap.id)}
-                    className="font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
-                  >
-                    Restore
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => handleRestoreSnapshot(snap.id)}
+                      className="font-medium text-[var(--vb-accent)] hover:underline whitespace-nowrap"
+                    >
+                      Restore
+                    </button>
+                    <button
+                      onClick={() => handleDeleteSnapshot(snap.id)}
+                      title="Delete snapshot"
+                      aria-label={`Delete snapshot from ${snap.savedAt.slice(0, 16).replace('T', ' ')}`}
+                      className="text-[var(--vb-muted)] hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--vb-border)] pt-4">
-          <button
-            onClick={onResetToDemo}
-            className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-            style={{ borderRadius: '8px' }}
-          >
-            <RotateCcw className="h-3.5 w-3.5" /> Load curated demo universe
-          </button>
-
-          {!confirmClear ? (
+        {/* Reset Zone */}
+        <div className="space-y-3 border-t border-[var(--vb-border)] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <button
-              onClick={() => setConfirmClear(true)}
-              className="inline-flex items-center gap-1.5 border border-red-500/35 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-400 hover:bg-red-500/20"
+              onClick={onResetToDemo}
+              className="inline-flex items-center gap-1.5 border border-[var(--vb-border-strong)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
               style={{ borderRadius: '8px' }}
             >
-              <Trash2 className="h-3.5 w-3.5" /> Start clean empty archive
+              <RotateCcw className="h-3.5 w-3.5" /> Load curated demo universe
             </button>
-          ) : (
-            <div className="flex items-center gap-2 text-xs">
-              <span className="font-medium text-red-500">Clear all worlds & sessions?</span>
-              <button
-                onClick={() => {
-                  onStartCleanLibrary();
-                  setConfirmClear(false);
-                }}
-                className="bg-red-600 px-3 py-1.5 font-semibold text-white"
-                style={{ borderRadius: '6px' }}
-              >
-                Confirm clean start
-              </button>
-              <button onClick={() => setConfirmClear(false)} className="px-2 py-1.5 text-[var(--vb-muted)]">
-                Cancel
-              </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!confirmClear ? (
+                <button
+                  onClick={() => {
+                    setConfirmFactoryReset(false);
+                    setConfirmClear(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
+                  style={{ borderRadius: '8px' }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Clear library only
+                </button>
+              ) : (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-medium text-amber-400">Clear worlds & sessions (keep settings)?</span>
+                  <button
+                    onClick={() => {
+                      onStartCleanLibrary();
+                      setConfirmClear(false);
+                    }}
+                    className="bg-amber-600 px-3 py-1.5 font-semibold text-white"
+                    style={{ borderRadius: '6px' }}
+                  >
+                    Confirm
+                  </button>
+                  <button onClick={() => setConfirmClear(false)} className="px-2 py-1.5 text-[var(--vb-muted)]">
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {!confirmFactoryReset && (
+                <button
+                  onClick={() => {
+                    setConfirmClear(false);
+                    setConfirmFactoryReset(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs font-medium text-red-400 hover:bg-red-500/20"
+                  style={{ borderRadius: '8px' }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Factory reset everything
+                </button>
+              )}
+            </div>
+          </div>
+
+          {confirmFactoryReset && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 border border-red-500/40 bg-red-500/10 p-3.5 text-xs"
+              style={{ borderRadius: '8px' }}
+            >
+              <div className="space-y-0.5 text-red-200">
+                <p className="font-semibold text-red-300">Permanently erase everything?</p>
+                <p className="text-[11px] text-red-200/80">
+                  Wipes your library, sessions, secondary vaults, settings, themes, extensions, custom rubrics,
+                  goals, Life Eras, rolling recovery snapshots, and poster cache. Download a JSON backup first if you
+                  want to keep anything.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  disabled={resettingAll}
+                  onClick={async () => {
+                    setResettingAll(true);
+                    try {
+                      await onFactoryResetEverything();
+                      setSnapshots([]);
+                      setConfirmFactoryReset(false);
+                      setStatusMessage({
+                        ok: true,
+                        text: 'Factory reset complete — everything has been reset to a clean slate.',
+                      });
+                    } finally {
+                      setResettingAll(false);
+                    }
+                  }}
+                  className="bg-red-600 px-3.5 py-1.5 font-semibold text-white hover:bg-red-500 disabled:opacity-60"
+                  style={{ borderRadius: '6px' }}
+                >
+                  {resettingAll ? 'Resetting…' : 'Erase everything'}
+                </button>
+                <button
+                  disabled={resettingAll}
+                  onClick={() => setConfirmFactoryReset(false)}
+                  className="px-2 py-1.5 text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
         </div>
