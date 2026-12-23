@@ -712,6 +712,572 @@ async function fetchTmdbBatch(
   }
 }
 
+// --- Universal Extra Keyless & Optional-API Fetchers (all API keys strictly optional) ---
+
+const VB_UA = 'Vastbound/1.0 (https://github.com/Atticmemories/Vastbound)';
+
+async function fetchImdbSuggestByType(query: string, type: 'Movie' | 'TV'): Promise<ProviderBatch> {
+  const q = query.trim();
+  if (!q) return { source: type === 'TV' ? 'IMDb TV' : 'IMDb', results: [], hasMore: false };
+  try {
+    const clean = q.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!clean) return { source: type === 'TV' ? 'IMDb TV' : 'IMDb', results: [], hasMore: false };
+    const data = await fetchJson(`https://v3.sg.media-imdb.com/suggestion/${encodeURIComponent(clean[0])}/${encodeURIComponent(clean)}.json`, undefined, 6500);
+    const rows = asArray<any>(data?.d);
+    const results: CatalogResult[] = rows
+      .filter((d) => {
+        const qid = String(d?.qid || '').toLowerCase();
+        if (type === 'TV') return qid === 'tvseries' || qid === 'tvminiseries' || qid === 'tvspecial';
+        return qid === 'movie' || qid === 'tvmovie';
+      })
+      .slice(0, 20)
+      .map((d) => {
+        const id = String(d?.id || '');
+        const poster = upgradeImdbArt(d?.i?.imageUrl);
+        return {
+          id,
+          provider: 'imdb',
+          providerLabel: type === 'TV' ? 'IMDb TV' : 'IMDb',
+          type,
+          title: String(d?.l || ''),
+          creator: String(d?.s || ''),
+          year: typeof d?.y === 'number' ? d.y : null,
+          genre: type === 'TV' ? 'TV Series' : 'Movie',
+          description: '',
+          poster,
+          banner: poster,
+          totalUnits: null,
+          progressUnit: type === 'TV' ? 'episodes' : 'custom',
+          releaseDate: typeof d?.y === 'number' ? `${d.y}-01-01` : '',
+          externalIds: id.startsWith('tt') ? { imdb: id } : undefined,
+          externalUrl: id ? `https://www.imdb.com/title/${id}/` : '',
+          score: null,
+        };
+      })
+      .filter((x) => Boolean(x.id && x.title));
+    return { source: type === 'TV' ? 'IMDb TV' : 'IMDb', results, hasMore: false };
+  } catch {
+    return { source: type === 'TV' ? 'IMDb TV' : 'IMDb', results: [], hasMore: false };
+  }
+}
+
+async function fetchOmdbSearchBatch(type: 'Movie' | 'TV', query: string): Promise<ProviderBatch> {
+  const key = (process.env.OMDB_API_KEY || '').trim();
+  const q = query.trim();
+  if (!key || !q) return { source: 'OMDb', results: [], hasMore: false };
+  try {
+    const omdbType = type === 'TV' ? 'series' : 'movie';
+    const data = await fetchJson(`https://www.omdbapi.com/?apikey=${encodeURIComponent(key)}&s=${encodeURIComponent(q)}&type=${omdbType}`, undefined, 6500);
+    const rows = asArray<any>(data?.Search);
+    const results: CatalogResult[] = rows
+      .filter((r) => r?.imdbID && r?.Title)
+      .map((r) => {
+        const poster = r.Poster && r.Poster !== 'N/A' ? safeHttps(r.Poster) : '';
+        const yr = parseInt(String(r.Year || ''), 10);
+        return {
+          id: String(r.imdbID),
+          provider: 'omdb',
+          providerLabel: 'OMDb',
+          type,
+          title: String(r.Title),
+          creator: '',
+          year: Number.isFinite(yr) ? yr : null,
+          genre: type,
+          description: '',
+          poster,
+          banner: poster,
+          totalUnits: null,
+          progressUnit: type === 'TV' ? 'episodes' : 'custom',
+          releaseDate: Number.isFinite(yr) ? `${yr}-01-01` : '',
+          externalIds: { imdb: String(r.imdbID) },
+          externalUrl: `https://www.imdb.com/title/${r.imdbID}/`,
+          score: null,
+        };
+      });
+    return { source: 'OMDb', results, hasMore: false };
+  } catch {
+    return { source: 'OMDb', results: [], hasMore: false };
+  }
+}
+
+async function fetchTraktSearchBatch(type: 'Movie' | 'TV', query: string): Promise<ProviderBatch> {
+  const clientId = (process.env.TRAKT_CLIENT_ID || '').trim();
+  const q = query.trim();
+  if (!clientId || !q) return { source: 'Trakt', results: [], hasMore: false };
+  try {
+    const tkType = type === 'TV' ? 'show' : 'movie';
+    const rows = await fetchJson(
+      `https://api.trakt.tv/search/${tkType}?query=${encodeURIComponent(q)}&limit=20&extended=full`,
+      { headers: { 'trakt-api-version': '2', 'trakt-api-key': clientId, 'User-Agent': VB_UA } },
+      6500
+    );
+    const results: CatalogResult[] = asArray<any>(rows)
+      .map((entry) => entry?.[tkType])
+      .filter((m) => m?.ids?.slug && m?.title)
+      .map((m) => ({
+        id: String(m.ids.trakt || m.ids.slug),
+        provider: 'trakt',
+        providerLabel: 'Trakt',
+        type,
+        title: String(m.title),
+        creator: '',
+        year: typeof m.year === 'number' ? m.year : null,
+        genre: asArray<string>(m.genres).slice(0, 3).join(', ') || type,
+        description: String(m.overview || '').slice(0, 360),
+        poster: '',
+        banner: '',
+        totalUnits: type === 'TV' && typeof m.aired_episodes === 'number' ? m.aired_episodes : null,
+        progressUnit: type === 'TV' ? 'episodes' : 'custom',
+        releaseDate: m.released || m.first_aired?.slice(0, 10) || (m.year ? `${m.year}-01-01` : ''),
+        externalIds: {
+          ...(m.ids.imdb ? { imdb: String(m.ids.imdb) } : {}),
+          ...(m.ids.tmdb ? { tmdb: String(m.ids.tmdb) } : {}),
+          ...(m.ids.tvdb ? { tvdb: String(m.ids.tvdb) } : {}),
+        },
+        externalUrl: `https://trakt.tv/${tkType}s/${m.ids.slug}`,
+        score: typeof m.rating === 'number' ? Number(m.rating.toFixed(1)) : null,
+      }));
+    return { source: 'Trakt', results, hasMore: false };
+  } catch {
+    return { source: 'Trakt', results: [], hasMore: false };
+  }
+}
+
+async function fetchArchiveMediaBatch(
+  type: 'Movie' | 'Comic' | 'Audiobook',
+  query: string,
+  rows = 24
+): Promise<ProviderBatch> {
+  const q = query.trim();
+  if (!q) return { source: 'Internet Archive', results: [], hasMore: false };
+  try {
+    const scope =
+      type === 'Movie'
+        ? 'mediatype:movies AND (collection:feature_films OR collection:classic_cinema)'
+        : type === 'Comic'
+          ? 'mediatype:texts AND (collection:comics OR subject:comics OR subject:"graphic novel")'
+          : 'mediatype:audio AND (collection:librivoxaudio OR subject:audiobook)';
+    const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(`${scope} AND (${q})`)}&output=json&rows=${rows}&fl[]=identifier,title,year,creator,description`;
+    const data = await fetchJson(url, { headers: { 'User-Agent': VB_UA } }, 6500);
+    const docs = asArray<any>(data?.response?.docs);
+    const results: CatalogResult[] = docs
+      .filter((d) => d?.identifier && d?.title)
+      .map((d) => {
+        const yr = parseInt(String(d.year || ''), 10);
+        const rawTitle = Array.isArray(d.title) ? d.title[0] : d.title;
+        const rawCreator = Array.isArray(d.creator) ? d.creator.slice(0, 2).join(', ') : d.creator;
+        const rawDesc = Array.isArray(d.description) ? d.description[0] : d.description;
+        return {
+          id: String(d.identifier),
+          provider: 'archive',
+          providerLabel: 'Internet Archive',
+          type,
+          title: String(rawTitle || '').trim(),
+          creator: String(rawCreator || 'Archive Collection'),
+          year: Number.isFinite(yr) && yr > 1800 && yr < 2100 ? yr : null,
+          genre: type === 'Movie' ? 'Classic / Public Domain' : type === 'Comic' ? 'Comic Archive' : 'Public Domain Audio',
+          description: stripHtml(String(rawDesc || '')).slice(0, 300),
+          poster: `https://archive.org/services/img/${encodeURIComponent(String(d.identifier))}`,
+          banner: '',
+          totalUnits: null,
+          progressUnit: type === 'Audiobook' ? 'hours' : 'custom',
+          releaseDate: Number.isFinite(yr) ? `${yr}-01-01` : '',
+          externalUrl: `https://archive.org/details/${encodeURIComponent(String(d.identifier))}`,
+          score: null,
+        };
+      });
+    return { source: 'Internet Archive', results, hasMore: false };
+  } catch {
+    return { source: 'Internet Archive', results: [], hasMore: false };
+  }
+}
+
+async function fetchGogGamesBatch(query: string, page = 1): Promise<ProviderBatch> {
+  try {
+    const qParam = query.trim() ? `&query=${encodeURIComponent(query.trim())}` : '&order=desc:bestselling';
+    const data = await fetchJson(
+      `https://catalog.gog.com/v1/catalog?limit=24&page=${page}${qParam}&productType=in:game`,
+      { headers: { 'User-Agent': VB_UA } },
+      6500
+    );
+    const products = asArray<any>(data?.products);
+    const results: CatalogResult[] = products
+      .filter((p) => p?.id && p?.title)
+      .map((p) => {
+        const rel = String(p.releaseDate || '');
+        const yr = rel ? Number(rel.slice(0, 4)) || null : null;
+        const poster = safeHttps(p.coverVertical || p.coverHorizontal || '');
+        const banner = safeHttps(p.coverHorizontal || p.coverVertical || '');
+        const genres = asArray<any>(p.genres).map((g) => g?.name).filter(Boolean).slice(0, 3).join(', ');
+        const devs = asArray<string>(p.developers).slice(0, 2).join(', ');
+        return {
+          id: String(p.id),
+          provider: 'gog',
+          providerLabel: 'GOG',
+          type: 'Game',
+          title: String(p.title),
+          creator: devs || 'GOG',
+          year: yr,
+          genre: genres || 'PC Game',
+          description: '',
+          poster,
+          banner,
+          totalUnits: null,
+          progressUnit: 'hours',
+          releaseDate: rel ? rel.slice(0, 10) : '',
+          externalUrl: p.storeLink ? safeHttps(p.storeLink) : '',
+          score: typeof p.reviewsRating === 'number' && p.reviewsRating > 0 ? Number((p.reviewsRating / 5).toFixed(1)) : null,
+        };
+      });
+    const totalPages = Number(data?.pages) || 1;
+    return { source: 'GOG', results, hasMore: page < totalPages };
+  } catch {
+    return { source: 'GOG', results: [], hasMore: false };
+  }
+}
+
+async function fetchMobyGamesBatch(query: string): Promise<ProviderBatch> {
+  const key = (process.env.MOBYGAMES_API_KEY || '').trim();
+  const q = query.trim();
+  if (!key || !q) return { source: 'MobyGames', results: [], hasMore: false };
+  try {
+    const data = await fetchJson(
+      `https://api.mobygames.com/v1/games?api_key=${encodeURIComponent(key)}&title=${encodeURIComponent(q)}&limit=20`,
+      { headers: { 'User-Agent': VB_UA } },
+      6500
+    );
+    const games = asArray<any>(data?.games);
+    const results: CatalogResult[] = games
+      .filter((g) => g?.game_id && g?.title)
+      .map((g) => {
+        const poster = safeHttps(g?.sample_cover?.image || '');
+        const genres = asArray<any>(g.genres).map((x) => x?.genre_name).filter(Boolean).slice(0, 3).join(', ');
+        const rel = String(g?.platforms?.[0]?.first_release_date || '');
+        const yr = rel ? Number(rel.slice(0, 4)) || null : null;
+        return {
+          id: String(g.game_id),
+          provider: 'mobygames',
+          providerLabel: 'MobyGames',
+          type: 'Game',
+          title: String(g.title),
+          creator: '',
+          year: yr,
+          genre: genres || 'Game',
+          description: stripHtml(String(g.description || '')).slice(0, 320),
+          poster,
+          banner: poster,
+          totalUnits: null,
+          progressUnit: 'hours',
+          releaseDate: rel ? rel.slice(0, 10) : '',
+          externalUrl: safeHttps(g.moby_url || ''),
+          score: typeof g.moby_score === 'number' ? Number(g.moby_score.toFixed(1)) : null,
+        };
+      });
+    return { source: 'MobyGames', results, hasMore: false };
+  } catch {
+    return { source: 'MobyGames', results: [], hasMore: false };
+  }
+}
+
+async function fetchMusicBrainzAlbums(query: string, offset = 0): Promise<ProviderBatch> {
+  const q = query.trim();
+  if (!q) return { source: 'MusicBrainz', results: [], hasMore: false };
+  try {
+    const data = await fetchJson(
+      `https://musicbrainz.org/ws/2/release-group/?query=${encodeURIComponent(q)}&fmt=json&limit=20&offset=${offset}`,
+      { headers: { 'User-Agent': VB_UA } },
+      6500
+    );
+    const groups = asArray<any>(data?.['release-groups']);
+    const results: CatalogResult[] = groups
+      .filter((g) => g?.id && g?.title)
+      .map((g) => {
+        const artist = asArray<any>(g['artist-credit']).map((a) => a?.name).filter(Boolean).join(', ');
+        const rel = String(g['first-release-date'] || '');
+        const yr = rel ? Number(rel.slice(0, 4)) || null : null;
+        const tag = asArray<any>(g.tags).map((t) => t?.name).filter(Boolean).slice(0, 2).join(', ');
+        const cover = `https://coverartarchive.org/release-group/${g.id}/front-500`;
+        return {
+          id: String(g.id),
+          provider: 'musicbrainz',
+          providerLabel: 'MusicBrainz',
+          type: 'Music',
+          title: String(g.title),
+          creator: artist || 'Unknown Artist',
+          year: yr,
+          genre: tag || String(g['primary-type'] || 'Album'),
+          description: '',
+          poster: cover,
+          banner: cover,
+          totalUnits: null,
+          progressUnit: 'tracks',
+          releaseDate: rel ? rel.slice(0, 10) : '',
+          externalUrl: `https://musicbrainz.org/release-group/${g.id}`,
+          score: null,
+        };
+      });
+    const total = Number(data?.count) || 0;
+    return { source: 'MusicBrainz', results, hasMore: offset + groups.length < total };
+  } catch {
+    return { source: 'MusicBrainz', results: [], hasMore: false };
+  }
+}
+
+async function fetchDiscogsMusicBatch(query: string): Promise<ProviderBatch> {
+  const token = (process.env.DISCOGS_TOKEN || '').trim();
+  const q = query.trim();
+  if (!token || !q) return { source: 'Discogs', results: [], hasMore: false };
+  try {
+    const data = await fetchJson(
+      `https://api.discogs.com/database/search?q=${encodeURIComponent(q)}&type=release&per_page=20&token=${encodeURIComponent(token)}`,
+      { headers: { 'User-Agent': VB_UA } },
+      6500
+    );
+    const rows = asArray<any>(data?.results);
+    const results: CatalogResult[] = rows
+      .filter((r) => r?.id && r?.title)
+      .map((r) => {
+        const parts = String(r.title).split(' - ');
+        const creator = parts.length > 1 ? parts[0].trim() : '';
+        const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : String(r.title);
+        const poster = safeHttps(r.cover_image || r.thumb || '');
+        const yr = parseInt(String(r.year || ''), 10);
+        return {
+          id: String(r.id),
+          provider: 'discogs',
+          providerLabel: 'Discogs',
+          type: 'Music',
+          title,
+          creator,
+          year: Number.isFinite(yr) ? yr : null,
+          genre: asArray<string>(r.genre).slice(0, 2).join(', ') || 'Album',
+          description: asArray<string>(r.style).slice(0, 3).join(', '),
+          poster,
+          banner: poster,
+          totalUnits: null,
+          progressUnit: 'tracks',
+          releaseDate: Number.isFinite(yr) ? `${yr}-01-01` : '',
+          externalUrl: r.uri ? `https://www.discogs.com${r.uri}` : '',
+          score: null,
+        };
+      });
+    return { source: 'Discogs', results, hasMore: false };
+  } catch {
+    return { source: 'Discogs', results: [], hasMore: false };
+  }
+}
+
+async function fetchLastFmMusicBatch(query: string): Promise<ProviderBatch> {
+  const key = (process.env.LASTFM_API_KEY || '').trim();
+  const q = query.trim();
+  if (!key || !q) return { source: 'Last.fm', results: [], hasMore: false };
+  try {
+    const data = await fetchJson(
+      `https://ws.audioscrobbler.com/2.0/?method=album.search&album=${encodeURIComponent(q)}&api_key=${encodeURIComponent(key)}&format=json&limit=20`,
+      undefined,
+      6500
+    );
+    const albums = asArray<any>(data?.results?.albummatches?.album);
+    const results: CatalogResult[] = albums
+      .filter((a) => a?.name)
+      .map((a, idx) => {
+        const imgs = asArray<any>(a.image);
+        const bestImg = imgs.find((i) => i?.size === 'extralarge')?.['#text'] || imgs[imgs.length - 1]?.['#text'] || '';
+        return {
+          id: String(a.mbid || `${a.artist}-${a.name}-${idx}`),
+          provider: 'lastfm',
+          providerLabel: 'Last.fm',
+          type: 'Music',
+          title: String(a.name),
+          creator: String(a.artist || ''),
+          year: null,
+          genre: 'Album',
+          description: '',
+          poster: safeHttps(bestImg),
+          banner: safeHttps(bestImg),
+          totalUnits: null,
+          progressUnit: 'tracks',
+          releaseDate: '',
+          externalUrl: safeHttps(a.url || ''),
+          score: null,
+        };
+      });
+    return { source: 'Last.fm', results, hasMore: false };
+  } catch {
+    return { source: 'Last.fm', results: [], hasMore: false };
+  }
+}
+
+async function fetchComicVineBatch(query: string): Promise<ProviderBatch> {
+  const key = (process.env.COMIC_VINE_API_KEY || '').trim();
+  const q = query.trim();
+  if (!key || !q) return { source: 'Comic Vine', results: [], hasMore: false };
+  try {
+    const data = await fetchJson(
+      `https://comicvine.gamespot.com/api/search/?api_key=${encodeURIComponent(key)}&format=json&resources=volume&query=${encodeURIComponent(q)}&limit=20`,
+      { headers: { 'User-Agent': VB_UA } },
+      6500
+    );
+    const rows = asArray<any>(data?.results);
+    const results: CatalogResult[] = rows
+      .filter((r) => r?.id && r?.name)
+      .map((r) => {
+        const poster = safeHttps(r?.image?.super_url || r?.image?.medium_url || '');
+        const yr = parseInt(String(r.start_year || ''), 10);
+        return {
+          id: String(r.id),
+          provider: 'comicvine',
+          providerLabel: 'Comic Vine',
+          type: 'Comic',
+          title: String(r.name),
+          creator: String(r?.publisher?.name || ''),
+          year: Number.isFinite(yr) ? yr : null,
+          genre: 'Comic Series',
+          description: stripHtml(String(r.deck || r.description || '')).slice(0, 320),
+          poster,
+          banner: poster,
+          totalUnits: typeof r.count_of_issues === 'number' ? r.count_of_issues : null,
+          progressUnit: 'issues',
+          releaseDate: Number.isFinite(yr) ? `${yr}-01-01` : '',
+          externalUrl: safeHttps(r.site_detail_url || ''),
+          score: null,
+        };
+      });
+    return { source: 'Comic Vine', results, hasMore: false };
+  } catch {
+    return { source: 'Comic Vine', results: [], hasMore: false };
+  }
+}
+
+async function fetchHardcoverBooksBatch(query: string): Promise<ProviderBatch> {
+  const key = (process.env.HARDCOVER_API_KEY || '').trim();
+  const q = query.trim();
+  if (!key || !q) return { source: 'Hardcover', results: [], hasMore: false };
+  try {
+    const gql = {
+      query: `query($q: String!) { search(query: $q, query_type: "Book", per_page: 20, page: 1) { results } }`,
+      variables: { q },
+    };
+    const data = await fetchJson(
+      'https://api.hardcover.app/v1/graphql',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: key.startsWith('Bearer ') ? key : `Bearer ${key}` },
+        body: JSON.stringify(gql),
+      },
+      6500
+    );
+    const hits = asArray<any>(data?.data?.search?.results?.hits);
+    const results: CatalogResult[] = hits
+      .map((h) => h?.document)
+      .filter((d) => d?.id && d?.title)
+      .map((d) => ({
+        id: String(d.id),
+        provider: 'hardcover',
+        providerLabel: 'Hardcover',
+        type: 'Book',
+        title: String(d.title),
+        creator: asArray<string>(d.author_names).slice(0, 2).join(', '),
+        year: typeof d.release_year === 'number' ? d.release_year : null,
+        genre: asArray<string>(d.genres).slice(0, 3).join(', ') || 'Book',
+        description: stripHtml(String(d.description || '')).slice(0, 320),
+        poster: safeHttps(d?.image?.url || ''),
+        banner: '',
+        totalUnits: typeof d.pages === 'number' ? d.pages : null,
+        progressUnit: 'pages',
+        releaseDate: d.release_year ? `${d.release_year}-01-01` : '',
+        externalUrl: d.slug ? `https://hardcover.app/books/${d.slug}` : '',
+        score: typeof d.rating === 'number' ? Number((d.rating * 2).toFixed(1)) : null,
+      }));
+    return { source: 'Hardcover', results, hasMore: false };
+  } catch {
+    return { source: 'Hardcover', results: [], hasMore: false };
+  }
+}
+
+async function fetchNytBestsellersBatch(): Promise<ProviderBatch> {
+  const key = (process.env.NYT_BOOKS_API_KEY || '').trim();
+  if (!key) return { source: 'NYT Books', results: [], hasMore: false };
+  try {
+    const data = await fetchJson(
+      `https://api.nytimes.com/svc/books/v3/lists/current/hardcover-fiction.json?api-key=${encodeURIComponent(key)}`,
+      undefined,
+      6500
+    );
+    const books = asArray<any>(data?.results?.books);
+    const results: CatalogResult[] = books
+      .filter((b) => b?.title)
+      .map((b) => ({
+        id: String(b.primary_isbn13 || b.title),
+        provider: 'nyt-books',
+        providerLabel: 'NYT Bestsellers',
+        type: 'Book',
+        title: String(b.title),
+        creator: String(b.author || ''),
+        year: new Date().getFullYear(),
+        genre: 'Bestseller',
+        description: String(b.description || '').slice(0, 320),
+        poster: safeHttps(b.book_image || ''),
+        banner: '',
+        totalUnits: null,
+        progressUnit: 'pages',
+        releaseDate: String(data?.results?.published_date || ''),
+        externalUrl: safeHttps(b.amazon_product_url || ''),
+        score: null,
+      }));
+    return { source: 'NYT Bestsellers', results, hasMore: false };
+  } catch {
+    return { source: 'NYT Bestsellers', results: [], hasMore: false };
+  }
+}
+
+async function fetchPodcastIndexBatch(query: string): Promise<ProviderBatch> {
+  const key = (process.env.PODCASTINDEX_KEY || '').trim();
+  const secret = (process.env.PODCASTINDEX_SECRET || '').trim();
+  const q = query.trim();
+  if (!key || !secret || !q) return { source: 'Podcast Index', results: [], hasMore: false };
+  try {
+    const ts = Math.floor(Date.now() / 1000);
+    const auth = crypto.createHash('sha1').update(`${key}${secret}${ts}`).digest('hex');
+    const data = await fetchJson(
+      `https://api.podcastindex.org/api/1.0/search/byterm?q=${encodeURIComponent(q)}&max=25`,
+      {
+        headers: {
+          'User-Agent': VB_UA,
+          'X-Auth-Key': key,
+          'X-Auth-Date': String(ts),
+          Authorization: auth,
+        },
+      },
+      6500
+    );
+    const feeds = asArray<any>(data?.feeds);
+    const results: CatalogResult[] = feeds
+      .filter((f) => f?.id && f?.title)
+      .map((f) => ({
+        id: String(f.id),
+        provider: 'podcastindex',
+        providerLabel: 'Podcast Index',
+        type: 'Podcast',
+        title: String(f.title),
+        creator: String(f.author || f.ownerName || ''),
+        year: null,
+        genre: Object.values(f.categories || {}).slice(0, 2).join(', ') || 'Podcast',
+        description: stripHtml(String(f.description || '')).slice(0, 320),
+        poster: safeHttps(f.image || f.artwork || ''),
+        banner: '',
+        totalUnits: typeof f.episodeCount === 'number' ? f.episodeCount : null,
+        progressUnit: 'episodes',
+        releaseDate: '',
+        externalUrl: safeHttps(f.link || f.url || ''),
+        score: null,
+      }));
+    return { source: 'Podcast Index', results, hasMore: false };
+  } catch {
+    return { source: 'Podcast Index', results: [], hasMore: false };
+  }
+}
+
 async function fetchMoviesWave(
   query: string,
   mode: string,
@@ -719,12 +1285,17 @@ async function fetchMoviesWave(
 ): Promise<{ results: CatalogResult[]; sources: string[]; exhausted: boolean; hasEndlessPages: boolean }> {
   const q = query.trim();
   const hasTmdb = Boolean((process.env.TMDB_API_KEY || '').trim());
+  const hasOmdb = Boolean((process.env.OMDB_API_KEY || '').trim());
+  const hasTrakt = Boolean((process.env.TRAKT_CLIENT_ID || '').trim());
   if (q) {
     if (wave === 0) {
       const batches = await Promise.all([
         hasTmdb ? fetchTmdbBatch('Movie', q, mode, 1) : Promise.resolve<ProviderBatch>({ source: 'TMDB', results: [], hasMore: false }),
+        hasOmdb ? fetchOmdbSearchBatch('Movie', q) : Promise.resolve<ProviderBatch>({ source: 'OMDb', results: [], hasMore: false }),
+        hasTrakt ? fetchTraktSearchBatch('Movie', q) : Promise.resolve<ProviderBatch>({ source: 'Trakt', results: [], hasMore: false }),
         fetchImdbMovies(q),
         fetchItunesMovieSearch(q, 50),
+        fetchArchiveMediaBatch('Movie', q, 16),
       ]);
       const merged = interleaveAndDedupe(batches, 'search');
       return { ...merged, exhausted: false, hasEndlessPages: hasTmdb };
@@ -849,10 +1420,18 @@ async function fetchTVWave(
             score: null,
           };
         });
-      const tmdbTv = process.env.TMDB_API_KEY ? await fetchTmdbBatch('TV', q, mode, 1) : { source: 'TMDB', results: [] };
+      const [tmdbTv, omdbTv, traktTv, imdbTv] = await Promise.all([
+        process.env.TMDB_API_KEY ? fetchTmdbBatch('TV', q, mode, 1) : Promise.resolve<ProviderBatch>({ source: 'TMDB', results: [] }),
+        process.env.OMDB_API_KEY ? fetchOmdbSearchBatch('TV', q) : Promise.resolve<ProviderBatch>({ source: 'OMDb', results: [] }),
+        process.env.TRAKT_CLIENT_ID ? fetchTraktSearchBatch('TV', q) : Promise.resolve<ProviderBatch>({ source: 'Trakt', results: [] }),
+        fetchImdbSuggestByType(q, 'TV'),
+      ]);
       const merged = interleaveAndDedupe(
         [
           tmdbTv,
+          omdbTv,
+          traktTv,
+          imdbTv,
           { source: 'TVmaze', results: tvmResults },
           { source: 'Apple TV', results: appleResults },
         ],
@@ -1738,8 +2317,10 @@ async function fetchGamesWave(
   if (q) {
     const batches = await Promise.all([
       hasRawg ? fetchRawgGames(q, mode, platform, wave + 1) : Promise.resolve<ProviderBatch>({ source: 'RAWG', results: [], hasMore: false }),
+      wave === 0 && process.env.MOBYGAMES_API_KEY ? fetchMobyGamesBatch(q) : Promise.resolve<ProviderBatch>({ source: 'MobyGames', results: [], hasMore: false }),
       fetchCheapSharkGames(q, mode, wave),
       wave === 0 ? fetchSteamGames(q, mode) : Promise.resolve<ProviderBatch>({ source: 'Steam Store', results: [], hasMore: false }),
+      fetchGogGamesBatch(q, wave + 1),
       fetchFreeToGameBatch(q, mode, wave),
       wave === 0 && platform === 'all' ? fetchAppleIosGames(q, 16) : Promise.resolve<ProviderBatch>({ source: 'App Store (iOS)', results: [], hasMore: false }),
     ]);
@@ -1751,6 +2332,7 @@ async function fetchGamesWave(
   const batches = await Promise.all([
     hasRawg ? fetchRawgGames('', mode, platform, wave + 1) : Promise.resolve<ProviderBatch>({ source: 'RAWG', results: [], hasMore: false }),
     fetchCheapSharkGames('', mode, wave),
+    fetchGogGamesBatch('', wave + 1),
     wave === 0
       ? fetchSteamGames('', mode)
       : steamTerm
@@ -2002,6 +2584,7 @@ async function fetchBooksWave(
   if (q) {
     const batches = await Promise.all([
       hasGoogleBooks ? fetchGoogleBooksBatch(q, wave * 25) : Promise.resolve<ProviderBatch>({ source: 'Google Books', results: [], hasMore: false }),
+      wave === 0 && process.env.HARDCOVER_API_KEY ? fetchHardcoverBooksBatch(q) : Promise.resolve<ProviderBatch>({ source: 'Hardcover', results: [], hasMore: false }),
       wave === 0 ? fetchAppleEbooksSearch('Book', q, 'Apple Books') : Promise.resolve<ProviderBatch>({ source: 'Apple Books', results: [], hasMore: false }),
       fetchGutendexBooks(q, wave + 1),
       wave === 0 ? fetchOpenLibSearch('Book', q) : Promise.resolve<ProviderBatch>({ source: 'Open Library', results: [], hasMore: false }),
@@ -2013,6 +2596,7 @@ async function fetchBooksWave(
   if (wave === 0) {
     if (mode === 'trending') {
       const batches = await Promise.all([
+        process.env.NYT_BOOKS_API_KEY ? fetchNytBestsellersBatch() : Promise.resolve<ProviderBatch>({ source: 'NYT Books', results: [], hasMore: false }),
         fetchAppleBooksRss('top-paid', 'Apple Top Books'),
         fetchAppleBooksRss('top-free', 'Apple Free Charts'),
         fetchGutendexBooks('', 1),
@@ -2021,6 +2605,7 @@ async function fetchBooksWave(
     }
     if (mode === 'new') {
       const batches = await Promise.all([
+        process.env.NYT_BOOKS_API_KEY ? fetchNytBestsellersBatch() : Promise.resolve<ProviderBatch>({ source: 'NYT Books', results: [], hasMore: false }),
         fetchAppleBooksRss('top-paid', 'Apple New & Top Books'),
         fetchAppleEbooksSearch('Book', 'bestseller 2025 novel', 'Apple Books'),
         fetchGutendexBooks('', 1),
@@ -2028,6 +2613,7 @@ async function fetchBooksWave(
       return { ...interleaveAndDedupe(batches, 'new'), exhausted: false, hasEndlessPages: true };
     }
     const batches = await Promise.all([
+      process.env.NYT_BOOKS_API_KEY ? fetchNytBestsellersBatch() : Promise.resolve<ProviderBatch>({ source: 'NYT Books', results: [], hasMore: false }),
       fetchAppleBooksRss('top-paid', 'Apple Top Books'),
       fetchGutendexBooks('', 1),
       fetchAppleEbooksSearch('Book', 'bestselling fiction novel', 'Apple Books'),
@@ -2116,8 +2702,10 @@ async function fetchComicsWave(
   if (q) {
     if (wave === 0) {
       const batches = await Promise.all([
+        process.env.COMIC_VINE_API_KEY ? fetchComicVineBatch(q) : Promise.resolve<ProviderBatch>({ source: 'Comic Vine', results: [], hasMore: false }),
         fetchAppleEbooksSearch('Comic', `${q} comic`, 'Apple Comics'),
         fetchAppleEbooksSearch('Comic', q, 'Apple Books'),
+        fetchArchiveMediaBatch('Comic', q, 18),
       ]);
       return { ...interleaveAndDedupe(batches, 'search'), exhausted: false, hasEndlessPages: false };
     }
@@ -2308,12 +2896,15 @@ async function fetchMusicWave(
   if (q) {
     const batches = await Promise.all([
       fetchDeezerAlbums(q, wave * 40, 40),
+      fetchMusicBrainzAlbums(q, wave * 20),
       wave === 0 ? fetchItunesSearch('Music', q, 45) : Promise.resolve({ source: 'Apple Catalog', results: [] }),
+      wave === 0 && process.env.DISCOGS_TOKEN ? fetchDiscogsMusicBatch(q) : Promise.resolve<ProviderBatch>({ source: 'Discogs', results: [], hasMore: false }),
+      wave === 0 && process.env.LASTFM_API_KEY ? fetchLastFmMusicBatch(q) : Promise.resolve<ProviderBatch>({ source: 'Last.fm', results: [], hasMore: false }),
     ]);
     return {
       ...interleaveAndDedupe(batches, 'search'),
-      exhausted: !batches[0].hasMore && batches[0].results.length === 0,
-      hasEndlessPages: Boolean(batches[0].hasMore),
+      exhausted: !batches[0].hasMore && !batches[1].hasMore && batches[0].results.length === 0 && batches[1].results.length === 0,
+      hasEndlessPages: Boolean(batches[0].hasMore || batches[1].hasMore),
     };
   }
   if (wave === 0) {
@@ -2433,8 +3024,13 @@ async function fetchPodcastsWave(
   const q = query.trim();
   if (q) {
     if (wave > 0) return { results: [], sources: [], exhausted: true, hasEndlessPages: false };
-    const b = await fetchItunesSearch('Podcast', q, 50);
-    return { ...interleaveAndDedupe([b], 'search'), exhausted: true, hasEndlessPages: false };
+    const [itunes, pidx] = await Promise.all([
+      fetchItunesSearch('Podcast', q, 50),
+      process.env.PODCASTINDEX_KEY && process.env.PODCASTINDEX_SECRET
+        ? fetchPodcastIndexBatch(q)
+        : Promise.resolve<ProviderBatch>({ source: 'Podcast Index', results: [], hasMore: false }),
+    ]);
+    return { ...interleaveAndDedupe([itunes, pidx], 'search'), exhausted: true, hasEndlessPages: false };
   }
   if (wave === 0) {
     const [a, b] = await Promise.all([
@@ -2498,6 +3094,7 @@ async function fetchAudiobooksWave(
     const batches = await Promise.all([
       wave === 0 ? fetchItunesSearch('Audiobook', q, 50) : Promise.resolve<ProviderBatch>({ source: 'Apple Catalog', results: [], hasMore: false }),
       fetchLibriVoxAudiobooks(q, wave * 25),
+      wave === 0 ? fetchArchiveMediaBatch('Audiobook', q, 16) : Promise.resolve<ProviderBatch>({ source: 'Internet Archive', results: [], hasMore: false }),
     ]);
     const anyMore = batches.some((b) => Boolean(b.hasMore));
     return { ...interleaveAndDedupe(batches, 'search'), exhausted: !anyMore && wave > 0, hasEndlessPages: false };
@@ -3417,28 +4014,42 @@ async function startServer() {
     res.json({
       keylessSources: [
         { name: 'Apple Top Movies & Rentals', formats: ['Movie', 'TV'] },
-        { name: 'IMDb Suggest', formats: ['Movie'] },
+        { name: 'IMDb Suggest', formats: ['Movie', 'TV'] },
         { name: 'TVmaze', formats: ['TV'] },
         { name: 'AniList', formats: ['Anime', 'Manga'] },
         { name: 'Kitsu', formats: ['Anime', 'Manga'] },
         { name: 'MangaDex', formats: ['Manga'] },
         { name: 'Steam Store & CheapShark', formats: ['Game (PC)'] },
+        { name: 'GOG Catalog', formats: ['Game (PC)'] },
         { name: 'FreeToGame', formats: ['Game (PC)'] },
         { name: 'Apple App Store', formats: ['Game (iOS)'] },
-        { name: 'Wikidata SPARQL', formats: ['Game (PlayStation, Nintendo, Game Boy, Xbox, Android, iOS, Retro)'] },
-        { name: 'Internet Archive', formats: ['Game (Retro & Consoles)'] },
+        { name: 'Wikidata SPARQL', formats: ['Movie', 'Game (PlayStation, Nintendo, Game Boy, Xbox, Android, iOS, Retro)'] },
+        { name: 'Internet Archive', formats: ['Movie (Public Domain)', 'Comic', 'Audiobook', 'Game (Retro & Consoles)'] },
         { name: 'Apple Books & Open Library', formats: ['Book', 'Comic'] },
         { name: 'Project Gutenberg (Gutendex)', formats: ['Book'] },
+        { name: 'MusicBrainz & Cover Art Archive', formats: ['Music'] },
         { name: 'Apple Music & Deezer', formats: ['Music'] },
         { name: 'Apple Podcasts', formats: ['Podcast'] },
         { name: 'Apple Audiobooks & LibriVox', formats: ['Audiobook'] },
       ],
       optionalEnvKeys: [
-        { envVar: 'RAWG_API_KEY', label: 'RAWG.io', formats: 'All consoles, Android, iOS, PC games', active: true, configured: Boolean((process.env.RAWG_API_KEY || '').trim()) },
         { envVar: 'TMDB_API_KEY', label: 'TMDB', formats: 'Movies & TV shows', active: true, configured: Boolean((process.env.TMDB_API_KEY || '').trim()) },
+        { envVar: 'OMDB_API_KEY', label: 'OMDb', formats: 'Movies & TV shows (IMDb/RT ratings)', active: true, configured: Boolean((process.env.OMDB_API_KEY || '').trim()) },
+        { envVar: 'TRAKT_CLIENT_ID', label: 'Trakt', formats: 'Movies & TV shows', active: true, configured: Boolean((process.env.TRAKT_CLIENT_ID || '').trim()) },
+        { envVar: 'RAWG_API_KEY', label: 'RAWG.io', formats: 'All consoles, Android, iOS, PC games', active: true, configured: Boolean((process.env.RAWG_API_KEY || '').trim()) },
+        { envVar: 'MOBYGAMES_API_KEY', label: 'MobyGames', formats: 'Retro & modern games', active: true, configured: Boolean((process.env.MOBYGAMES_API_KEY || '').trim()) },
         { envVar: 'GOOGLE_BOOKS_API_KEY', label: 'Google Books', formats: 'Books & ISBN search', active: true, configured: Boolean((process.env.GOOGLE_BOOKS_API_KEY || '').trim()) },
-        { envVar: 'COMIC_VINE_API_KEY', label: 'Comic Vine', formats: 'Comics (reserved in .env.example)', active: false, configured: Boolean((process.env.COMIC_VINE_API_KEY || '').trim()) },
-        { envVar: 'DISCOGS_TOKEN', label: 'Discogs', formats: 'Music releases (reserved in .env.example)', active: false, configured: Boolean((process.env.DISCOGS_TOKEN || '').trim()) },
+        { envVar: 'HARDCOVER_API_KEY', label: 'Hardcover', formats: 'Books (GraphQL community catalog)', active: true, configured: Boolean((process.env.HARDCOVER_API_KEY || '').trim()) },
+        { envVar: 'NYT_BOOKS_API_KEY', label: 'NYT Books', formats: 'Bestseller book charts', active: true, configured: Boolean((process.env.NYT_BOOKS_API_KEY || '').trim()) },
+        { envVar: 'COMIC_VINE_API_KEY', label: 'Comic Vine', formats: 'Comics & graphic novels', active: true, configured: Boolean((process.env.COMIC_VINE_API_KEY || '').trim()) },
+        { envVar: 'DISCOGS_TOKEN', label: 'Discogs', formats: 'Music releases, vinyl & pressings', active: true, configured: Boolean((process.env.DISCOGS_TOKEN || '').trim()) },
+        { envVar: 'LASTFM_API_KEY', label: 'Last.fm', formats: 'Music album search', active: true, configured: Boolean((process.env.LASTFM_API_KEY || '').trim()) },
+        { envVar: 'PODCASTINDEX_KEY', label: 'Podcast Index', formats: 'Podcasts (requires PODCASTINDEX_SECRET)', active: true, configured: Boolean((process.env.PODCASTINDEX_KEY || '').trim() && (process.env.PODCASTINDEX_SECRET || '').trim()) },
+        { envVar: 'TVDB_API_KEY', label: 'TheTVDB', formats: 'TV shows (reserved optional)', active: false, configured: Boolean((process.env.TVDB_API_KEY || '').trim()) },
+        { envVar: 'IGDB_CLIENT_ID', label: 'IGDB (Twitch)', formats: 'Games (reserved optional)', active: false, configured: Boolean((process.env.IGDB_CLIENT_ID || '').trim() && (process.env.IGDB_CLIENT_SECRET || '').trim()) },
+        { envVar: 'SPOTIFY_CLIENT_ID', label: 'Spotify', formats: 'Music & Podcasts (reserved optional)', active: false, configured: Boolean((process.env.SPOTIFY_CLIENT_ID || '').trim() && (process.env.SPOTIFY_CLIENT_SECRET || '').trim()) },
+        { envVar: 'FANART_API_KEY', label: 'Fanart.tv', formats: 'Extra HD artwork (reserved optional)', active: false, configured: Boolean((process.env.FANART_API_KEY || '').trim()) },
+        { envVar: 'SIMKL_CLIENT_ID', label: 'Simkl', formats: 'Anime, TV & Movies (reserved optional)', active: false, configured: Boolean((process.env.SIMKL_CLIENT_ID || '').trim()) },
       ],
     });
   });
