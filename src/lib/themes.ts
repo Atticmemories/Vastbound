@@ -1,4 +1,4 @@
-import type { AppearanceSettings, CardShape, FontStyle, ThemeId } from '../types/vastbound';
+import type { AppearanceSettings, CardShape, FontStyle, LockScreenTheme, ThemeId } from '../types/vastbound';
 
 export interface ThemeSpec {
   id: ThemeId;
@@ -159,7 +159,97 @@ const FONT_MAP: Record<FontStyle, { display: string; body: string }> = {
     display: "'Fraunces', Georgia, serif",
     body: "Georgia, 'Times New Roman', serif",
   },
+  mono: {
+    display: "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
+    body: "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
+  },
+  humanist: {
+    display: "'Inter', 'Segoe UI', system-ui, sans-serif",
+    body: "'Inter', 'Segoe UI', system-ui, sans-serif",
+  },
+  'classic-serif': {
+    display: "Georgia, 'Times New Roman', serif",
+    body: "'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif",
+  },
+  system: {
+    display: 'system-ui, -apple-system, BlinkMacSystemFont, sans-serif',
+    body: 'system-ui, -apple-system, BlinkMacSystemFont, sans-serif',
+  },
 };
+
+export const LOCK_THEME_OPTIONS: Array<{ id: LockScreenTheme; name: string; desc: string }> = [
+  { id: 'minimal', name: 'Minimal Slate', desc: 'Clean centered card on your active theme background.' },
+  { id: 'cinema', name: 'Cinema Spotlight', desc: 'Moody theater glow and soft radial spotlight around the login form.' },
+  { id: 'split', name: 'Split Gallery', desc: 'Two-column layout with editorial brand panel beside the sign-in form.' },
+  { id: 'vault-gold', name: 'Vault Gold', desc: 'Architectural warm brass framing with double border trim.' },
+  { id: 'midnight-aurora', name: 'Midnight Aurora', desc: 'Subtle deep indigo and emerald ambient backdrop gradient.' },
+  { id: 'paper-editorial', name: 'Editorial Paper', desc: 'Bright archival ivory sheet with crisp ink contrast.' },
+];
+
+export const LOCK_PREFS_STORAGE_KEY = 'vastbound:lock-prefs:v1';
+
+export interface LockScreenPrefs {
+  lockScreenTheme: LockScreenTheme;
+  appName: string;
+  theme: ThemeId;
+  accent: string;
+  fontStyle: FontStyle;
+  customBgColor?: string;
+  customSurfaceColor?: string;
+  customTextColor?: string;
+  customHighlightColor?: string;
+}
+
+export function loadSavedLockPrefs(): LockScreenPrefs {
+  try {
+    const raw = localStorage.getItem(LOCK_PREFS_STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (p && typeof p === 'object') {
+        return {
+          lockScreenTheme: typeof p.lockScreenTheme === 'string' ? (p.lockScreenTheme as LockScreenTheme) : 'minimal',
+          appName: typeof p.appName === 'string' && p.appName.trim() ? p.appName.trim() : 'Vastbound',
+          theme: typeof p.theme === 'string' ? (p.theme as ThemeId) : 'obsidian',
+          accent: typeof p.accent === 'string' ? p.accent : 'auto',
+          fontStyle: typeof p.fontStyle === 'string' ? (p.fontStyle as FontStyle) : 'editorial',
+          customBgColor: typeof p.customBgColor === 'string' ? p.customBgColor : '',
+          customSurfaceColor: typeof p.customSurfaceColor === 'string' ? p.customSurfaceColor : '',
+          customTextColor: typeof p.customTextColor === 'string' ? p.customTextColor : '',
+          customHighlightColor: typeof p.customHighlightColor === 'string' ? p.customHighlightColor : '',
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    lockScreenTheme: 'minimal',
+    appName: 'Vastbound',
+    theme: 'obsidian',
+    accent: 'auto',
+    fontStyle: 'editorial',
+  };
+}
+
+export function getDisplayBrandName(settings?: Partial<AppearanceSettings> | null): string {
+  const raw = settings?.appName?.trim();
+  return raw ? raw.slice(0, 40) : 'Vastbound';
+}
+
+export function computePosterCardMinWidthPx(settings: Partial<AppearanceSettings>): number | null {
+  const pct = settings.posterScalePct;
+  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct <= 0) return null;
+  const clampedPct = Math.max(1, Math.min(50000, pct)); // 0.01x up to 500x
+  const basePx =
+    settings.posterSize === 'small'
+      ? 165
+      : settings.posterSize === 'large'
+        ? 260
+        : settings.posterSize === 'xlarge'
+          ? 340
+          : 215;
+  return Math.max(48, Math.round(basePx * (clampedPct / 100)));
+}
 
 function hexToSoft(hex: string, alpha = 0.15): string {
   const clean = hex.replace('#', '');
@@ -203,22 +293,35 @@ export function applyAppearanceToDocument(settings: AppearanceSettings): void {
       ? Math.max(0, Math.min(60, Math.round(settings.backdropOpacity))) / 100
       : 0.28;
 
-  root.style.setProperty('--vb-bg', spec.bg);
-  root.style.setProperty('--vb-surface', spec.surface);
+  const isValidHex = (v?: string) => Boolean(v && /^#[0-9a-fA-F]{6}$/.test(v));
+  const isSafeFont = (v?: string) => Boolean(v && v.trim().length > 0 && v.trim().length <= 120 && !/[{};<>\\]/.test(v));
+
+  const bg = isValidHex(settings.customBgColor) ? settings.customBgColor! : spec.bg;
+  const surface = isValidHex(settings.customSurfaceColor) ? settings.customSurfaceColor! : spec.surface;
+  const text = isValidHex(settings.customTextColor) ? settings.customTextColor! : spec.text;
+  const muted = isValidHex(settings.customMutedColor) ? settings.customMutedColor! : spec.muted;
+  const highlight = isValidHex(settings.customHighlightColor) ? settings.customHighlightColor! : accent;
+  const displayFont = isSafeFont(settings.customFontDisplay) ? settings.customFontDisplay!.trim() : fonts.display;
+  const bodyFont = isSafeFont(settings.customFontBody) ? settings.customFontBody!.trim() : fonts.body;
+
+  root.style.setProperty('--vb-bg', bg);
+  root.style.setProperty('--vb-surface', surface);
   root.style.setProperty('--vb-surface-2', spec.surface2);
   root.style.setProperty('--vb-border', spec.border);
   root.style.setProperty('--vb-border-strong', spec.borderStrong);
-  root.style.setProperty('--vb-text', spec.text);
-  root.style.setProperty('--vb-muted', spec.muted);
+  root.style.setProperty('--vb-text', text);
+  root.style.setProperty('--vb-muted', muted);
   root.style.setProperty('--vb-accent', accent);
   root.style.setProperty('--vb-accent-fg', accentFg);
   root.style.setProperty('--vb-accent-soft', accentSoft);
+  root.style.setProperty('--vb-highlight', highlight);
+  root.style.setProperty('--vb-highlight-soft', hexToSoft(highlight, spec.isLight ? 0.16 : 0.24));
   root.style.setProperty('--vb-hero-a', spec.heroA);
   root.style.setProperty('--vb-hero-b', spec.heroB);
   root.style.setProperty('--vb-radius', radiusPx);
   root.style.setProperty('--vb-backdrop-opacity', String(backdropPct));
-  root.style.setProperty('--vb-font-display', fonts.display);
-  root.style.setProperty('--vb-font-body', fonts.body);
+  root.style.setProperty('--vb-font-display', displayFont);
+  root.style.setProperty('--vb-font-body', bodyFont);
   root.dataset.theme = spec.id;
   root.dataset.density = settings.density;
   root.dataset.reducedMotion = settings.reducedMotion ? 'true' : 'false';
@@ -231,13 +334,41 @@ export function applyAppearanceToDocument(settings: AppearanceSettings): void {
     xlarge: '19px',
   };
   const gridGapMap: Record<string, string> = {
-    compact: '12px',
-    cozy: '16px',
-    spacious: '24px',
+    compact: '18px',
+    cozy: '26px',
+    spacious: '32px',
   };
-  root.style.setProperty('--vb-grid-gap', gridGapMap[settings.density] || '16px');
-  root.style.fontSize = textSizeMap[settings.textScale || 'default'] || '16px';
+  root.style.setProperty('--vb-grid-gap', gridGapMap[settings.density] || '26px');
+  if (typeof settings.textSizePx === 'number' && Number.isFinite(settings.textSizePx)) {
+    root.style.fontSize = `${Math.max(10, Math.min(36, settings.textSizePx))}px`;
+  } else {
+    root.style.fontSize = textSizeMap[settings.textScale || 'default'] || '16px';
+  }
   root.dataset.displayScale = settings.displayScale || 'standard';
+
+  // Live brand title sync
+  const brandName = getDisplayBrandName(settings);
+  if (typeof document !== 'undefined' && document.title !== brandName) {
+    document.title = brandName;
+  }
+
+  // Mirror lock screen appearance preferences so the signed-out login page matches user taste
+  try {
+    const lockPrefs: LockScreenPrefs = {
+      lockScreenTheme: settings.lockScreenTheme || 'minimal',
+      appName: brandName,
+      theme: spec.id,
+      accent: settings.accent || 'auto',
+      fontStyle: settings.fontStyle || 'editorial',
+      customBgColor: settings.customBgColor || '',
+      customSurfaceColor: settings.customSurfaceColor || '',
+      customTextColor: settings.customTextColor || '',
+      customHighlightColor: settings.customHighlightColor || '',
+    };
+    localStorage.setItem(LOCK_PREFS_STORAGE_KEY, JSON.stringify(lockPrefs));
+  } catch {
+    // ignore storage errors
+  }
 
   // Layer 2 & 4: Scoped allowlisted CSS design token overrides (extension tokens -> user overrides)
   const SAFE_TOKEN_KEYS = new Set([
@@ -297,6 +428,24 @@ export function createSkinPresetJson(settings: AppearanceSettings, name = 'Custo
       backdropOpacity: settings.backdropOpacity,
       fontStyle: settings.fontStyle,
       posterSize: settings.posterSize,
+      posterScalePct: settings.posterScalePct,
+      textScale: settings.textScale,
+      textSizePx: settings.textSizePx,
+      customBgColor: settings.customBgColor,
+      customSurfaceColor: settings.customSurfaceColor,
+      customTextColor: settings.customTextColor,
+      customMutedColor: settings.customMutedColor,
+      customHighlightColor: settings.customHighlightColor,
+      customFontDisplay: settings.customFontDisplay,
+      customFontBody: settings.customFontBody,
+      hoverMotion: settings.hoverMotion,
+      hoverPaneAnim: settings.hoverPaneAnim,
+      hoverFadeOut: settings.hoverFadeOut,
+      hoverDelayMs: settings.hoverDelayMs,
+      hoverPaneOpacity: settings.hoverPaneOpacity,
+      trailerSizePx: settings.trailerSizePx,
+      lockScreenTheme: settings.lockScreenTheme,
+      appName: settings.appName,
       ratingScale: settings.ratingScale,
       surfaceTexture: settings.surfaceTexture,
     },
@@ -312,6 +461,7 @@ export function parseSkinPresetJson(raw: string): { ok: boolean; skin?: Partial<
     }
     const s = parsed.skin;
     const validThemes = new Set(THEME_LIST.map((t) => t.id));
+    const isHex = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
     const clean: Partial<AppearanceSettings> = {};
     if (typeof s.theme === 'string' && validThemes.has(s.theme as ThemeId)) clean.theme = s.theme as ThemeId;
     if (
@@ -324,14 +474,88 @@ export function parseSkinPresetJson(raw: string): { ok: boolean; skin?: Partial<
     ) {
       clean.layoutMode = s.layoutMode;
     }
-    if (typeof s.accent === 'string' && (s.accent === 'auto' || /^#[0-9a-fA-F]{6}$/.test(s.accent))) clean.accent = s.accent;
+    if (typeof s.accent === 'string' && (s.accent === 'auto' || isHex(s.accent))) clean.accent = s.accent;
     if (s.tone === 'reflective' || s.tone === 'playful' || s.tone === 'minimal' || s.tone === 'off') clean.tone = s.tone;
     if (s.density === 'compact' || s.density === 'cozy' || s.density === 'spacious') clean.density = s.density;
     if (s.cardShape === 'sharp' || s.cardShape === 'soft' || s.cardShape === 'rounded') clean.cardShape = s.cardShape;
     if (typeof s.customRadiusPx === 'number') clean.customRadiusPx = Math.max(0, Math.min(24, Math.round(s.customRadiusPx)));
     if (typeof s.backdropOpacity === 'number') clean.backdropOpacity = Math.max(0, Math.min(60, Math.round(s.backdropOpacity)));
-    if (s.fontStyle === 'editorial' || s.fontStyle === 'modern' || s.fontStyle === 'archival') clean.fontStyle = s.fontStyle;
-    if (s.posterSize === 'small' || s.posterSize === 'medium' || s.posterSize === 'large') clean.posterSize = s.posterSize;
+    if (
+      s.fontStyle === 'editorial' ||
+      s.fontStyle === 'modern' ||
+      s.fontStyle === 'archival' ||
+      s.fontStyle === 'mono' ||
+      s.fontStyle === 'humanist' ||
+      s.fontStyle === 'classic-serif' ||
+      s.fontStyle === 'system'
+    ) {
+      clean.fontStyle = s.fontStyle;
+    }
+    if (s.posterSize === 'small' || s.posterSize === 'medium' || s.posterSize === 'large' || s.posterSize === 'xlarge') {
+      clean.posterSize = s.posterSize;
+    }
+    if (typeof s.posterScalePct === 'number' && Number.isFinite(s.posterScalePct)) {
+      clean.posterScalePct = Math.max(1, Math.min(50000, s.posterScalePct));
+    }
+    if (s.textScale === 'compact' || s.textScale === 'default' || s.textScale === 'large' || s.textScale === 'xlarge') {
+      clean.textScale = s.textScale;
+    }
+    if (typeof s.textSizePx === 'number' && Number.isFinite(s.textSizePx)) {
+      clean.textSizePx = Math.max(10, Math.min(36, s.textSizePx));
+    }
+    if (isHex(s.customBgColor)) clean.customBgColor = s.customBgColor;
+    if (isHex(s.customSurfaceColor)) clean.customSurfaceColor = s.customSurfaceColor;
+    if (isHex(s.customTextColor)) clean.customTextColor = s.customTextColor;
+    if (isHex(s.customMutedColor)) clean.customMutedColor = s.customMutedColor;
+    if (isHex(s.customHighlightColor)) clean.customHighlightColor = s.customHighlightColor;
+    if (typeof s.customFontDisplay === 'string' && !/[{};<>\\]/.test(s.customFontDisplay)) {
+      clean.customFontDisplay = s.customFontDisplay.slice(0, 100);
+    }
+    if (typeof s.customFontBody === 'string' && !/[{};<>\\]/.test(s.customFontBody)) {
+      clean.customFontBody = s.customFontBody.slice(0, 100);
+    }
+    if (
+      s.hoverMotion === 'lift' ||
+      s.hoverMotion === 'scale-up' ||
+      s.hoverMotion === 'scale-down' ||
+      s.hoverMotion === 'fade' ||
+      s.hoverMotion === 'tilt-glow' ||
+      s.hoverMotion === 'sheen' ||
+      s.hoverMotion === 'none'
+    ) {
+      clean.hoverMotion = s.hoverMotion;
+    }
+    if (
+      s.hoverPaneAnim === 'fade-in' ||
+      s.hoverPaneAnim === 'scale-up' ||
+      s.hoverPaneAnim === 'scale-down' ||
+      s.hoverPaneAnim === 'slide-up' ||
+      s.hoverPaneAnim === 'slide-side' ||
+      s.hoverPaneAnim === 'instant'
+    ) {
+      clean.hoverPaneAnim = s.hoverPaneAnim;
+    }
+    if (typeof s.hoverFadeOut === 'boolean') clean.hoverFadeOut = s.hoverFadeOut;
+    if (typeof s.hoverDelayMs === 'number' && Number.isFinite(s.hoverDelayMs)) {
+      clean.hoverDelayMs = Math.max(0, Math.min(1500, Math.round(s.hoverDelayMs)));
+    }
+    if (typeof s.hoverPaneOpacity === 'number' && Number.isFinite(s.hoverPaneOpacity)) {
+      clean.hoverPaneOpacity = Math.max(40, Math.min(100, Math.round(s.hoverPaneOpacity)));
+    }
+    if (typeof s.trailerSizePx === 'number' && Number.isFinite(s.trailerSizePx)) {
+      clean.trailerSizePx = Math.max(260, Math.min(960, Math.round(s.trailerSizePx)));
+    }
+    if (
+      s.lockScreenTheme === 'minimal' ||
+      s.lockScreenTheme === 'cinema' ||
+      s.lockScreenTheme === 'split' ||
+      s.lockScreenTheme === 'vault-gold' ||
+      s.lockScreenTheme === 'midnight-aurora' ||
+      s.lockScreenTheme === 'paper-editorial'
+    ) {
+      clean.lockScreenTheme = s.lockScreenTheme;
+    }
+    if (typeof s.appName === 'string') clean.appName = s.appName.trim().slice(0, 40);
     if (s.ratingScale === 'decimal10' || s.ratingScale === 'stars5' || s.ratingScale === 'percent100' || s.ratingScale === 'tiers') clean.ratingScale = s.ratingScale;
     if (s.surfaceTexture === 'clean' || s.surfaceTexture === 'film-grain' || s.surfaceTexture === 'paper-grain') clean.surfaceTexture = s.surfaceTexture;
     return { ok: true, skin: clean, name: typeof parsed.name === 'string' ? parsed.name : 'Imported Skin' };

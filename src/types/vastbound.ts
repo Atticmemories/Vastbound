@@ -479,12 +479,15 @@ export type ThemeId =
 export type NarrativeTone = 'reflective' | 'playful' | 'minimal' | 'off';
 export type DensityMode = 'compact' | 'cozy' | 'spacious';
 export type CardShape = 'sharp' | 'soft' | 'rounded';
-export type FontStyle = 'editorial' | 'modern' | 'archival';
+export type FontStyle = 'editorial' | 'modern' | 'archival' | 'mono' | 'humanist' | 'classic-serif' | 'system';
 export type PosterSize = 'small' | 'medium' | 'large' | 'xlarge';
 export type TextScale = 'compact' | 'default' | 'large' | 'xlarge';
 export type DisplayScale = 'standard' | 'wide' | 'theater';
 export type PosterLayoutStyle = 'adaptive-bento' | 'uniform-grid' | 'list' | 'table';
 export type CardHoverStyle = 'spotlight' | 'trailer' | 'sheen' | 'quiet';
+export type HoverMotionType = 'lift' | 'scale-up' | 'scale-down' | 'fade' | 'tilt-glow' | 'sheen' | 'none';
+export type WidePaneAnimation = 'fade-in' | 'scale-up' | 'scale-down' | 'slide-up' | 'slide-side' | 'instant';
+export type LockScreenTheme = 'minimal' | 'cinema' | 'split' | 'vault-gold' | 'midnight-aurora' | 'paper-editorial';
 export type LibraryViewMode = 'grid' | 'physical' | 'list' | 'table' | 'shelf';
 export type HomeWidgetId =
   | 'continue'
@@ -592,10 +595,36 @@ export interface AppearanceSettings {
   backdropOpacity?: number; // 0-60 hero ambient intensity
   fontStyle: FontStyle;
   posterSize: PosterSize;
+  posterScalePct?: number; // Custom zoom percentage (25% up to 50000% = 500x)
   textScale?: TextScale;
+  textSizePx?: number; // Custom root font size in px (10..36)
+  customTextColor?: string; // Hex override for primary text
+  customMutedColor?: string; // Hex override for secondary/muted text
+  customHighlightColor?: string; // Hex override for selection/highlight rings
+  customBgColor?: string; // Hex override for page background
+  customSurfaceColor?: string; // Hex override for cards/panels
+  customFontDisplay?: string; // Custom CSS font-family for headings
+  customFontBody?: string; // Custom CSS font-family for body text
   displayScale?: DisplayScale;
   posterLayout?: PosterLayoutStyle;
   hoverStyle?: CardHoverStyle;
+  hoverMotion?: HoverMotionType;
+  hoverPaneAnim?: WidePaneAnimation;
+  hoverFadeOut?: boolean;
+  hoverDelayMs?: number; // 0..1500 ms before floating pane opens
+  hoverPaneOpacity?: number; // 50..100% opacity of floating wide pane
+  trailerSizePx?: number; // 260..960 px width of floating trailer/preview pane
+  lockScreenTheme?: LockScreenTheme;
+  appName?: string; // Rebrand app name globally (header, sidebar, login, title)
+  conceptLabels?: Partial<Record<PageId, string>>; // Rename any menu page label
+  conceptTaglines?: {
+    shelves?: string;
+    eras?: string;
+    library?: string;
+    explore?: string;
+  };
+  hiddenNavItems?: PageId[]; // Hide specific menu items from sidebar/topbar
+  navOrder?: PageId[]; // Custom menu item ordering
   posterFit?: 'natural' | 'uniform';
   reducedMotion: boolean;
   couchMode?: boolean;
@@ -614,6 +643,10 @@ export interface AppearanceSettings {
   autoBackupInterval?: AutoBackupInterval;
   autoBackupDownload?: boolean;
   lastAutoBackupAt?: string;
+  autoUpdateEnabled?: boolean;
+  autoUpdateInterval?: 'startup' | 'hourly' | 'daily' | 'weekly';
+  autoUpdateApply?: 'notify' | 'auto-reload';
+  lastUpdateCheckAt?: string;
 }
 
 export interface VastboundState {

@@ -74,7 +74,10 @@ function writeLocalVaultRegistry(profiles: VaultProfile[]): void {
 
 export async function listVaultProfiles(): Promise<VaultProfile[]> {
   try {
-    const res = await fetch('/api/vaults');
+    const res = await fetch('/api/vaults', {
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'vastbound' },
+    });
     if (res.ok) {
       const json = await res.json();
       if (Array.isArray(json?.vaults) && json.vaults.length > 0) {
@@ -105,7 +108,8 @@ export async function createVaultProfile(params: {
   try {
     const res = await fetch('/api/vaults', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'vastbound' },
       body: JSON.stringify({
         name: params.name,
         subtitle: params.subtitle || '',
@@ -155,7 +159,8 @@ export async function updateVaultProfile(
   try {
     await fetch(`/api/vaults/${encodeURIComponent(vaultId)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'vastbound' },
       body: JSON.stringify(patch),
     });
   } catch {
@@ -179,7 +184,11 @@ export async function updateVaultProfile(
 export async function deleteVaultProfile(vaultId: string): Promise<VaultProfile[]> {
   if (vaultId === 'main') return listVaultProfiles();
   try {
-    await fetch(`/api/vaults/${encodeURIComponent(vaultId)}`, { method: 'DELETE' });
+    await fetch(`/api/vaults/${encodeURIComponent(vaultId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'vastbound' },
+    });
   } catch {
     // offline fallback
   }
@@ -441,7 +450,10 @@ export async function loadInitialState(vaultId = getActiveVaultId()): Promise<{
 }> {
   const query = vaultId === 'main' ? '' : `?vaultId=${encodeURIComponent(vaultId)}`;
   const [serverRes, idbState, lsState] = await Promise.all([
-    fetch(`/api/vault${query}`)
+    fetch(`/api/vault${query}`, {
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'vastbound' },
+    })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     readIndexedDB(vaultId),
@@ -479,7 +491,8 @@ export async function persistState(
     const query = vaultId === 'main' ? '' : `?vaultId=${encodeURIComponent(vaultId)}`;
     const res = await fetch(`/api/vault${query}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'vastbound' },
       body: JSON.stringify(state),
     });
     serverSynced = res.ok;

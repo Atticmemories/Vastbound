@@ -26,6 +26,12 @@ import { AddStatusMenu } from './AddStatusMenu';
 import { HoverPreviewCard } from './HoverPreviewCard';
 import { scoreSmartMatch } from '../lib/smartSearch';
 import { getPreferredArtwork, resolveBentoSlot, SQUARE_MEDIA_TYPES } from '../lib/artwork';
+import {
+  computeExplorerSelection,
+  isEditableTarget,
+  isSelectionModifierEvent,
+} from '../lib/multiSelect';
+import { computePosterCardMinWidthPx } from '../lib/themes';
 
 interface ExploreCatalogPageProps {
   mode: 'explore' | 'catalog';
@@ -226,10 +232,31 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
   const [expandedFrom, setExpandedFrom] = useState('');
   // Detected intrinsic image aspect ratios keyed by provider:id so bento cards never crop posters
   const [detectedRatios, setDetectedRatios] = useState<Record<string, number>>({});
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const anchorKeyRef = useRef<string | null>(null);
 
   // Layout & hover style are controlled centrally from Settings -> Appearance
   const posterLayout: PosterLayoutStyle = state.settings.posterLayout ?? 'adaptive-bento';
   const hoverStyle = state.settings.hoverStyle ?? 'spotlight';
+  const hoverConfig = useMemo(
+    () => ({
+      hoverMotion: state.settings.hoverMotion,
+      hoverPaneAnim: state.settings.hoverPaneAnim,
+      hoverFadeOut: state.settings.hoverFadeOut,
+      hoverDelayMs: state.settings.hoverDelayMs,
+      hoverPaneOpacity: state.settings.hoverPaneOpacity,
+      trailerSizePx: state.settings.trailerSizePx,
+    }),
+    [
+      state.settings.hoverMotion,
+      state.settings.hoverPaneAnim,
+      state.settings.hoverFadeOut,
+      state.settings.hoverDelayMs,
+      state.settings.hoverPaneOpacity,
+      state.settings.trailerSizePx,
+    ]
+  );
+  const customPosterMinW = computePosterCardMinWidthPx(state.settings);
   const layout =
     posterLayout === 'adaptive-bento'
       ? 'bento'
@@ -507,6 +534,74 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
     sortDir,
     submittedQuery,
   ]);
+
+  const orderedKeys = useMemo(
+    () => displayedResults.map((item) => `${item.provider}-${item.id}`),
+    [displayedResults]
+  );
+
+  const clearCatalogSelection = useCallback(() => {
+    setSelectedKeys(new Set());
+    anchorKeyRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    clearCatalogSelection();
+  }, [activeType, submittedQuery, clearCatalogSelection]);
+
+  const handleResultClick = useCallback(
+    (itemKey: string, item: CatalogResult, e: React.MouseEvent) => {
+      if (isSelectionModifierEvent(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedKeys((prev) => {
+          const result = computeExplorerSelection({
+            orderedIds: orderedKeys,
+            currentSelected: prev,
+            anchorId: anchorKeyRef.current,
+            clickedId: itemKey,
+            modifiers: { ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey },
+            mode: 'modifier',
+          });
+          anchorKeyRef.current = result.anchorId;
+          return result.selected;
+        });
+        return;
+      }
+      onInspectResult(item);
+    },
+    [orderedKeys, onInspectResult]
+  );
+
+  const handleBulkSaveSelected = useCallback(
+    (status: MediaStatus) => {
+      const toSave = displayedResults.filter((item) => {
+        const key = `${item.provider}-${item.id}`;
+        return selectedKeys.has(key) && !isOwned(item);
+      });
+      for (const item of toSave) {
+        onQuickSaveResult(item, status);
+      }
+      clearCatalogSelection();
+    },
+    [displayedResults, selectedKeys, isOwned, onQuickSaveResult, clearCatalogSelection]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        if (orderedKeys.length === 0) return;
+        e.preventDefault();
+        setSelectedKeys(new Set(orderedKeys));
+        anchorKeyRef.current = orderedKeys[0] || null;
+      } else if (e.key === 'Escape' && selectedKeys.size > 0) {
+        clearCatalogSelection();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [orderedKeys, selectedKeys.size, clearCatalogSelection]);
 
   const skeletonCount = loadingMore ? Math.min(batchLimit, 15) : batchLimit;
   const listSkeletonCount = loadingMore ? Math.min(batchRows * 2, 8) : Math.min(batchRows * 2, 10);
@@ -819,7 +914,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
         layout === 'bento' ? (
           <div
             className="grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4"
-            style={{ gap: 'var(--vb-grid-gap, 20px)' }}
+            style={{ gap: 'var(--vb-grid-gap, 26px)' }}
           >
             {Array.from({ length: Math.min(skeletonCount, 8) }).map((_, idx) => (
               <div key={`bs-${idx}`} className="col-span-1">
@@ -935,9 +1030,24 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           </div>
         </div>
       ) : layout === 'bento' ? (
+        <div className={customPosterMinW && customPosterMinW > 1200 ? 'overflow-x-auto pb-4' : ''}>
         <div
-          className="grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4"
-          style={{ gap: 'var(--vb-grid-gap, 20px)' }}
+          className={
+            customPosterMinW
+              ? 'grid grid-flow-dense items-start'
+              : 'grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4'
+          }
+          style={{
+            gap: 'var(--vb-grid-gap, 26px)',
+            ...(customPosterMinW
+              ? {
+                  gridTemplateColumns:
+                    customPosterMinW > 1200
+                      ? `${customPosterMinW}px`
+                      : `repeat(auto-fill, minmax(min(100%, ${customPosterMinW}px), 1fr))`,
+                }
+              : {}),
+          }}
         >
           {displayedResults.map((item, idx) => {
             const saved = isOwned(item);
@@ -989,17 +1099,24 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               />
             );
 
+            const selected = selectedKeys.has(itemKey);
+
             // Portrait card: full-bleed artwork with bottom scrim & hover/focus quick-add
             if (slot.orientation === 'portrait') {
               return (
                 <HoverPreviewCard
                   key={itemKey}
                   hoverStyle={hoverStyle}
+                  hoverConfig={hoverConfig}
                   reducedMotion={state.settings.reducedMotion}
                   data={hoverCardData}
                   onInspect={() => onInspectResult(item)}
                   actionSlot={hoverAction}
-                  className="vb-card-enter col-span-1 flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]"
+                  className={`vb-card-enter col-span-1 flex flex-col overflow-hidden border bg-[var(--vb-surface)] transition-shadow ${
+                    selected
+                      ? 'border-[var(--vb-highlight,var(--vb-accent))] ring-2 ring-[var(--vb-highlight,var(--vb-accent))] ring-offset-2 ring-offset-[var(--vb-bg)]'
+                      : 'border-[var(--vb-border)]'
+                  }`}
                   style={{
                     borderRadius: 'var(--vb-radius)',
                     ['--vb-delay' as string]: `${staggerMs}ms`,
@@ -1011,7 +1128,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => onInspectResult(item)}
+                      onClick={(e) => handleResultClick(itemKey, item, e)}
                       className="block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--vb-accent)]"
                     >
                       <PosterArt
@@ -1075,11 +1192,16 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               <HoverPreviewCard
                 key={itemKey}
                 hoverStyle={hoverStyle}
+                hoverConfig={hoverConfig}
                 reducedMotion={state.settings.reducedMotion}
                 data={hoverCardData}
                 onInspect={() => onInspectResult(item)}
                 actionSlot={hoverAction}
-                className={`vb-card-enter ${slot.colSpanClass} flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)]`}
+                className={`vb-card-enter ${slot.colSpanClass} flex flex-col overflow-hidden border bg-[var(--vb-surface)] transition-shadow ${
+                  selected
+                    ? 'border-[var(--vb-highlight,var(--vb-accent))] ring-2 ring-[var(--vb-highlight,var(--vb-accent))] ring-offset-2 ring-offset-[var(--vb-bg)]'
+                    : 'border-[var(--vb-border)]'
+                }`}
                 style={{
                   borderRadius: 'var(--vb-radius)',
                   ['--vb-delay' as string]: `${staggerMs}ms`,
@@ -1087,7 +1209,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               >
                 <button
                   type="button"
-                  onClick={() => onInspectResult(item)}
+                  onClick={(e) => handleResultClick(itemKey, item, e)}
                   className="relative block w-full overflow-hidden bg-[var(--vb-surface-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--vb-accent)]"
                   style={{ aspectRatio: slot.aspectRatio }}
                 >
@@ -1112,7 +1234,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                   <div className="min-w-0 space-y-1">
                     <button
                       type="button"
-                      onClick={() => onInspectResult(item)}
+                      onClick={(e) => handleResultClick(itemKey, item, e)}
                       className={`line-clamp-1 w-full text-left font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] ${
                         isLandscape ? 'font-display text-lg' : 'text-sm'
                       }`}
@@ -1169,6 +1291,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               </div>
             ))}
         </div>
+        </div>
       ) : layout === 'grid' ? (
         (() => {
           const isNatural = (state.settings.posterFit ?? 'natural') === 'natural';
@@ -1198,15 +1321,35 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
               ? 'aspect-[460/215]'
               : 'aspect-[2/3]';
           return (
-            <div className={containerCls} style={{ gap: 'var(--vb-grid-gap, 16px)' }}>
+            <div className={customPosterMinW && customPosterMinW > 1200 ? 'overflow-x-auto pb-4' : ''}>
+            <div
+              className={customPosterMinW ? `grid ${isNatural ? 'items-start' : ''}` : containerCls}
+              style={{
+                gap: 'var(--vb-grid-gap, 26px)',
+                ...(customPosterMinW
+                  ? {
+                      gridTemplateColumns:
+                        customPosterMinW > 1200
+                          ? `${customPosterMinW}px`
+                          : `repeat(auto-fill, minmax(min(100%, ${customPosterMinW}px), 1fr))`,
+                    }
+                  : {}),
+              }}
+            >
               {displayedResults.map((item, idx) => {
+                const itemKey = `${item.provider}-${item.id}`;
+                const selected = selectedKeys.has(itemKey);
                 const saved = isOwned(item);
                 const scoreText = formatScore(item.score);
                 const staggerMs = Math.min(idx % (gameWide ? 6 : 12), 10) * 30;
                 return (
                   <article
-                    key={`${item.provider}-${item.id}`}
-                    className="vb-card-enter group flex flex-col overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] transition-[transform,border-color,box-shadow] duration-250 hover:-translate-y-1 hover:border-[var(--vb-border-strong)] hover:shadow-xl"
+                    key={itemKey}
+                    className={`vb-card-enter group flex flex-col overflow-hidden border bg-[var(--vb-surface)] transition-[transform,border-color,box-shadow] duration-250 hover:-translate-y-1 hover:shadow-xl ${
+                      selected
+                        ? 'border-[var(--vb-accent)] ring-2 ring-[var(--vb-accent)] ring-offset-2 ring-offset-[var(--vb-bg)]'
+                        : 'border-[var(--vb-border)] hover:border-[var(--vb-border-strong)]'
+                    }`}
                     style={{
                       borderRadius: 'var(--vb-radius)',
                       ['--vb-delay' as string]: `${staggerMs}ms`,
@@ -1214,7 +1357,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => onInspectResult(item)}
+                      onClick={(e) => handleResultClick(itemKey, item, e)}
                       className="relative block w-full text-left overflow-hidden"
                     >
                       <PosterArt
@@ -1242,7 +1385,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 <div className="flex flex-1 flex-col gap-1.5 p-3.5">
                   <button
                     type="button"
-                    onClick={() => onInspectResult(item)}
+                    onClick={(e) => handleResultClick(itemKey, item, e)}
                     className="line-clamp-2 text-left text-sm font-semibold leading-snug text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
                   >
                     {item.title}
@@ -1280,6 +1423,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                   />
                 ))}
             </div>
+            </div>
           );
         })()
       ) : layout === 'list' ? (
@@ -1288,16 +1432,23 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
           style={{ borderRadius: 'var(--vb-radius)' }}
         >
           {displayedResults.map((item, idx) => {
+            const itemKey = `${item.provider}-${item.id}`;
+            const selected = selectedKeys.has(itemKey);
             const saved = isOwned(item);
             const scoreText = formatScore(item.score);
             return (
               <article
-                key={`${item.provider}-${item.id}`}
-                className="vb-card-enter group flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-5 hover:bg-[var(--vb-surface-2)]/40 transition-colors"
+                key={itemKey}
+                onClick={(e) => {
+                  if (isSelectionModifierEvent(e)) handleResultClick(itemKey, item, e);
+                }}
+                className={`vb-card-enter group flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-5 transition-colors ${
+                  selected ? 'bg-[var(--vb-accent-soft)] ring-1 ring-inset ring-[var(--vb-accent)]' : 'hover:bg-[var(--vb-surface-2)]/40'
+                }`}
                 style={{ ['--vb-delay' as string]: `${Math.min(idx % 12, 10) * 28}ms` }}
               >
                 <div className="flex items-start gap-4 min-w-0 flex-1">
-                  <button type="button" onClick={() => onInspectResult(item)} className="shrink-0">
+                  <button type="button" onClick={(e) => handleResultClick(itemKey, item, e)} className="shrink-0">
                     <PosterArt
                       src={item.poster}
                       fallbackSrc={item.banner}
@@ -1318,7 +1469,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() => onInspectResult(item)}
+                        onClick={(e) => handleResultClick(itemKey, item, e)}
                         className="font-display text-left text-lg font-semibold leading-tight text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
                       >
                         {item.title}
@@ -1452,12 +1603,19 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
             </thead>
             <tbody className="divide-y divide-[var(--vb-border)]">
               {displayedResults.map((item, idx) => {
+                const itemKey = `${item.provider}-${item.id}`;
+                const selected = selectedKeys.has(itemKey);
                 const saved = isOwned(item);
                 const scoreText = formatScore(item.score);
                 return (
                   <tr
-                    key={`${item.provider}-${item.id}`}
-                    className="hover:bg-[var(--vb-surface-2)]/60 transition-colors"
+                    key={itemKey}
+                    onClick={(e) => {
+                      if (isSelectionModifierEvent(e)) handleResultClick(itemKey, item, e);
+                    }}
+                    className={`transition-colors ${
+                      selected ? 'bg-[var(--vb-accent-soft)]' : 'hover:bg-[var(--vb-surface-2)]/60'
+                    }`}
                   >
                     <td className="py-2.5 pl-4 pr-2 font-mono-num text-xs text-[var(--vb-muted)]">
                       {idx + 1}
@@ -1465,7 +1623,7 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                     <td className="py-2.5 px-3">
                       <button
                         type="button"
-                        onClick={() => onInspectResult(item)}
+                        onClick={(e) => handleResultClick(itemKey, item, e)}
                         className="flex items-center gap-3 text-left group min-w-[200px]"
                       >
                         <PosterArt
@@ -1563,6 +1721,39 @@ export const ExploreCatalogPage: React.FC<ExploreCatalogPageProps> = ({
                 : `Loaded ${displayedResults.length} entries across ${sources.length || 1} sources.`}
             </p>
           )}
+        </div>
+      )}
+      {/* Floating Multi-Select Bulk Add Bar (Windows Explorer Ctrl/Shift selection) */}
+      {selectedKeys.size > 0 && (
+        <div
+          className="fixed bottom-6 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-3 border border-[var(--vb-accent)] bg-[var(--vb-surface)]/95 px-5 py-3 text-xs shadow-2xl backdrop-blur-md"
+          style={{ borderRadius: '14px' }}
+          role="region"
+          aria-label="Bulk selection actions"
+        >
+          <span className="font-mono-num font-semibold text-[var(--vb-text)] whitespace-nowrap">
+            {selectedKeys.size} selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {(['Planning', 'Backlog', 'In progress', 'Completed'] as MediaStatus[]).map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => handleBulkSaveSelected(status)}
+                className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-accent)] transition-colors whitespace-nowrap"
+                style={{ borderRadius: '8px' }}
+              >
+                + {status}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={clearCatalogSelection}
+              className="px-2.5 py-1.5 text-xs text-[var(--vb-muted)] hover:text-[var(--vb-text)] whitespace-nowrap"
+            >
+              Clear
+            </button>
+          </div>
         </div>
       )}
     </div>

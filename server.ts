@@ -1,11 +1,15 @@
+import { execFile } from 'child_process';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { promisify } from 'util';
 import { createServer as createViteServer } from 'vite';
 import { expandSearchQuery, scoreSmartMatch } from './src/lib/smartSearch.ts';
+
+const execFileAsync = promisify(execFile);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3877,15 +3881,707 @@ function writeServerVault(payload: unknown, vaultId = 'main'): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Local Account Auth & 48-Hour Sliding Session Security
+// ---------------------------------------------------------------------------
+const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+const SESSION_COOKIE_NAME = 'vb_session';
+const SESSION_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours after last visit/activity
+const SESSION_TTL_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
+const SESSION_TOUCH_DEBOUNCE_MS = 5 * 60 * 1000;
+const AUTH_MAX_ATTEMPTS = 10;
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const MAX_ACTIVE_SESSIONS = 12;
+
+interface AuthSessionRecord {
+  tokenHash: string;
+  createdAt: string;
+  lastActiveAt: string;
+  userAgent: string;
+}
+
+interface AuthStore {
+  username: string;
+  salt: string;
+  passwordHash: string;
+  sessions: AuthSessionRecord[];
+  updatedAt: string;
+}
+
+const authRateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function pruneAuthRateBuckets(): void {
+  const now = Date.now();
+  for (const [k, v] of authRateBuckets.entries()) {
+    if (now > v.resetAt) authRateBuckets.delete(k);
+  }
+}
+
+setInterval(pruneAuthRateBuckets, 1000 * 60 * 10).unref?.();
+
+function getClientIp(req: express.Request): string {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.socket.remoteAddress || 'unknown';
+}
+
+function checkAuthRateLimit(req: express.Request, res: express.Response): boolean {
+  const key = getClientIp(req);
+  const now = Date.now();
+  let bucket = authRateBuckets.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + AUTH_WINDOW_MS };
+    authRateBuckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count > AUTH_MAX_ATTEMPTS) {
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    res.status(429).json({ error: 'Too many sign-in attempts. Please wait a few minutes and try again.' });
+    return false;
+  }
+  return true;
+}
+
+function clearAuthRateLimit(req: express.Request): void {
+  authRateBuckets.delete(getClientIp(req));
+}
+
+function hashPassword(password: string, saltHex?: string): { salt: string; hash: string } {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 });
+  return { salt, hash: derived.toString('hex') };
+}
+
+function verifyPassword(password: string, saltHex: string, storedHashHex: string): boolean {
+  try {
+    const derived = crypto.scryptSync(password, saltHex, 64, { N: 16384, r: 8, p: 1 });
+    const stored = Buffer.from(storedHashHex, 'hex');
+    if (derived.length !== stored.length) return false;
+    return crypto.timingSafeEqual(derived, stored);
+  } catch {
+    return false;
+  }
+}
+
+function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+function readAuthStore(): AuthStore | null {
+  try {
+    if (!fs.existsSync(AUTH_FILE)) return null;
+    const raw = fs.readFileSync(AUTH_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed.username !== 'string' ||
+      typeof parsed.salt !== 'string' ||
+      typeof parsed.passwordHash !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      username: parsed.username,
+      salt: parsed.salt,
+      passwordHash: parsed.passwordHash,
+      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+      updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeAuthStore(store: AuthStore): void {
+  ensureDataDir();
+  const tempFile = `${AUTH_FILE}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tempFile, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tempFile, AUTH_FILE);
+  try {
+    fs.chmodSync(AUTH_FILE, 0o600);
+  } catch {
+    // ignore on platforms without POSIX chmod
+  }
+}
+
+function deleteAuthStore(): void {
+  if (fs.existsSync(AUTH_FILE)) {
+    fs.unlinkSync(AUTH_FILE);
+  }
+}
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function isHttpsRequest(req: express.Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (req.secure) return true;
+  const origin = String(req.headers.origin || '').toLowerCase();
+  return origin.startsWith('https://');
+}
+
+function setSessionCookie(req: express.Request, res: express.Response, rawToken: string): void {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${SESSION_TTL_SECONDS}`,
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: express.Request, res: express.Response): void {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function isSafeCsrfRequest(req: express.Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  if (String(req.headers['x-requested-with'] || '').toLowerCase() === 'vastbound') return true;
+  const origin = String(req.headers.origin || '').trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  if (origin && host) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (originHost === host) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function pruneExpiredSessions(store: AuthStore): boolean {
+  const now = Date.now();
+  const before = store.sessions.length;
+  store.sessions = store.sessions.filter((s) => {
+    const lastMs = Date.parse(s.lastActiveAt);
+    return Number.isFinite(lastMs) && now - lastMs < SESSION_TTL_MS;
+  });
+  return store.sessions.length !== before;
+}
+
+function getAuthenticatedSession(
+  req: express.Request,
+  res: express.Response,
+  options?: { touch?: boolean }
+): { store: AuthStore; session: AuthSessionRecord } | null {
+  const store = readAuthStore();
+  if (!store) return null;
+  const pruned = pruneExpiredSessions(store);
+  const cookies = parseCookies(req.headers.cookie);
+  const rawToken = cookies[SESSION_COOKIE_NAME];
+  if (!rawToken || rawToken.length < 20) {
+    if (pruned) writeAuthStore(store);
+    return null;
+  }
+  const tokenHash = hashSessionToken(rawToken);
+  const session = store.sessions.find((s) => {
+    const a = Buffer.from(s.tokenHash, 'hex');
+    const b = Buffer.from(tokenHash, 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  });
+  if (!session) {
+    if (pruned) writeAuthStore(store);
+    return null;
+  }
+
+  const now = Date.now();
+  const lastMs = Date.parse(session.lastActiveAt);
+  if (!Number.isFinite(lastMs) || now - lastMs >= SESSION_TTL_MS) {
+    store.sessions = store.sessions.filter((s) => s !== session);
+    writeAuthStore(store);
+    clearSessionCookie(req, res);
+    return null;
+  }
+
+  if (options?.touch !== false && now - lastMs > SESSION_TOUCH_DEBOUNCE_MS) {
+    session.lastActiveAt = new Date(now).toISOString();
+    store.updatedAt = session.lastActiveAt;
+    writeAuthStore(store);
+    setSessionCookie(req, res, rawToken);
+  } else if (pruned) {
+    writeAuthStore(store);
+  }
+
+  return { store, session };
+}
+
+function buildAuthStatusPayload(req: express.Request, res: express.Response) {
+  const store = readAuthStore();
+  if (!store) {
+    return {
+      configured: false,
+      authenticated: false,
+      username: null,
+      expiresAt: null,
+      lastActiveAt: null,
+      activeSessionCount: 0,
+      sessionTtlHours: 48,
+    };
+  }
+  const auth = getAuthenticatedSession(req, res, { touch: true });
+  if (!auth) {
+    return {
+      configured: true,
+      authenticated: false,
+      username: null,
+      expiresAt: null,
+      lastActiveAt: null,
+      activeSessionCount: 0,
+      sessionTtlHours: 48,
+    };
+  }
+  const lastMs = Date.parse(auth.session.lastActiveAt);
+  return {
+    configured: true,
+    authenticated: true,
+    username: auth.store.username,
+    lastActiveAt: auth.session.lastActiveAt,
+    expiresAt: new Date(lastMs + SESSION_TTL_MS).toISOString(),
+    activeSessionCount: auth.store.sessions.length,
+    sessionTtlHours: 48,
+  };
+}
+
+function issueNewSession(req: express.Request, res: express.Response, store: AuthStore): AuthSessionRecord {
+  pruneExpiredSessions(store);
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const nowIso = new Date().toISOString();
+  const session: AuthSessionRecord = {
+    tokenHash: hashSessionToken(rawToken),
+    createdAt: nowIso,
+    lastActiveAt: nowIso,
+    userAgent: String(req.headers['user-agent'] || '').slice(0, 120),
+  };
+  store.sessions.push(session);
+  if (store.sessions.length > MAX_ACTIVE_SESSIONS) {
+    store.sessions = store.sessions.slice(-MAX_ACTIVE_SESSIONS);
+  }
+  store.updatedAt = nowIso;
+  writeAuthStore(store);
+  setSessionCookie(req, res, rawToken);
+  return session;
+}
+
+function validateUsernamePassword(rawUser: unknown, rawPass: unknown): { username?: string; password?: string; error?: string } {
+  const username = String(rawUser ?? '').trim();
+  const password = String(rawPass ?? '');
+  if (username.length < 3 || username.length > 40) {
+    return { error: 'Username must be between 3 and 40 characters.' };
+  }
+  if (!/^[a-zA-Z0-9._-]+$/.test(username)) {
+    return { error: 'Username may only use letters, numbers, dots, underscores, and hyphens.' };
+  }
+  if (password.length < 8 || password.length > 128) {
+    return { error: 'Password must be between 8 and 128 characters.' };
+  }
+  return { username, password };
+}
+
+function requireAuthWhenConfigured(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  const store = readAuthStore();
+  if (!store) {
+    next();
+    return;
+  }
+  if (!isSafeCsrfRequest(req)) {
+    res.status(403).json({ error: 'Cross-site request rejected.' });
+    return;
+  }
+  const auth = getAuthenticatedSession(req, res, { touch: true });
+  if (!auth) {
+    res.status(401).json({ error: 'Sign in required. Your session may have expired after 48 hours of inactivity.' });
+    return;
+  }
+  next();
+}
+
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'vastbound', vaultExists: fs.existsSync(VAULT_FILE) });
   });
 
-  // Multi-Vault Profiles Registry (zero-login household / mood vaults)
+  // Real App Version & Safe Update Endpoints
+  const readAppPackageMeta = () => {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
+      return {
+        name: String(pkg?.name || 'vastbound'),
+        version: String(pkg?.version || '1.0.0'),
+      };
+    } catch {
+      return { name: 'vastbound', version: '1.0.0' };
+    }
+  };
+
+  app.get('/api/system/version', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const pkg = readAppPackageMeta();
+    let commit = '';
+    let branch = '';
+    try {
+      const [{ stdout: sha }, { stdout: br }] = await Promise.all([
+        execFileAsync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, timeout: 2500 }),
+        execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: __dirname, timeout: 2500 }),
+      ]);
+      commit = sha.trim();
+      branch = br.trim();
+    } catch {
+      // Container build without .git directory
+    }
+    res.json({
+      name: pkg.name,
+      version: pkg.version,
+      commit: commit || null,
+      branch: branch || null,
+      serverStartedAt: new Date(Date.now() - Math.floor(process.uptime() * 1000)).toISOString(),
+    });
+  });
+
+  app.post('/api/system/check-update', requireAuthWhenConfigured, async (_req, res) => {
+    const pkg = readAppPackageMeta();
+    const checkedAt = new Date().toISOString();
+    let updateAvailable = false;
+    let remoteCommit: string | null = null;
+    let localCommit: string | null = null;
+    let behindCount = 0;
+    let source: 'git' | 'service-worker' = 'service-worker';
+    let message = 'App is up to date. Browser assets and service worker checked.';
+
+    try {
+      const { stdout: sha } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
+        cwd: __dirname,
+        timeout: 2500,
+      });
+      localCommit = sha.trim();
+      const { stdout: br } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+        cwd: __dirname,
+        timeout: 2500,
+      });
+      const branch = br.trim();
+      if (branch && branch !== 'HEAD') {
+        await execFileAsync('git', ['fetch', '--quiet', 'origin', branch], {
+          cwd: __dirname,
+          timeout: 6000,
+        });
+        const { stdout: rSha } = await execFileAsync('git', ['rev-parse', '--short', `origin/${branch}`], {
+          cwd: __dirname,
+          timeout: 2500,
+        });
+        remoteCommit = rSha.trim();
+        const { stdout: cnt } = await execFileAsync('git', ['rev-list', '--count', `HEAD..origin/${branch}`], {
+          cwd: __dirname,
+          timeout: 2500,
+        });
+        behindCount = Number(cnt.trim()) || 0;
+        updateAvailable = behindCount > 0;
+        source = 'git';
+        message = updateAvailable
+          ? `${behindCount} newer update${behindCount === 1 ? '' : 's'} available on origin/${branch}.`
+          : `Up to date with origin/${branch} (${localCommit}).`;
+      }
+    } catch {
+      // No git remote reachable or containerized environment — browser SW handles client updates cleanly.
+    }
+
+    res.json({
+      ok: true,
+      version: pkg.version,
+      checkedAt,
+      source,
+      localCommit,
+      remoteCommit,
+      behindCount,
+      updateAvailable,
+      message,
+    });
+  });
+
+  app.post('/api/system/apply-update', requireAuthWhenConfigured, (_req, res) => {
+    const pruned = pruneExpiredCache();
+    catalogCache.clear();
+    res.json({
+      ok: true,
+      clearedCacheEntries: pruned,
+      reloadRecommended: true,
+      appliedAt: new Date().toISOString(),
+      message: 'Server cache refreshed. Reloading client to load the latest version.',
+    });
+  });
+
+  // Account Auth & 48-hour Sliding Sessions
+  app.get('/api/auth/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildAuthStatusPayload(req, res));
+  });
+
+  app.post('/api/auth/setup', (req, res) => {
+    if (!isSafeCsrfRequest(req)) {
+      res.status(403).json({ error: 'Cross-site request rejected.' });
+      return;
+    }
+    if (!checkAuthRateLimit(req, res)) return;
+    if (readAuthStore()) {
+      res.status(409).json({ error: 'An account is already configured. Sign in to change it.' });
+      return;
+    }
+    const { username, password, error } = validateUsernamePassword(req.body?.username, req.body?.password);
+    if (error || !username || !password) {
+      res.status(400).json({ error: error || 'Invalid credentials.' });
+      return;
+    }
+    const { salt, hash } = hashPassword(password);
+    const store: AuthStore = {
+      username,
+      salt,
+      passwordHash: hash,
+      sessions: [],
+      updatedAt: new Date().toISOString(),
+    };
+    const session = issueNewSession(req, res, store);
+    clearAuthRateLimit(req);
+    const lastMs = Date.parse(session.lastActiveAt);
+    res.status(201).json({
+      configured: true,
+      authenticated: true,
+      username: store.username,
+      lastActiveAt: session.lastActiveAt,
+      expiresAt: new Date(lastMs + SESSION_TTL_MS).toISOString(),
+      activeSessionCount: store.sessions.length,
+      sessionTtlHours: 48,
+    });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    if (!isSafeCsrfRequest(req)) {
+      res.status(403).json({ error: 'Cross-site request rejected.' });
+      return;
+    }
+    if (!checkAuthRateLimit(req, res)) return;
+    const store = readAuthStore();
+    if (!store) {
+      res.status(400).json({ error: 'No account is configured yet.' });
+      return;
+    }
+    const rawUser = String(req.body?.username ?? '').trim();
+    const rawPass = String(req.body?.password ?? '');
+    const userMatch = rawUser.toLowerCase() === store.username.toLowerCase();
+    const passMatch = verifyPassword(rawPass, store.salt, store.passwordHash);
+    if (!userMatch || !passMatch) {
+      res.status(401).json({ error: 'Incorrect username or password.' });
+      return;
+    }
+    const session = issueNewSession(req, res, store);
+    clearAuthRateLimit(req);
+    const lastMs = Date.parse(session.lastActiveAt);
+    res.json({
+      configured: true,
+      authenticated: true,
+      username: store.username,
+      lastActiveAt: session.lastActiveAt,
+      expiresAt: new Date(lastMs + SESSION_TTL_MS).toISOString(),
+      activeSessionCount: store.sessions.length,
+      sessionTtlHours: 48,
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    if (!isSafeCsrfRequest(req)) {
+      res.status(403).json({ error: 'Cross-site request rejected.' });
+      return;
+    }
+    const store = readAuthStore();
+    if (store) {
+      const cookies = parseCookies(req.headers.cookie);
+      const rawToken = cookies[SESSION_COOKIE_NAME];
+      if (rawToken) {
+        const tokenHash = hashSessionToken(rawToken);
+        store.sessions = store.sessions.filter((s) => s.tokenHash !== tokenHash);
+        store.updatedAt = new Date().toISOString();
+        writeAuthStore(store);
+      }
+    }
+    clearSessionCookie(req, res);
+    res.json({
+      configured: Boolean(store),
+      authenticated: false,
+      username: null,
+      expiresAt: null,
+      lastActiveAt: null,
+      activeSessionCount: 0,
+      sessionTtlHours: 48,
+    });
+  });
+
+  app.post('/api/auth/logout-all', (req, res) => {
+    if (!isSafeCsrfRequest(req)) {
+      res.status(403).json({ error: 'Cross-site request rejected.' });
+      return;
+    }
+    const auth = getAuthenticatedSession(req, res, { touch: false });
+    if (!auth) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    auth.store.sessions = [];
+    auth.store.updatedAt = new Date().toISOString();
+    writeAuthStore(auth.store);
+    clearSessionCookie(req, res);
+    res.json({
+      configured: true,
+      authenticated: false,
+      username: null,
+      expiresAt: null,
+      lastActiveAt: null,
+      activeSessionCount: 0,
+      sessionTtlHours: 48,
+    });
+  });
+
+  app.post('/api/auth/update', (req, res) => {
+    if (!isSafeCsrfRequest(req)) {
+      res.status(403).json({ error: 'Cross-site request rejected.' });
+      return;
+    }
+    if (!checkAuthRateLimit(req, res)) return;
+    const auth = getAuthenticatedSession(req, res, { touch: false });
+    if (!auth) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const currentPassword = String(req.body?.currentPassword ?? '');
+    if (!verifyPassword(currentPassword, auth.store.salt, auth.store.passwordHash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+
+    const nextUsernameRaw = req.body?.newUsername;
+    const nextPasswordRaw = req.body?.newPassword;
+    let nextUsername = auth.store.username;
+    let nextPassword = '';
+
+    if (typeof nextUsernameRaw === 'string' && nextUsernameRaw.trim()) {
+      const cleaned = nextUsernameRaw.trim();
+      if (cleaned.length < 3 || cleaned.length > 40 || !/^[a-zA-Z0-9._-]+$/.test(cleaned)) {
+        res.status(400).json({ error: 'Username must be 3–40 chars (letters, numbers, dots, underscores, hyphens).' });
+        return;
+      }
+      nextUsername = cleaned;
+    }
+
+    if (typeof nextPasswordRaw === 'string' && nextPasswordRaw.length > 0) {
+      if (nextPasswordRaw.length < 8 || nextPasswordRaw.length > 128) {
+        res.status(400).json({ error: 'New password must be between 8 and 128 characters.' });
+        return;
+      }
+      nextPassword = nextPasswordRaw;
+    }
+
+    auth.store.username = nextUsername;
+    if (nextPassword) {
+      const { salt, hash } = hashPassword(nextPassword);
+      auth.store.salt = salt;
+      auth.store.passwordHash = hash;
+      // Rotate sessions when password changes so old stolen sessions are invalidated
+      auth.store.sessions = [];
+    }
+    const session = nextPassword ? issueNewSession(req, res, auth.store) : auth.session;
+    if (!nextPassword) {
+      session.lastActiveAt = new Date().toISOString();
+      auth.store.updatedAt = session.lastActiveAt;
+      writeAuthStore(auth.store);
+    }
+    clearAuthRateLimit(req);
+    const lastMs = Date.parse(session.lastActiveAt);
+    res.json({
+      configured: true,
+      authenticated: true,
+      username: auth.store.username,
+      lastActiveAt: session.lastActiveAt,
+      expiresAt: new Date(lastMs + SESSION_TTL_MS).toISOString(),
+      activeSessionCount: auth.store.sessions.length,
+      sessionTtlHours: 48,
+    });
+  });
+
+  app.post('/api/auth/disable', (req, res) => {
+    if (!isSafeCsrfRequest(req)) {
+      res.status(403).json({ error: 'Cross-site request rejected.' });
+      return;
+    }
+    if (!checkAuthRateLimit(req, res)) return;
+    const auth = getAuthenticatedSession(req, res, { touch: false });
+    if (!auth) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const currentPassword = String(req.body?.currentPassword ?? '');
+    if (!verifyPassword(currentPassword, auth.store.salt, auth.store.passwordHash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    deleteAuthStore();
+    clearSessionCookie(req, res);
+    clearAuthRateLimit(req);
+    res.json({
+      configured: false,
+      authenticated: false,
+      username: null,
+      expiresAt: null,
+      lastActiveAt: null,
+      activeSessionCount: 0,
+      sessionTtlHours: 48,
+    });
+  });
+
+  // Protect personal vault endpoints whenever an account lock is configured
+  app.use('/api/vault', requireAuthWhenConfigured);
+  app.use('/api/vaults', requireAuthWhenConfigured);
+
+  // Multi-Vault Profiles Registry
   app.get('/api/vaults', (_req, res) => {
     const profiles = readVaultRegistry().map((p) => {
       const data: any = readServerVault(p.id);

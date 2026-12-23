@@ -243,16 +243,52 @@ button.bg-\[var\(--vb-accent\)\]:not(:disabled):hover {
   box-shadow: 0 4px 16px -4px color-mix(in srgb, var(--vb-accent) 45%, transparent);
 }
 
+::selection {
+  background: var(--vb-highlight-soft, rgba(217, 164, 65, 0.25));
+  color: var(--vb-text);
+}
+
 .vb-card-hover {
   transition:
     transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 160ms ease,
-    box-shadow 180ms ease;
+    box-shadow 180ms ease,
+    opacity 180ms ease;
 }
 
 .vb-card-hover:hover {
   transform: translateY(-3px);
   box-shadow: 0 14px 28px -12px rgba(0, 0, 0, 0.55);
+}
+
+/* Custom Hover Motion Modes */
+.vb-motion-lift:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 16px 30px -14px rgba(0, 0, 0, 0.6);
+}
+.vb-motion-scale-up:hover {
+  transform: scale(1.045);
+  z-index: 12;
+  box-shadow: 0 20px 38px -16px rgba(0, 0, 0, 0.68);
+}
+.vb-motion-scale-down:hover {
+  transform: scale(0.965);
+  border-color: var(--vb-accent);
+}
+.vb-motion-fade:hover {
+  opacity: 0.78;
+  border-color: var(--vb-accent);
+}
+.vb-motion-tilt-glow:hover {
+  transform: translateY(-4px) rotate(-0.8deg) scale(1.015);
+  border-color: var(--vb-accent);
+  box-shadow:
+    0 18px 34px -14px rgba(0, 0, 0, 0.65),
+    0 0 0 1px var(--vb-highlight, var(--vb-accent)),
+    0 0 24px -8px color-mix(in srgb, var(--vb-highlight, var(--vb-accent)) 55%, transparent);
+}
+.vb-motion-none:hover {
+  transform: none;
 }
 
 /* Natural Hover Modes (Zero Forced Image Zoom) */
@@ -282,7 +318,8 @@ button.bg-\[var\(--vb-accent\)\]:not(:disabled):hover {
   transition:
     transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 220ms ease,
-    box-shadow 260ms ease;
+    box-shadow 260ms ease,
+    opacity 200ms ease;
 }
 .vb-hover-sheen:hover {
   transform: translateY(-4px);
@@ -321,10 +358,41 @@ button.bg-\[var\(--vb-accent\)\]:not(:disabled):hover {
     transform: translateY(0) scale(1);
   }
 }
+@keyframes vb-pane-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes vb-pane-scale-up {
+  from { opacity: 0; transform: scale(0.84); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes vb-pane-scale-down {
+  from { opacity: 0; transform: scale(1.08); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes vb-pane-slide-up {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes vb-pane-slide-side {
+  from { opacity: 0; transform: translateX(28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes vb-pane-fade-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.96); }
+}
 
 .vb-preview-pane {
   animation: vb-preview-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+.vb-pane-fade-in { animation: vb-pane-fade-in 0.24s ease both; }
+.vb-pane-scale-up { animation: vb-pane-scale-up 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.vb-pane-scale-down { animation: vb-pane-scale-down 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.vb-pane-slide-up { animation: vb-pane-slide-up 0.26s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.vb-pane-slide-side { animation: vb-pane-slide-side 0.26s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.vb-pane-instant { animation: none; }
+.vb-pane-exit { animation: vb-pane-fade-out 0.16s ease forwards; pointer-events: none; }
 
 /* Hide scrollbars cleanly for Media Hub carousels */
 .no-scrollbar::-webkit-scrollbar {

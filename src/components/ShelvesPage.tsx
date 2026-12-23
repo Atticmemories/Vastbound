@@ -50,9 +50,12 @@ export const ShelvesPage: React.FC<ShelvesPageProps> = ({ state, onOpenWorld, on
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">My Shelves</h1>
+          <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">
+            {state.settings.conceptLabels?.shelves?.trim() || 'My Shelves'}
+          </h1>
           <p className="mt-1 text-sm text-[var(--vb-muted)]">
-            Curate personal collections freely—any world can live across multiple shelves at once.
+            {state.settings.conceptTaglines?.shelves?.trim() ||
+              'Curate personal collections freely—any world can live across multiple shelves at once.'}
           </p>
         </div>
         <p className="font-mono-num text-xs text-[var(--vb-muted)]">

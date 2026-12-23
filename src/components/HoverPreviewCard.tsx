@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Star, X } from 'lucide-react';
-import type { CardHoverStyle, MediaType } from '../types/vastbound';
+import type {
+  CardHoverStyle,
+  HoverMotionType,
+  MediaType,
+  WidePaneAnimation,
+} from '../types/vastbound';
 import { CinemaTrailerPlayer, TRAILER_SUPPORTED_TYPES, useTrailerLookup } from './CinemaTrailerPlayer';
 import { PosterArt } from './PosterArt';
 
@@ -22,9 +27,19 @@ export interface HoverPreviewData {
   badgeText?: string;
 }
 
+export interface HoverCustomConfig {
+  hoverMotion?: HoverMotionType;
+  hoverPaneAnim?: WidePaneAnimation;
+  hoverFadeOut?: boolean;
+  hoverDelayMs?: number;
+  hoverPaneOpacity?: number;
+  trailerSizePx?: number;
+}
+
 interface HoverPreviewCardProps {
   data: HoverPreviewData;
   hoverStyle: CardHoverStyle;
+  hoverConfig?: HoverCustomConfig;
   reducedMotion?: boolean;
   className?: string;
   style?: React.CSSProperties;
@@ -33,8 +48,6 @@ interface HoverPreviewCardProps {
   children: React.ReactNode;
 }
 
-// Lightweight global coordinator so only ONE preview pane is ever visible at a time
-// and moving seamlessly between posters swaps instantaneously without sticking.
 let activeCardKey: string | null = null;
 let lastClosedAt = 0;
 const previewListeners = new Set<(key: string | null) => void>();
@@ -54,9 +67,29 @@ function formatScoreText(score?: number | null): string | null {
   return score.toFixed(1);
 }
 
+const PANE_ANIM_CLASS: Record<WidePaneAnimation, string> = {
+  'fade-in': 'vb-pane-fade-in',
+  'scale-up': 'vb-pane-scale-up',
+  'scale-down': 'vb-pane-scale-down',
+  'slide-up': 'vb-pane-slide-up',
+  'slide-side': 'vb-pane-slide-side',
+  instant: 'vb-pane-instant',
+};
+
+const MOTION_CLASS: Record<HoverMotionType, string> = {
+  lift: 'vb-card-hover vb-motion-lift',
+  'scale-up': 'vb-card-hover vb-motion-scale-up',
+  'scale-down': 'vb-card-hover vb-motion-scale-down',
+  fade: 'vb-card-hover vb-motion-fade',
+  'tilt-glow': 'vb-card-hover vb-motion-tilt-glow',
+  sheen: 'vb-hover-sheen',
+  none: 'vb-hover-quiet vb-motion-none',
+};
+
 export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
   data,
   hoverStyle,
+  hoverConfig,
   reducedMotion = false,
   className = '',
   style,
@@ -68,16 +101,33 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
   const anchorRef = useRef<HTMLElement | null>(null);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
   const pointerInsideRef = useRef(false);
   const dismissedByUserRef = useRef(false);
   const scrollStartYRef = useRef(0);
   const [paneOpen, setPaneOpen] = useState(false);
+  const [exiting, setExiting] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [dockSide, setDockSide] = useState<'right' | 'left'>('right');
 
   const supportsTrailer = TRAILER_SUPPORTED_TYPES.has(data.type);
   const trailerModeActive = hoverStyle === 'trailer' && supportsTrailer;
   const floatingEnabled = !reducedMotion && (hoverStyle === 'spotlight' || hoverStyle === 'trailer');
+
+  const paneAnim: WidePaneAnimation = hoverConfig?.hoverPaneAnim || 'slide-up';
+  const fadeOutEnabled = hoverConfig?.hoverFadeOut !== false && !reducedMotion && paneAnim !== 'instant';
+  const configuredDelayMs =
+    typeof hoverConfig?.hoverDelayMs === 'number' && Number.isFinite(hoverConfig.hoverDelayMs)
+      ? Math.max(0, Math.min(1500, hoverConfig.hoverDelayMs))
+      : 180;
+  const paneOpacity =
+    typeof hoverConfig?.hoverPaneOpacity === 'number' && Number.isFinite(hoverConfig.hoverPaneOpacity)
+      ? Math.max(40, Math.min(100, hoverConfig.hoverPaneOpacity)) / 100
+      : 1;
+  const trailerWidthPx =
+    typeof hoverConfig?.trailerSizePx === 'number' && Number.isFinite(hoverConfig.trailerSizePx)
+      ? Math.max(260, Math.min(960, Math.round(hoverConfig.trailerSizePx)))
+      : 372;
 
   const { trailer, loading: trailerLoading } = useTrailerLookup(
     (paneOpen || hovered) && trailerModeActive,
@@ -100,11 +150,33 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
+    if (exitTimerRef.current) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+  };
+
+  const closePaneSmoothly = () => {
+    if (!paneOpen) return;
+    if (fadeOutEnabled) {
+      setExiting(true);
+      if (exitTimerRef.current) window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = window.setTimeout(() => {
+        setExiting(false);
+        setPaneOpen(false);
+        if (activeCardKey === cardKey) setGlobalActivePreview(null);
+      }, 150);
+    } else {
+      setExiting(false);
+      setPaneOpen(false);
+      if (activeCardKey === cardKey) setGlobalActivePreview(null);
+    }
   };
 
   const dismissImmediately = (userExplicit = false) => {
     clearTimers();
     if (userExplicit) dismissedByUserRef.current = true;
+    setExiting(false);
     setPaneOpen(false);
     if (activeCardKey === cardKey) setGlobalActivePreview(null);
   };
@@ -115,7 +187,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
     const rect = el.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const inBottomRight = rect.right > vw - 420 && rect.bottom > vh - 390;
+    const inBottomRight = rect.right > vw - (trailerWidthPx + 48) && rect.bottom > vh - 390;
     setDockSide(inBottomRight ? 'left' : 'right');
   };
 
@@ -125,12 +197,16 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
+    if (exitTimerRef.current) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+      setExiting(false);
+    }
     if (paneOpen && activeCardKey === cardKey) return;
     if (openTimerRef.current) return;
 
-    // Instant snappy transition when gliding from one poster to another; gentle pause on first hover
     const recentlyOpen = activeCardKey !== null || Date.now() - lastClosedAt < 500;
-    const delayMs = recentlyOpen ? 60 : 180;
+    const delayMs = recentlyOpen ? Math.min(configuredDelayMs, 60) : configuredDelayMs;
 
     openTimerRef.current = window.setTimeout(() => {
       openTimerRef.current = null;
@@ -138,6 +214,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
       scrollStartYRef.current = window.scrollY;
       chooseDockSide();
       setGlobalActivePreview(cardKey);
+      setExiting(false);
       setPaneOpen(true);
     }, delayMs);
   };
@@ -149,6 +226,7 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
           window.clearTimeout(openTimerRef.current);
           openTimerRef.current = null;
         }
+        setExiting(false);
         setPaneOpen(false);
       }
     };
@@ -161,7 +239,6 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardKey]);
 
-  // Dismiss only on real page scroll (>18px) or Escape/blur so micro-trackpad nudges never kill hover
   useEffect(() => {
     if (!paneOpen) return;
     const onScroll = (e: Event) => {
@@ -194,7 +271,6 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
     pointerInsideRef.current = true;
     dismissedByUserRef.current = false;
     setHovered(true);
-    // Warm up the wide banner immediately on hover so the preview pane opens crisp and instant
     if (data.banner && data.banner !== data.poster) {
       const preload = new Image();
       preload.referrerPolicy = 'no-referrer';
@@ -203,7 +279,6 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
     scheduleOpen();
   };
 
-  // Recover seamlessly if the user stopped scrolling with their cursor already resting over a poster
   const handlePointerMove = () => {
     if (!pointerInsideRef.current) pointerInsideRef.current = true;
     if (!paneOpen && !openTimerRef.current && !dismissedByUserRef.current) {
@@ -221,17 +296,20 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
     }
     if (!paneOpen) return;
     closeTimerRef.current = window.setTimeout(() => {
-      setPaneOpen(false);
-      if (activeCardKey === cardKey) setGlobalActivePreview(null);
+      closePaneSmoothly();
     }, 120);
   };
 
-  const hoverCls =
-    reducedMotion || hoverStyle === 'quiet'
-      ? 'vb-hover-quiet'
-      : hoverStyle === 'sheen'
-        ? 'vb-hover-sheen'
-        : 'vb-card-hover';
+  const effectiveMotion: HoverMotionType | null = hoverConfig?.hoverMotion || null;
+  const hoverCls = reducedMotion
+    ? 'vb-hover-quiet'
+    : effectiveMotion
+      ? MOTION_CLASS[effectiveMotion] || 'vb-card-hover'
+      : hoverStyle === 'quiet'
+        ? 'vb-hover-quiet'
+        : hoverStyle === 'sheen'
+          ? 'vb-hover-sheen'
+          : 'vb-card-hover';
 
   const artUrl = data.banner || data.poster || trailer?.posterUrl || '';
   const scoreText = formatScoreText(data.score);
@@ -253,9 +331,11 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="vb-preview-pane fixed bottom-4 z-50 max-h-[calc(100vh-32px)] w-[min(372px,calc(100vw-32px))] overflow-y-auto overflow-x-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-2xl"
+            className={`${exiting ? 'vb-pane-exit' : PANE_ANIM_CLASS[paneAnim] || 'vb-preview-pane'} fixed bottom-4 z-50 max-h-[calc(100vh-32px)] overflow-y-auto overflow-x-hidden border border-[var(--vb-border-strong)] bg-[var(--vb-surface)] shadow-2xl`}
             style={{
               [dockSide]: '16px',
+              width: `min(${trailerWidthPx}px, calc(100vw - 32px))`,
+              opacity: exiting ? undefined : paneOpacity,
               borderRadius: 'calc(var(--vb-radius) + 2px)',
             }}
             onPointerEnter={() => {
@@ -263,10 +343,14 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
                 window.clearTimeout(closeTimerRef.current);
                 closeTimerRef.current = null;
               }
+              if (exitTimerRef.current) {
+                window.clearTimeout(exitTimerRef.current);
+                exitTimerRef.current = null;
+                setExiting(false);
+              }
             }}
             onPointerLeave={handlePointerLeave}
           >
-            {/* Non-blocking corner cinema header: brandless embedded trailer or crisp artwork */}
             <div className="relative">
               {trailerModeActive ? (
                 <CinemaTrailerPlayer
@@ -333,7 +417,6 @@ export const HoverPreviewCard: React.FC<HoverPreviewCardProps> = ({
               </div>
             </div>
 
-            {/* Compact metadata & quick actions (zero third-party video branding/links) */}
             <div className="space-y-2.5 p-4 pt-2.5">
               <div className="min-w-0 space-y-0.5">
                 <button

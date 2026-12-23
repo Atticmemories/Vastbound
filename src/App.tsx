@@ -51,8 +51,10 @@ import {
   setActiveVaultId,
   updateVaultProfile,
 } from './lib/storage';
-import { applyAppearanceToDocument } from './lib/themes';
+import { applyAppearanceToDocument, getDisplayBrandName } from './lib/themes';
 import { getEnabledModules } from './lib/modules';
+import { fetchAuthStatus, logoutAccount, type AuthStatus } from './lib/auth';
+import { applyAppUpdate, checkForAppUpdates } from './lib/updater';
 import { useCouchNavigation } from './lib/useCouchNavigation';
 import {
   getStatusLabel,
@@ -91,6 +93,7 @@ import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { SessionTimerDock } from './components/SessionTimerDock';
 import { CompletionStampModal } from './components/CompletionStampModal';
 import { VaultSwitcherModal } from './components/VaultSwitcherModal';
+import { LoginPage } from './components/LoginPage';
 
 interface NavItem {
   id: PageId;
@@ -112,11 +115,14 @@ export default function App() {
   const [vaults, setVaults] = useState<VaultProfile[]>([]);
   const [vaultSwitcherOpen, setVaultSwitcherOpen] = useState(false);
   const [page, setPage] = useState<PageId>('home');
-  const [studioInitialTab, setStudioInitialTab] = useState<'setup' | 'appearance' | 'library' | 'data' | 'selfhost'>('setup');
+  const [studioInitialTab, setStudioInitialTab] = useState<'setup' | 'appearance' | 'library' | 'data' | 'selfhost' | 'extensions' | 'security' | 'updates'>('setup');
+  const [updateBanner, setUpdateBanner] = useState<{ message: string; applying?: boolean } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [serverVaultSynced, setServerVaultSynced] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   // Active modals
   const [activeWorldId, setActiveWorldId] = useState<string | null>(null);
@@ -171,6 +177,21 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    fetchAuthStatus().then((status) => {
+      if (!active) return;
+      setAuthStatus(status);
+      setAuthChecked(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const authLocked = Boolean(authStatus?.configured && !authStatus.authenticated);
+
+  useEffect(() => {
+    if (!authChecked || authLocked) return;
+    let active = true;
     Promise.all([loadInitialState(activeVaultId), listVaultProfiles()]).then(([{ state: loaded, source }, profiles]) => {
       if (!active) return;
       unlockedIdsRef.current = new Set(
@@ -186,7 +207,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [activeVaultId]);
+  }, [activeVaultId, authChecked, authLocked]);
 
   useEffect(() => {
     if (state) applyAppearanceToDocument(state.settings);
@@ -319,40 +340,57 @@ export default function App() {
   const modules = useMemo(() => getEnabledModules(state?.settings), [state?.settings]);
 
   const navGroups = useMemo<NavGroup[]>(() => {
-    const groups: NavGroup[] = [
-      {
-        id: 'home',
-        label: 'Home',
-        items: [{ id: 'home', label: 'Overview', icon: Home }],
-      },
-      {
-        id: 'collection',
-        label: 'Collection',
-        items: [
-          { id: 'library', label: 'My Library', icon: Library, badge: state?.items.length ?? 0 },
-          ...(modules.shelves ? [{ id: 'shelves' as PageId, label: 'My Shelves', icon: Layers }] : []),
-          { id: 'explore', label: 'Discover', icon: Compass, matchPages: ['explore', 'catalog'] },
-        ],
-      },
-    ];
+    const customLabels = state?.settings.conceptLabels || {};
+    const hiddenSet = new Set<PageId>(state?.settings.hiddenNavItems || []);
+    const orderList = state?.settings.navOrder || [];
+    const labelFor = (id: PageId, fallback: string) => customLabels[id]?.trim() || fallback;
+    const applyOrder = (items: NavItem[]): NavItem[] => {
+      const visible = items.filter((item) => !hiddenSet.has(item.id));
+      if (orderList.length === 0) return visible;
+      return [...visible].sort((a, b) => {
+        const ia = orderList.indexOf(a.id);
+        const ib = orderList.indexOf(b.id);
+        if (ia === -1 && ib === -1) return 0;
+        if (ia === -1) return 1;
+        if (ib === -1) return -1;
+        return ia - ib;
+      });
+    };
 
-    const exploreItems: NavItem[] = [];
-    if (modules.eras) exploreItems.push({ id: 'eras', label: 'Life Eras', icon: BookMarked });
-    if (modules.constellation) exploreItems.push({ id: 'constellation', label: 'Constellation', icon: Network });
-    if (modules.radar) exploreItems.push({ id: 'radar', label: 'Release Radar', icon: Calendar });
+    const groups: NavGroup[] = [];
+    const homeItems = applyOrder([{ id: 'home', label: labelFor('home', 'Overview'), icon: Home }]);
+    if (homeItems.length > 0) {
+      groups.push({ id: 'home', label: 'Home', items: homeItems });
+    }
+
+    const colItems = applyOrder([
+      { id: 'library', label: labelFor('library', 'My Library'), icon: Library, badge: state?.items.length ?? 0 },
+      ...(modules.shelves ? [{ id: 'shelves' as PageId, label: labelFor('shelves', 'My Shelves'), icon: Layers }] : []),
+      { id: 'explore', label: labelFor('explore', 'Discover'), icon: Compass, matchPages: ['explore', 'catalog'] },
+    ]);
+    if (colItems.length > 0) {
+      groups.push({ id: 'collection', label: 'Collection', items: colItems });
+    }
+
+    const rawExplore: NavItem[] = [];
+    if (modules.eras) rawExplore.push({ id: 'eras', label: labelFor('eras', 'Life Eras'), icon: BookMarked });
+    if (modules.constellation) rawExplore.push({ id: 'constellation', label: labelFor('constellation', 'Constellation'), icon: Network });
+    if (modules.radar) rawExplore.push({ id: 'radar', label: labelFor('radar', 'Release Radar'), icon: Calendar });
+    const exploreItems = applyOrder(rawExplore);
     if (exploreItems.length > 0) {
       groups.push({ id: 'explore-time', label: 'Explore & Time', items: exploreItems });
     }
 
-    const activityItems: NavItem[] = [];
-    if (modules.insights) activityItems.push({ id: 'insights', label: 'Insights', icon: BarChart3 });
-    if (modules.vault) activityItems.push({ id: 'vault', label: 'Trophy Vault', icon: Award });
+    const rawActivity: NavItem[] = [];
+    if (modules.insights) rawActivity.push({ id: 'insights', label: labelFor('insights', 'Insights'), icon: BarChart3 });
+    if (modules.vault) rawActivity.push({ id: 'vault', label: labelFor('vault', 'Trophy Vault'), icon: Award });
+    const activityItems = applyOrder(rawActivity);
     if (activityItems.length > 0) {
       groups.push({ id: 'activity', label: 'Activity', items: activityItems });
     }
 
     return groups;
-  }, [modules, state?.items.length]);
+  }, [modules, state?.items.length, state?.settings.conceptLabels, state?.settings.hiddenNavItems, state?.settings.navOrder]);
 
   const flatNavItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
 
@@ -459,6 +497,98 @@ export default function App() {
     state?.settings.lastAutoBackupAt,
     activeVaultId,
   ]);
+
+  // Automatic app update scheduler (startup / hourly / daily / weekly)
+  useEffect(() => {
+    if (!state?.settings.autoUpdateEnabled) return;
+    const mode = state.settings.autoUpdateInterval || 'daily';
+    const intervalMs =
+      mode === 'hourly'
+        ? 60 * 60 * 1000
+        : mode === 'weekly'
+          ? 7 * 24 * 60 * 60 * 1000
+          : mode === 'startup'
+            ? 0
+            : 24 * 60 * 60 * 1000;
+
+    let cancelled = false;
+    const runUpdateCheck = async (forceStartup = false) => {
+      const current = latestStateRef.current;
+      if (!current || cancelled) return;
+      if (!forceStartup && intervalMs > 0) {
+        const lastIso = current.settings.lastUpdateCheckAt || '';
+        const lastMs = lastIso ? Date.parse(lastIso) : 0;
+        if (Number.isFinite(lastMs) && lastMs > 0 && Date.now() - lastMs < intervalMs) return;
+      }
+
+      const res = await checkForAppUpdates().catch(() => null);
+      if (!res || cancelled) return;
+
+      const latest = latestStateRef.current;
+      if (latest) {
+        const stamped: VastboundState = {
+          ...latest,
+          settings: {
+            ...latest.settings,
+            lastUpdateCheckAt: res.checkedAt,
+          },
+        };
+        setState(stamped);
+        void persistState(stamped, false, activeVaultId);
+      }
+
+      if (res.updateAvailable) {
+        if ((latestStateRef.current?.settings.autoUpdateApply || 'notify') === 'auto-reload') {
+          setUpdateBanner({ message: 'Applying new update…', applying: true });
+          await applyAppUpdate();
+          window.setTimeout(() => window.location.reload(), 650);
+        } else {
+          setUpdateBanner({ message: res.message || 'A new update is ready to apply.' });
+        }
+      }
+    };
+
+    const startTimer = window.setTimeout(() => {
+      void runUpdateCheck(mode === 'startup');
+    }, 10000);
+    const pollTimer =
+      intervalMs > 0
+        ? window.setInterval(() => {
+            void runUpdateCheck(false);
+          }, Math.max(15 * 60 * 1000, Math.min(intervalMs, 60 * 60 * 1000)))
+        : null;
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(startTimer);
+      if (pollTimer) window.clearInterval(pollTimer);
+    };
+  }, [
+    Boolean(state),
+    state?.settings.autoUpdateEnabled,
+    state?.settings.autoUpdateInterval,
+    state?.settings.autoUpdateApply,
+    activeVaultId,
+  ]);
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--vb-bg)] text-sm text-[var(--vb-muted)]">
+        Checking session…
+      </div>
+    );
+  }
+
+  if (authLocked) {
+    return (
+      <LoginPage
+        onAuthenticated={(next) => {
+          setAuthStatus(next);
+          setState(null);
+        }}
+      />
+    );
+  }
 
   if (!state) {
     return (
@@ -846,14 +976,30 @@ export default function App() {
     showToast('Factory reset complete — library, settings, snapshots, and caches cleared.');
   };
 
-  const openStudioTab = (tab: 'setup' | 'appearance' | 'library' | 'data' | 'selfhost') => {
+  const openStudioTab = (tab: 'setup' | 'appearance' | 'library' | 'data' | 'selfhost' | 'extensions' | 'security') => {
     setStudioInitialTab(tab);
     navigate('studio');
   };
 
+  const handleLogout = async () => {
+    try {
+      const next = await logoutAccount();
+      setAuthStatus(next);
+      if (next.configured) {
+        setState(null);
+      }
+      showToast('Signed out cleanly.');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not sign out.', true);
+    }
+  };
+
   const handleRefreshFromServerVault = async () => {
     const query = activeVaultId === 'main' ? '' : `?vaultId=${encodeURIComponent(activeVaultId)}`;
-    const res = await fetch(`/api/vault${query}`);
+    const res = await fetch(`/api/vault${query}`, {
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'vastbound' },
+    });
     if (!res.ok) return;
     const json = await res.json();
     if (json?.exists && json?.state) {
@@ -877,14 +1023,14 @@ export default function App() {
   const isHub = layoutMode === 'hub';
 
   const densityPad = isCommand
-    ? 'px-5 py-5 md:px-7 md:py-6'
+    ? 'px-6 py-6 md:px-8 md:py-7'
     : isGallery
-      ? 'px-7 py-10 md:px-14 md:py-12'
+      ? 'px-8 py-10 md:px-14 md:py-12'
       : state.settings.density === 'compact'
-        ? 'px-5 py-6 md:px-8 md:py-7'
+        ? 'px-6 py-7 md:px-9 md:py-8'
         : state.settings.density === 'spacious'
-          ? 'px-7 py-10 md:px-14 md:py-12'
-          : 'px-6 py-8 md:px-10 md:py-10';
+          ? 'px-8 py-12 md:px-16 md:py-14'
+          : 'px-7 py-9 md:px-12 md:py-11';
 
   const mainMaxWidth =
     state.settings.displayScale === 'theater'
@@ -946,7 +1092,16 @@ export default function App() {
                 onClick={() => navigate('home')}
                 className="font-display text-xl font-semibold tracking-tight text-[var(--vb-text)] whitespace-nowrap"
               >
-                Vast<span className="text-[var(--vb-accent)]">bound</span>
+                {(() => {
+                  const brand = getDisplayBrandName(state.settings);
+                  const splitAt = brand.length > 4 ? Math.ceil(brand.length / 2) : brand.length;
+                  return (
+                    <>
+                      {brand.slice(0, splitAt)}
+                      <span className="text-[var(--vb-accent)]">{brand.slice(splitAt)}</span>
+                    </>
+                  );
+                })()}
               </button>
             )}
             <button
@@ -1103,7 +1258,7 @@ export default function App() {
             >
             <div className="flex h-16 items-center justify-between border-b border-[var(--vb-border)] px-5">
               <span className="font-display text-xl font-semibold text-[var(--vb-text)]">
-                Vast<span className="text-[var(--vb-accent)]">bound</span>
+                {getDisplayBrandName(state.settings)}
               </span>
               <button
                 onClick={() => setMobileMenuOpen(false)}
@@ -1201,7 +1356,7 @@ export default function App() {
                 isTopNav ? 'inline-flex' : 'lg:hidden'
               }`}
             >
-              Vast<span className="text-[var(--vb-accent)]">bound</span>
+              {getDisplayBrandName(state.settings)}
             </button>
           </div>
 
@@ -1482,6 +1637,14 @@ export default function App() {
               activeVaultId={activeVaultId}
               serverVaultSynced={serverVaultSynced}
               initialTab={studioInitialTab}
+              authStatus={authStatus}
+              onAuthChanged={(next) => {
+                setAuthStatus(next);
+                if (next.configured && !next.authenticated) {
+                  setState(null);
+                }
+              }}
+              onLogout={handleLogout}
               onNavigate={navigate}
               onUpdateSettings={handleUpdateSettings}
               onReplaceState={handleReplaceState}
@@ -1604,6 +1767,40 @@ export default function App() {
       )}
 
       <OfflineIndicator />
+
+      {updateBanner && (
+        <div
+          className="fixed bottom-5 left-5 z-50 flex max-w-sm items-center gap-3 border border-[var(--vb-accent)] bg-[var(--vb-surface)]/95 px-4 py-3 text-xs text-[var(--vb-text)] shadow-2xl backdrop-blur-md"
+          style={{ borderRadius: 'var(--vb-radius)' }}
+          role="status"
+        >
+          <span className="flex-1 leading-snug">{updateBanner.message}</span>
+          {!updateBanner.applying && (
+            <>
+              <button
+                type="button"
+                onClick={async () => {
+                  setUpdateBanner({ message: 'Updating app…', applying: true });
+                  await applyAppUpdate();
+                  window.setTimeout(() => window.location.reload(), 650);
+                }}
+                className="shrink-0 bg-[var(--vb-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--vb-accent-fg)]"
+                style={{ borderRadius: '6px' }}
+              >
+                Update
+              </button>
+              <button
+                type="button"
+                onClick={() => setUpdateBanner(null)}
+                aria-label="Dismiss update notification"
+                className="text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {modules.couchMode && state.settings.couchMode && (
         <div

@@ -136,10 +136,11 @@ export const LifeErasPage: React.FC<LifeErasPageProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--vb-border)] pb-5">
         <div className="max-w-2xl space-y-1">
           <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">
-            Life Eras & Chapters
+            {state.settings.conceptLabels?.eras?.trim() || 'Life Eras & Chapters'}
           </h1>
           <p className="text-sm text-[var(--vb-muted)]">
-            Group your archive into the chapters of your real life—college nights, solo winters, new cities, or quiet seasons—so every world remembers who you were when you lived it.
+            {state.settings.conceptTaglines?.eras?.trim() ||
+              'Group your archive into the chapters of your real life—college nights, solo winters, new cities, or quiet seasons—so every world remembers who you were when you lived it.'}
           </p>
         </div>
         <button

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Bookmark,
@@ -35,6 +35,12 @@ import { formatRatingCompact, splitList, uid } from '../lib/core';
 import { getEnabledModules } from '../lib/modules';
 import { getPreferredArtwork, resolveBentoSlot } from '../lib/artwork';
 import { scoreSmartMatch } from '../lib/smartSearch';
+import {
+  computeExplorerSelection,
+  isEditableTarget,
+  isSelectionModifierEvent,
+} from '../lib/multiSelect';
+import { computePosterCardMinWidthPx } from '../lib/themes';
 import { PosterArt } from './PosterArt';
 import { HoverPreviewCard } from './HoverPreviewCard';
 import { PhysicalMediaObject, getPhysicalEditionLabel } from './PhysicalMediaObject';
@@ -86,6 +92,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const [presetLabel, setPresetLabel] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('updated');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const anchorIdRef = useRef<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [genreFilter, setGenreFilter] = useState('');
   const [studioFilter, setStudioFilter] = useState('');
@@ -99,6 +106,25 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const gridStyle: 'mixed' | 'uniform' =
     (state.settings.posterLayout ?? 'adaptive-bento') === 'uniform-grid' ? 'uniform' : 'mixed';
   const hoverStyle = state.settings.hoverStyle ?? 'spotlight';
+  const hoverConfig = useMemo(
+    () => ({
+      hoverMotion: state.settings.hoverMotion,
+      hoverPaneAnim: state.settings.hoverPaneAnim,
+      hoverFadeOut: state.settings.hoverFadeOut,
+      hoverDelayMs: state.settings.hoverDelayMs,
+      hoverPaneOpacity: state.settings.hoverPaneOpacity,
+      trailerSizePx: state.settings.trailerSizePx,
+    }),
+    [
+      state.settings.hoverMotion,
+      state.settings.hoverPaneAnim,
+      state.settings.hoverFadeOut,
+      state.settings.hoverDelayMs,
+      state.settings.hoverPaneOpacity,
+      state.settings.trailerSizePx,
+    ]
+  );
+  const customPosterMinW = computePosterCardMinWidthPx(state.settings);
 
   const recordAspect = (id: string, ratio: number) => {
     setDetectedRatios((prev) => {
@@ -263,16 +289,73 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     sortBy,
   ]);
 
-  const toggleSelect = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
+  const orderedIds = useMemo(() => filtered.map((w) => w.id), [filtered]);
 
-  const clearSelection = () => setSelectedIds(new Set());
+  const toggleSelect = useCallback(
+    (id: string, e?: React.MouseEvent) => {
+      const modifiers = e
+        ? { ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey }
+        : { ctrlKey: false, metaKey: false, shiftKey: false };
+      setSelectedIds((prev) => {
+        const result = computeExplorerSelection({
+          orderedIds,
+          currentSelected: prev,
+          anchorId: anchorIdRef.current,
+          clickedId: id,
+          modifiers,
+          mode: 'toggle',
+        });
+        anchorIdRef.current = result.anchorId;
+        return result.selected;
+      });
+    },
+    [orderedIds]
+  );
+
+  const handleItemClick = useCallback(
+    (world: WorldItem, e: React.MouseEvent) => {
+      if (isSelectionModifierEvent(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedIds((prev) => {
+          const result = computeExplorerSelection({
+            orderedIds,
+            currentSelected: prev,
+            anchorId: anchorIdRef.current,
+            clickedId: world.id,
+            modifiers: { ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey },
+            mode: 'modifier',
+          });
+          anchorIdRef.current = result.anchorId;
+          return result.selected;
+        });
+        return;
+      }
+      onOpenWorld(world);
+    },
+    [orderedIds, onOpenWorld]
+  );
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    anchorIdRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        if (orderedIds.length === 0) return;
+        e.preventDefault();
+        setSelectedIds(new Set(orderedIds));
+        anchorIdRef.current = orderedIds[0] || null;
+      } else if (e.key === 'Escape' && selectedIds.size > 0) {
+        clearSelection();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [orderedIds, selectedIds.size, clearSelection]);
 
   const handleStepProgress = (world: WorldItem, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -304,7 +387,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {state.settings.demo && state.items.length > 0 && (
         <div
           className="flex flex-wrap items-center justify-between gap-3 border border-[var(--vb-accent)]/40 bg-[var(--vb-accent-soft)] px-4 py-2.5 text-xs"
@@ -741,7 +824,12 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           className="flex flex-wrap items-center justify-between gap-3 border border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] px-4 py-3 text-xs"
           style={{ borderRadius: 'var(--vb-radius)' }}
         >
-          <span className="font-semibold text-[var(--vb-text)] font-mono-num">{selectedIds.size} selected</span>
+          <span className="font-semibold text-[var(--vb-text)] font-mono-num">
+            {selectedIds.size} selected
+            <span className="ml-2 hidden font-sans text-[11px] font-normal text-[var(--vb-muted)] sm:inline">
+              Ctrl+Click toggle · Shift+Click range · Ctrl+A all
+            </span>
+          </span>
           <div className="flex flex-wrap items-center gap-2">
             {(['Backlog', 'In progress', 'Completed', 'Paused', 'Planning', 'Dropped'] as MediaStatus[]).map((st) => (
               <button
@@ -809,13 +897,26 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         </div>
       ) : viewMode === 'grid' ? (
         /* MIXED LANDSCAPE & PORTRAIT BENTO (default) OR UNIFORM ROW-BY-ROW GRID */
+        <div className={customPosterMinW && customPosterMinW > 1200 ? 'overflow-x-auto pb-4' : ''}>
         <div
           className={
-            gridStyle === 'mixed'
-              ? 'grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4'
-              : `grid ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`
+            customPosterMinW
+              ? 'grid grid-flow-dense items-start'
+              : gridStyle === 'mixed'
+                ? 'grid grid-cols-2 grid-flow-dense items-start lg:grid-cols-4'
+                : `grid ${isNaturalFit ? 'items-start' : ''} ${gridColsClass}`
           }
-          style={{ gap: 'var(--vb-grid-gap, 22px)' }}
+          style={{
+            gap: 'var(--vb-grid-gap, 26px)',
+            ...(customPosterMinW
+              ? {
+                  gridTemplateColumns:
+                    customPosterMinW > 1200
+                      ? `${customPosterMinW}px`
+                      : `repeat(auto-fill, minmax(min(100%, ${customPosterMinW}px), 1fr))`,
+                }
+              : {}),
+          }}
         >
           {filtered.map((world, idx) => {
             const checked = selectedIds.has(world.id);
@@ -846,6 +947,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               <HoverPreviewCard
                 key={world.id}
                 hoverStyle={hoverStyle}
+                hoverConfig={hoverConfig}
                 reducedMotion={state.settings.reducedMotion}
                 data={{
                   id: world.providerId || world.id,
@@ -870,9 +972,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 style={{ ['--vb-delay' as string]: `${staggerMs}ms` }}
               >
                 <div
-                  className={`relative w-full overflow-hidden border border-[var(--vb-border)] bg-[var(--vb-surface)] shadow-sm ${
+                  className={`relative w-full overflow-hidden border bg-[var(--vb-surface)] shadow-sm transition-shadow ${
                     gridStyle === 'uniform' && !isNaturalFit ? 'aspect-[2/3]' : ''
-                  } ${checked ? 'ring-2 ring-[var(--vb-accent)]' : ''}`}
+                  } ${
+                    checked
+                      ? 'border-[var(--vb-highlight,var(--vb-accent))] ring-2 ring-[var(--vb-highlight,var(--vb-accent))] ring-offset-2 ring-offset-[var(--vb-bg)]'
+                      : 'border-[var(--vb-border)]'
+                  }`}
                   style={{
                     borderRadius: 'var(--vb-radius)',
                     ...(clampedAspect ? { aspectRatio: clampedAspect } : {}),
@@ -880,7 +986,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 >
                   <button
                     type="button"
-                    onClick={() => onOpenWorld(world)}
+                    onClick={(e) => handleItemClick(world, e)}
                     className={`block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--vb-accent)] ${useNatural ? '' : 'h-full'}`}
                   >
                     <PosterArt
@@ -898,7 +1004,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => toggleSelect(world.id)}
+                    onClick={(e) => toggleSelect(world.id, e)}
                     aria-label={`Select ${world.title}`}
                     className={`absolute left-2.5 top-2.5 p-1 text-white/90 bg-black/75 transition-opacity focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] ${
                       checked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
@@ -955,7 +1061,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 <div className="mt-2.5 min-w-0 space-y-0.5 px-0.5">
                   <button
                     type="button"
-                    onClick={() => onOpenWorld(world)}
+                    onClick={(e) => handleItemClick(world, e)}
                     className="block w-full truncate text-left text-sm font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--vb-accent)] transition-colors"
                   >
                     {world.title}
@@ -968,6 +1074,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               </HoverPreviewCard>
             );
           })}
+        </div>
         </div>
       ) : viewMode === 'physical' ? (
         /* PHYSICAL COLLECTOR SHELF — Criterion slipcases, Vinyl sleeves, Clothbound books & Steelbooks */
@@ -986,7 +1093,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
                     <div className="relative z-10">
                       <button
-                        onClick={() => onOpenWorld(world)}
+                        onClick={(e) => handleItemClick(world, e)}
                         className={`block w-full text-left focus-visible:outline-none ${
                           checked ? 'ring-2 ring-[var(--vb-accent)] ring-offset-2 ring-offset-[var(--vb-bg)]' : ''
                         }`}
@@ -1003,7 +1110,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
                       {/* Selection & Quick Actions */}
                       <button
-                        onClick={() => toggleSelect(world.id)}
+                        onClick={(e) => toggleSelect(world.id, e)}
                         aria-label={`Select ${world.title}`}
                         className={`absolute left-2 top-2 z-20 p-1 text-white/90 bg-black/75 transition-opacity ${
                           checked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
@@ -1061,12 +1168,18 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         <div className="divide-y divide-[var(--vb-border)]">
           {filtered.map((world) => {
             const shelves = splitList(world.shelves);
+            const checked = selectedIds.has(world.id);
             return (
               <div
                 key={world.id}
-                className="flex flex-col gap-4 py-4 transition-colors hover:bg-[var(--vb-surface)]/40 sm:flex-row sm:items-center sm:px-3"
+                onClick={(e) => {
+                  if (isSelectionModifierEvent(e)) handleItemClick(world, e);
+                }}
+                className={`flex flex-col gap-4 py-4 transition-colors sm:flex-row sm:items-center sm:px-3 ${
+                  checked ? 'bg-[var(--vb-accent-soft)] ring-1 ring-inset ring-[var(--vb-accent)]' : 'hover:bg-[var(--vb-surface)]/40'
+                }`}
               >
-                <button onClick={() => onOpenWorld(world)} className="shrink-0">
+                <button onClick={(e) => handleItemClick(world, e)} className="shrink-0">
                   <PosterArt
                     src={world.poster}
                     title={world.title}
@@ -1079,7 +1192,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <button
-                      onClick={() => onOpenWorld(world)}
+                      onClick={(e) => handleItemClick(world, e)}
                       className="font-display text-lg font-semibold text-[var(--vb-text)] hover:text-[var(--vb-accent)]"
                     >
                       {world.title}
@@ -1135,9 +1248,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               {filtered.map((world) => {
                 const checked = selectedIds.has(world.id);
                 return (
-                  <tr key={world.id} className="hover:bg-[var(--vb-surface-2)]/60 transition-colors">
+                  <tr
+                    key={world.id}
+                    className={`transition-colors ${
+                      checked ? 'bg-[var(--vb-accent-soft)]' : 'hover:bg-[var(--vb-surface-2)]/60'
+                    }`}
+                  >
                     <td className="py-2.5 pl-4 pr-2">
-                      <button onClick={() => toggleSelect(world.id)} aria-label={`Select ${world.title}`}>
+                      <button onClick={(e) => toggleSelect(world.id, e)} aria-label={`Select ${world.title}`}>
                         {checked ? (
                           <CheckSquare className="h-4 w-4 text-[var(--vb-accent)]" />
                         ) : (
@@ -1147,7 +1265,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     </td>
                     <td className="py-2.5 px-3">
                       <button
-                        onClick={() => onOpenWorld(world)}
+                        onClick={(e) => handleItemClick(world, e)}
                         className="font-medium text-[var(--vb-text)] hover:text-[var(--vb-accent)] text-left"
                       >
                         {world.title}

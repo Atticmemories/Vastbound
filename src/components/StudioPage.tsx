@@ -11,7 +11,10 @@ import {
   Gamepad2,
   History,
   ImagePlus,
+  KeyRound,
   LayoutGrid,
+  Lock,
+  LogOut,
   Palette,
   PanelTop,
   Plus,
@@ -27,8 +30,18 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  disableAccount,
+  logoutAllSessions,
+  setupAccount,
+  updateAccount,
+  type AuthStatus,
+} from '../lib/auth';
 import { PWAInstallButton } from './PWAInstallButton';
 import { LayeredCustomizationPanel } from './LayeredCustomizationPanel';
+import { EverythingCustomPanel } from './EverythingCustomPanel';
+import { AppUpdatePanel } from './AppUpdatePanel';
+import { HelpTip } from './HelpTip';
 import { ACCENT_SWATCHES, THEME_LIST, createSkinPresetJson, parseSkinPresetJson } from '../lib/themes';
 import {
   MODULE_GROUPS,
@@ -87,7 +100,10 @@ interface StudioPageProps {
   state: VastboundState;
   activeVaultId: string;
   serverVaultSynced: boolean;
-  initialTab?: 'setup' | 'appearance' | 'library' | 'data' | 'selfhost' | 'extensions';
+  initialTab?: 'setup' | 'appearance' | 'library' | 'data' | 'selfhost' | 'extensions' | 'security' | 'updates';
+  authStatus?: AuthStatus | null;
+  onAuthChanged?: (next: AuthStatus) => void;
+  onLogout?: () => void;
   onNavigate: (page: PageId) => void;
   onUpdateSettings: (patch: Partial<AppearanceSettings>) => void;
   onReplaceState: (next: VastboundState, message: string) => void;
@@ -160,6 +176,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   activeVaultId,
   serverVaultSynced,
   initialTab = 'setup',
+  authStatus = null,
+  onAuthChanged,
+  onLogout,
   onNavigate,
   onUpdateSettings,
   onReplaceState,
@@ -197,7 +216,14 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   const [rubricType, setRubricType] = useState<MediaType>('Movie');
   const [newCriterionLabel, setNewCriterionLabel] = useState('');
   const [newCriterionWeight, setNewCriterionWeight] = useState<number>(2);
-  const [activeTab, setActiveTab] = useState<'setup' | 'appearance' | 'library' | 'data' | 'selfhost' | 'extensions'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'setup' | 'appearance' | 'library' | 'data' | 'selfhost' | 'extensions' | 'security' | 'updates'>(initialTab);
+  const [authUsername, setAuthUsername] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authConfirmPassword, setAuthConfirmPassword] = useState('');
+  const [authCurrentPassword, setAuthCurrentPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [confirmDisableAuth, setConfirmDisableAuth] = useState(false);
+  const [disableAuthPassword, setDisableAuthPassword] = useState('');
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -604,7 +630,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+      <div className="space-y-8">
       <div className="space-y-1">
         <h1 className="font-display text-3xl font-semibold tracking-tight text-[var(--vb-text)]">
           Settings & Setup
@@ -627,6 +653,8 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             ['data', 'Import & Backup'],
             ['selfhost', 'Self-Host'],
             ['extensions', 'Extensions & API'],
+            ['security', 'Account & Security'],
+            ['updates', 'Updates'],
           ] as const
         ).map(([id, label]) => {
           const isTabActive = activeTab === id;
@@ -1250,7 +1278,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({
       {/* 6 Distinct Layout Architectures */}
       <section className="space-y-4">
         <div>
-          <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">Layout Architecture</h2>
+          <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
+            Layout Architecture
+            <HelpTip text="Switch between 6 completely different app shells (sidebar, top navigation, gallery, editorial journal, hub, or command desk)." />
+          </h2>
           <p className="text-xs text-[var(--vb-muted)]">
             Six genuinely distinct shells that reshape navigation chrome and your Overview rhythm—also switchable anytime via ⌘K.
           </p>
@@ -1289,7 +1320,10 @@ export const StudioPage: React.FC<StudioPageProps> = ({
       {/* Theme Gallery */}
       <section className="space-y-4">
         <div>
-          <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">Color Themes</h2>
+          <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
+            Color Themes
+            <HelpTip text="Pick a built-in dark or daylight palette, then fine-tune any individual color or highlight ring inside Total Customization Studio below." />
+          </h2>
           <p className="text-xs text-[var(--vb-muted)]">Six dark and daylight palettes crafted for readability.</p>
         </div>
 
@@ -1775,6 +1809,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           </div>
         </div>
       </section>
+
+      <EverythingCustomPanel
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onNotify={(ok, text) => setStatusMessage({ ok, text })}
+      />
         </div>
       )}
 
@@ -2444,31 +2484,35 @@ export const StudioPage: React.FC<StudioPageProps> = ({
       )}
 
       {activeTab === 'extensions' && (
-        <div className="space-y-6">
+        <div className="space-y-8">
           <section
-            className="space-y-4 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6"
+            className="space-y-5 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6 sm:p-7"
             style={{ borderRadius: 'var(--vb-radius)' }}
           >
-            <div>
+            <div className="space-y-1.5">
               <h2 className="font-display text-xl font-semibold text-[var(--vb-text)]">
                 Live Metadata Sources & Optional .env Keys
               </h2>
-              <p className="mt-1 text-xs text-[var(--vb-muted)]">
+              <p className="text-xs leading-relaxed text-[var(--vb-muted)]">
                 All built-in sources below work keyless out of the box. For security, optional API keys are configured
-                only in your server-side <code>.env</code> file (or Docker Compose environment) — never entered or stored in the browser.
+                only in your server-side <code>.env</code> file (or Docker Compose environment) — never entered, displayed,
+                or stored in the browser. A green dot means active; a red dot means not configured on the server yet.
               </p>
             </div>
 
             {sourceStatus ? (
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <div className="space-y-2.5">
                   <h3 className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
                     Active Keyless Sources ({sourceStatus.keylessSources.length})
                   </h3>
-                  <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50" style={{ borderRadius: '8px' }}>
+                  <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50" style={{ borderRadius: '10px' }}>
                     {sourceStatus.keylessSources.map((src) => (
-                      <div key={src.name} className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs">
-                        <span className="font-medium text-[var(--vb-text)]">{src.name}</span>
+                      <div key={src.name} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+                        <span className="flex min-w-0 items-center gap-2.5 font-medium text-[var(--vb-text)]">
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]" aria-hidden="true" />
+                          <span className="truncate">{src.name}</span>
+                        </span>
                         <span className="truncate text-right text-[11px] text-[var(--vb-muted)]">
                           {src.formats.join(' · ')}
                         </span>
@@ -2477,16 +2521,16 @@ export const StudioPage: React.FC<StudioPageProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <h3 className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
                     Optional Server-Side .env Keys
                   </h3>
-                  <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50" style={{ borderRadius: '8px' }}>
+                  <div className="divide-y divide-[var(--vb-border)] border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50" style={{ borderRadius: '10px' }}>
                     {sourceStatus.optionalEnvKeys.map((k) => (
-                      <div key={k.envVar} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
-                        <div className="min-w-0">
-                          <p className="font-semibold text-[var(--vb-text)]">
-                            {k.label}{' '}
+                      <div key={k.envVar} className="flex items-center justify-between gap-4 px-4 py-3 text-xs">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="flex flex-wrap items-center gap-2 font-semibold text-[var(--vb-text)]">
+                            <span>{k.label}</span>
                             <code className="font-mono-num text-[11px] font-normal text-[var(--vb-muted)]">
                               {k.envVar}
                             </code>
@@ -2494,14 +2538,24 @@ export const StudioPage: React.FC<StudioPageProps> = ({
                           <p className="text-[11px] text-[var(--vb-muted)]">{k.formats}</p>
                         </div>
                         <span
-                          className={`shrink-0 border px-2 py-0.5 font-mono-num text-[10px] font-semibold ${
-                            k.configured
-                              ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-accent)]'
-                              : 'border-[var(--vb-border-strong)] text-[var(--vb-muted)]'
+                          className={`inline-flex shrink-0 items-center gap-1.5 font-mono-num text-[11px] font-medium ${
+                            k.configured ? 'text-emerald-400' : 'text-red-400'
                           }`}
-                          style={{ borderRadius: '5px' }}
+                          title={
+                            k.configured
+                              ? `${k.envVar} is set on the server`
+                              : `Set ${k.envVar} in your server .env file and restart`
+                          }
                         >
-                          {k.configured ? 'Configured' : 'Not set'}
+                          <span
+                            className={`h-2.5 w-2.5 rounded-full ${
+                              k.configured
+                                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                                : 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          {k.configured ? 'Active' : 'Not configured'}
                         </span>
                       </div>
                     ))}
@@ -2516,6 +2570,377 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           <LayeredCustomizationPanel
             settings={settings}
             activeVaultId={activeVaultId}
+            onUpdateSettings={onUpdateSettings}
+            onNotify={(ok, text) => setStatusMessage({ ok, text })}
+          />
+        </div>
+      )}
+
+      {activeTab === 'security' && (
+        <div className="space-y-8">
+          <section
+            className="space-y-6 border border-[var(--vb-border)] bg-[var(--vb-surface)] p-6 sm:p-7"
+            style={{ borderRadius: 'var(--vb-radius)' }}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <h2 className="flex items-center gap-2.5 font-display text-xl font-semibold text-[var(--vb-text)]">
+                  <Lock className="h-5 w-5 text-[var(--vb-accent)]" />
+                  Account & Security
+                </h2>
+                <p className="max-w-2xl text-xs leading-relaxed text-[var(--vb-muted)]">
+                  Protect your archive with a local username and password. Once enabled, repeat visits sign you in
+                  automatically and expire 48 hours after your last visit. Passwords are stored salted and hashed on
+                  the server.
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-2 border px-3 py-1.5 font-mono-num text-[11px] font-medium ${
+                  authStatus?.configured
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-muted)]'
+                }`}
+                style={{ borderRadius: '8px' }}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    authStatus?.configured ? 'bg-emerald-400' : 'bg-[var(--vb-muted)]'
+                  }`}
+                />
+                {authStatus?.configured ? 'Login lock active' : 'Open local mode'}
+              </span>
+            </div>
+
+            {!authStatus?.configured ? (
+              <form
+                className="max-w-md space-y-5 border-t border-[var(--vb-border)] pt-6"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (authPassword !== authConfirmPassword) {
+                    setStatusMessage({ ok: false, text: 'Passwords do not match.' });
+                    return;
+                  }
+                  setAuthBusy(true);
+                  try {
+                    const next = await setupAccount(authUsername.trim(), authPassword);
+                    onAuthChanged?.(next);
+                    setAuthUsername('');
+                    setAuthPassword('');
+                    setAuthConfirmPassword('');
+                    setStatusMessage({
+                      ok: true,
+                      text: `Login lock enabled for “${next.username}”. Auto sign-in expires 48 hours after your last visit.`,
+                    });
+                  } catch (err: any) {
+                    setStatusMessage({ ok: false, text: err?.message || 'Could not enable login lock.' });
+                  } finally {
+                    setAuthBusy(false);
+                  }
+                }}
+              >
+                <h3 className="text-sm font-semibold text-[var(--vb-text)]">Enable Username & Password Login</h3>
+                <div className="space-y-2">
+                  <label htmlFor="sec-setup-user" className="block text-xs font-medium text-[var(--vb-text)]">
+                    Username (3–40 chars)
+                  </label>
+                  <input
+                    id="sec-setup-user"
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={40}
+                    autoComplete="username"
+                    value={authUsername}
+                    onChange={(e) => setAuthUsername(e.target.value)}
+                    placeholder="e.g. curator"
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2.5 text-sm text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label htmlFor="sec-setup-pass" className="block text-xs font-medium text-[var(--vb-text)]">
+                    Password (minimum 8 characters)
+                  </label>
+                  <input
+                    id="sec-setup-pass"
+                    type="password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder="Choose a strong password"
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2.5 text-sm text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label htmlFor="sec-setup-confirm" className="block text-xs font-medium text-[var(--vb-text)]">
+                    Confirm password
+                  </label>
+                  <input
+                    id="sec-setup-confirm"
+                    type="password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    value={authConfirmPassword}
+                    onChange={(e) => setAuthConfirmPassword(e.target.value)}
+                    placeholder="Repeat password"
+                    className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2.5 text-sm text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+                    style={{ borderRadius: '8px' }}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="inline-flex items-center gap-2 bg-[var(--vb-accent)] px-5 py-2.5 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-95 disabled:opacity-60"
+                  style={{ borderRadius: '8px' }}
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {authBusy ? 'Enabling…' : 'Enable login lock'}
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-7 border-t border-[var(--vb-border)] pt-6">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div className="space-y-1 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50 p-4" style={{ borderRadius: '10px' }}>
+                    <p className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Signed in as</p>
+                    <p className="text-sm font-semibold text-[var(--vb-text)]">{authStatus.username || '—'}</p>
+                  </div>
+                  <div className="space-y-1 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50 p-4" style={{ borderRadius: '10px' }}>
+                    <p className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Auto sign-in expires</p>
+                    <p className="font-mono-num text-xs font-semibold text-[var(--vb-text)]">
+                      {authStatus.expiresAt
+                        ? new Date(authStatus.expiresAt).toLocaleString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : '48h after last visit'}
+                    </p>
+                  </div>
+                  <div className="space-y-1 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50 p-4" style={{ borderRadius: '10px' }}>
+                    <p className="font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">Active sessions</p>
+                    <p className="font-mono-num text-sm font-semibold text-[var(--vb-text)]">
+                      {authStatus.activeSessionCount}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  {onLogout && (
+                    <button
+                      type="button"
+                      onClick={onLogout}
+                      className="inline-flex items-center gap-2 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-4 py-2 text-xs font-semibold text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                      style={{ borderRadius: '8px' }}
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Sign out
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={async () => {
+                      setAuthBusy(true);
+                      try {
+                        const next = await logoutAllSessions();
+                        onAuthChanged?.(next);
+                        setStatusMessage({ ok: true, text: 'Signed out from all devices.' });
+                      } catch (err: any) {
+                        setStatusMessage({ ok: false, text: err?.message || 'Could not sign out other devices.' });
+                      } finally {
+                        setAuthBusy(false);
+                      }
+                    }}
+                    className="border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-4 py-2 text-xs font-medium text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    Sign out all devices
+                  </button>
+                </div>
+
+                <form
+                  className="max-w-md space-y-4 border-t border-[var(--vb-border)] pt-6"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (authPassword && authPassword !== authConfirmPassword) {
+                      setStatusMessage({ ok: false, text: 'New passwords do not match.' });
+                      return;
+                    }
+                    setAuthBusy(true);
+                    try {
+                      const next = await updateAccount({
+                        currentPassword: authCurrentPassword,
+                        newUsername: authUsername.trim() || undefined,
+                        newPassword: authPassword || undefined,
+                      });
+                      onAuthChanged?.(next);
+                      setAuthCurrentPassword('');
+                      setAuthUsername('');
+                      setAuthPassword('');
+                      setAuthConfirmPassword('');
+                      setStatusMessage({ ok: true, text: 'Account credentials updated cleanly.' });
+                    } catch (err: any) {
+                      setStatusMessage({ ok: false, text: err?.message || 'Could not update credentials.' });
+                    } finally {
+                      setAuthBusy(false);
+                    }
+                  }}
+                >
+                  <h3 className="text-sm font-semibold text-[var(--vb-text)]">Change Username or Password</h3>
+                  <div className="space-y-1.5">
+                    <label htmlFor="sec-cur-pass" className="block text-xs font-medium text-[var(--vb-text)]">
+                      Current password (required)
+                    </label>
+                    <input
+                      id="sec-cur-pass"
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      value={authCurrentPassword}
+                      onChange={(e) => setAuthCurrentPassword(e.target.value)}
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2 text-sm text-[var(--vb-text)] focus:border-[var(--vb-accent)] focus:outline-none"
+                      style={{ borderRadius: '8px' }}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="sec-new-user" className="block text-xs font-medium text-[var(--vb-text)]">
+                      New username (optional)
+                    </label>
+                    <input
+                      id="sec-new-user"
+                      type="text"
+                      autoComplete="username"
+                      value={authUsername}
+                      onChange={(e) => setAuthUsername(e.target.value)}
+                      placeholder={authStatus.username || 'Keep current username'}
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2 text-sm text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+                      style={{ borderRadius: '8px' }}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label htmlFor="sec-new-pass" className="block text-xs font-medium text-[var(--vb-text)]">
+                      New password (optional, min 8 chars)
+                    </label>
+                    <input
+                      id="sec-new-pass"
+                      type="password"
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={authPassword}
+                      onChange={(e) => setAuthPassword(e.target.value)}
+                      placeholder="Leave blank to keep current password"
+                      className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2 text-sm text-[var(--vb-text)] placeholder:text-[var(--vb-muted)] focus:border-[var(--vb-accent)] focus:outline-none"
+                      style={{ borderRadius: '8px' }}
+                    />
+                  </div>
+                  {authPassword && (
+                    <div className="space-y-1.5">
+                      <label htmlFor="sec-new-confirm" className="block text-xs font-medium text-[var(--vb-text)]">
+                        Confirm new password
+                      </label>
+                      <input
+                        id="sec-new-confirm"
+                        type="password"
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={authConfirmPassword}
+                        onChange={(e) => setAuthConfirmPassword(e.target.value)}
+                        className="w-full border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2 text-sm text-[var(--vb-text)] focus:border-[var(--vb-accent)] focus:outline-none"
+                        style={{ borderRadius: '8px' }}
+                      />
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={authBusy}
+                    className="bg-[var(--vb-accent)] px-5 py-2.5 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-95 disabled:opacity-60"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    {authBusy ? 'Saving…' : 'Save changes'}
+                  </button>
+                </form>
+
+                <div className="space-y-3 border-t border-[var(--vb-border)] pt-6">
+                  {!confirmDisableAuth ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDisableAuth(true)}
+                      className="text-xs font-medium text-red-400 hover:underline"
+                    >
+                      Disable login lock…
+                    </button>
+                  ) : (
+                    <form
+                      className="max-w-md space-y-3 border border-red-500/35 bg-red-500/10 p-4"
+                      style={{ borderRadius: '10px' }}
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setAuthBusy(true);
+                        try {
+                          const next = await disableAccount(disableAuthPassword);
+                          onAuthChanged?.(next);
+                          setDisableAuthPassword('');
+                          setConfirmDisableAuth(false);
+                          setStatusMessage({ ok: true, text: 'Login lock disabled. Archive is back in open local mode.' });
+                        } catch (err: any) {
+                          setStatusMessage({ ok: false, text: err?.message || 'Incorrect password.' });
+                        } finally {
+                          setAuthBusy(false);
+                        }
+                      }}
+                    >
+                      <p className="text-xs leading-relaxed text-red-200">
+                        Enter your current password to remove the login screen and return to open local mode.
+                      </p>
+                      <input
+                        type="password"
+                        required
+                        value={disableAuthPassword}
+                        onChange={(e) => setDisableAuthPassword(e.target.value)}
+                        placeholder="Current password"
+                        className="w-full border border-red-500/40 bg-[var(--vb-surface)] px-3 py-2 text-sm text-[var(--vb-text)] focus:border-red-400 focus:outline-none"
+                        style={{ borderRadius: '6px' }}
+                      />
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="submit"
+                          disabled={authBusy}
+                          className="bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-60"
+                          style={{ borderRadius: '6px' }}
+                        >
+                          Confirm disable
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDisableAuth(false);
+                            setDisableAuthPassword('');
+                          }}
+                          className="text-xs text-[var(--vb-muted)] hover:text-[var(--vb-text)]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+      {activeTab === 'updates' && (
+        <div className="space-y-8">
+          <AppUpdatePanel
+            settings={settings}
             onUpdateSettings={onUpdateSettings}
             onNotify={(ok, text) => setStatusMessage({ ok, text })}
           />
