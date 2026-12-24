@@ -4751,25 +4751,549 @@ async function startServer() {
         { name: 'Apple Audiobooks & LibriVox', formats: ['Audiobook'] },
       ],
       optionalEnvKeys: [
-        { envVar: 'TMDB_API_KEY', label: 'TMDB', formats: 'Movies & TV shows', active: true, configured: Boolean((process.env.TMDB_API_KEY || '').trim()) },
-        { envVar: 'OMDB_API_KEY', label: 'OMDb', formats: 'Movies & TV shows (IMDb/RT ratings)', active: true, configured: Boolean((process.env.OMDB_API_KEY || '').trim()) },
-        { envVar: 'TRAKT_CLIENT_ID', label: 'Trakt', formats: 'Movies & TV shows', active: true, configured: Boolean((process.env.TRAKT_CLIENT_ID || '').trim()) },
-        { envVar: 'RAWG_API_KEY', label: 'RAWG.io', formats: 'All consoles, Android, iOS, PC games', active: true, configured: Boolean((process.env.RAWG_API_KEY || '').trim()) },
-        { envVar: 'MOBYGAMES_API_KEY', label: 'MobyGames', formats: 'Retro & modern games', active: true, configured: Boolean((process.env.MOBYGAMES_API_KEY || '').trim()) },
-        { envVar: 'GOOGLE_BOOKS_API_KEY', label: 'Google Books', formats: 'Books & ISBN search', active: true, configured: Boolean((process.env.GOOGLE_BOOKS_API_KEY || '').trim()) },
-        { envVar: 'HARDCOVER_API_KEY', label: 'Hardcover', formats: 'Books (GraphQL community catalog)', active: true, configured: Boolean((process.env.HARDCOVER_API_KEY || '').trim()) },
-        { envVar: 'NYT_BOOKS_API_KEY', label: 'NYT Books', formats: 'Bestseller book charts', active: true, configured: Boolean((process.env.NYT_BOOKS_API_KEY || '').trim()) },
-        { envVar: 'COMIC_VINE_API_KEY', label: 'Comic Vine', formats: 'Comics & graphic novels', active: true, configured: Boolean((process.env.COMIC_VINE_API_KEY || '').trim()) },
-        { envVar: 'DISCOGS_TOKEN', label: 'Discogs', formats: 'Music releases, vinyl & pressings', active: true, configured: Boolean((process.env.DISCOGS_TOKEN || '').trim()) },
-        { envVar: 'LASTFM_API_KEY', label: 'Last.fm', formats: 'Music album search', active: true, configured: Boolean((process.env.LASTFM_API_KEY || '').trim()) },
-        { envVar: 'PODCASTINDEX_KEY', label: 'Podcast Index', formats: 'Podcasts (requires PODCASTINDEX_SECRET)', active: true, configured: Boolean((process.env.PODCASTINDEX_KEY || '').trim() && (process.env.PODCASTINDEX_SECRET || '').trim()) },
-        { envVar: 'TVDB_API_KEY', label: 'TheTVDB', formats: 'TV shows (reserved optional)', active: false, configured: Boolean((process.env.TVDB_API_KEY || '').trim()) },
-        { envVar: 'IGDB_CLIENT_ID', label: 'IGDB (Twitch)', formats: 'Games (reserved optional)', active: false, configured: Boolean((process.env.IGDB_CLIENT_ID || '').trim() && (process.env.IGDB_CLIENT_SECRET || '').trim()) },
-        { envVar: 'SPOTIFY_CLIENT_ID', label: 'Spotify', formats: 'Music & Podcasts (reserved optional)', active: false, configured: Boolean((process.env.SPOTIFY_CLIENT_ID || '').trim() && (process.env.SPOTIFY_CLIENT_SECRET || '').trim()) },
-        { envVar: 'FANART_API_KEY', label: 'Fanart.tv', formats: 'Extra HD artwork (reserved optional)', active: false, configured: Boolean((process.env.FANART_API_KEY || '').trim()) },
-        { envVar: 'SIMKL_CLIENT_ID', label: 'Simkl', formats: 'Anime, TV & Movies (reserved optional)', active: false, configured: Boolean((process.env.SIMKL_CLIENT_ID || '').trim()) },
+        { envVar: 'TMDB_API_KEY', label: 'TMDB', formats: 'Movies & TV shows', signupUrl: 'https://www.themoviedb.org/settings/api', active: true, configured: Boolean((process.env.TMDB_API_KEY || '').trim()) },
+        { envVar: 'OMDB_API_KEY', label: 'OMDb', formats: 'Movies & TV shows (IMDb/RT ratings)', signupUrl: 'https://www.omdbapi.com/apikey.aspx', active: true, configured: Boolean((process.env.OMDB_API_KEY || '').trim()) },
+        { envVar: 'TRAKT_CLIENT_ID', label: 'Trakt', formats: 'Movies & TV shows', signupUrl: 'https://trakt.tv/oauth/applications', active: true, configured: Boolean((process.env.TRAKT_CLIENT_ID || '').trim()) },
+        { envVar: 'RAWG_API_KEY', label: 'RAWG.io', formats: 'All consoles, Android, iOS, PC games', signupUrl: 'https://rawg.io/apidocs', active: true, configured: Boolean((process.env.RAWG_API_KEY || '').trim()) },
+        { envVar: 'MOBYGAMES_API_KEY', label: 'MobyGames', formats: 'Retro & modern games', signupUrl: 'https://www.mobygames.com/info/api/', active: true, configured: Boolean((process.env.MOBYGAMES_API_KEY || '').trim()) },
+        { envVar: 'GOOGLE_BOOKS_API_KEY', label: 'Google Books', formats: 'Books & ISBN search', signupUrl: 'https://console.cloud.google.com/apis/library/books.googleapis.com', active: true, configured: Boolean((process.env.GOOGLE_BOOKS_API_KEY || '').trim()) },
+        { envVar: 'HARDCOVER_API_KEY', label: 'Hardcover', formats: 'Books (GraphQL community catalog)', signupUrl: 'https://hardcover.app/account/api', active: true, configured: Boolean((process.env.HARDCOVER_API_KEY || '').trim()) },
+        { envVar: 'NYT_BOOKS_API_KEY', label: 'NYT Books', formats: 'Bestseller book charts', signupUrl: 'https://developer.nytimes.com/get-started', active: true, configured: Boolean((process.env.NYT_BOOKS_API_KEY || '').trim()) },
+        { envVar: 'COMIC_VINE_API_KEY', label: 'Comic Vine', formats: 'Comics & graphic novels', signupUrl: 'https://comicvine.gamespot.com/api/', active: true, configured: Boolean((process.env.COMIC_VINE_API_KEY || '').trim()) },
+        { envVar: 'DISCOGS_TOKEN', label: 'Discogs', formats: 'Music releases, vinyl & pressings', signupUrl: 'https://www.discogs.com/settings/developers', active: true, configured: Boolean((process.env.DISCOGS_TOKEN || '').trim()) },
+        { envVar: 'LASTFM_API_KEY', label: 'Last.fm', formats: 'Music album search', signupUrl: 'https://www.last.fm/api/account/create', active: true, configured: Boolean((process.env.LASTFM_API_KEY || '').trim()) },
+        { envVar: 'PODCASTINDEX_KEY', label: 'Podcast Index', formats: 'Podcasts (requires PODCASTINDEX_SECRET)', signupUrl: 'https://api.podcastindex.org/', active: true, configured: Boolean((process.env.PODCASTINDEX_KEY || '').trim() && (process.env.PODCASTINDEX_SECRET || '').trim()) },
+        { envVar: 'TVDB_API_KEY', label: 'TheTVDB', formats: 'TV shows (reserved optional)', signupUrl: 'https://thetvdb.com/api-information', active: false, configured: Boolean((process.env.TVDB_API_KEY || '').trim()) },
+        { envVar: 'IGDB_CLIENT_ID', label: 'IGDB (Twitch)', formats: 'Games (reserved optional)', signupUrl: 'https://api-docs.igdb.com/#account-creation', active: false, configured: Boolean((process.env.IGDB_CLIENT_ID || '').trim() && (process.env.IGDB_CLIENT_SECRET || '').trim()) },
+        { envVar: 'SPOTIFY_CLIENT_ID', label: 'Spotify', formats: 'Music & Podcasts (reserved optional)', signupUrl: 'https://developer.spotify.com/dashboard', active: false, configured: Boolean((process.env.SPOTIFY_CLIENT_ID || '').trim() && (process.env.SPOTIFY_CLIENT_SECRET || '').trim()) },
+        { envVar: 'FANART_API_KEY', label: 'Fanart.tv', formats: 'Extra HD artwork (reserved optional)', signupUrl: 'https://fanart.tv/get-an-api-key/', active: false, configured: Boolean((process.env.FANART_API_KEY || '').trim()) },
+        { envVar: 'SIMKL_CLIENT_ID', label: 'Simkl', formats: 'Anime, TV & Movies (reserved optional)', signupUrl: 'https://simkl.com/settings/developer/', active: false, configured: Boolean((process.env.SIMKL_CLIENT_ID || '').trim()) },
       ],
     });
+  });
+
+  // Public profile / username importer (NO passwords, strictly allowlisted public hosts)
+  app.post('/api/import/profile', requireAuthWhenConfigured, async (req, res) => {
+    const rawSource = String(req.body?.source || 'auto').trim().toLowerCase();
+    const rawInput = String(req.body?.input || '').trim();
+    const rawKinds = String(req.body?.kinds || 'both').trim().toLowerCase(); // 'anime' | 'manga' | 'both'
+
+    if (!rawInput || rawInput.length > 300) {
+      res.status(400).json({ error: 'Please enter a valid username or public profile link.' });
+      return;
+    }
+
+    const fetchWithAbort = async (url: string, init?: RequestInit, timeoutMs = 15000): Promise<Response> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, {
+          ...init,
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Vastbound/1.0 (Personal Media Archive Importer)',
+            ...(init?.headers || {}),
+          },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const decodeXmlEntities = (s: string): string =>
+      s
+        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+        .trim();
+
+    const extractTag = (block: string, tag: string): string => {
+      const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i');
+      const match = block.match(re);
+      return match ? decodeXmlEntities(match[1]) : '';
+    };
+
+    const stripHtml = (s: string): string => s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+    const safeUsername = (u: string): string => u.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 60);
+
+    // Detect source from profile URL if auto
+    let source = rawSource;
+    let identifier = rawInput;
+    if (source === 'auto' || /^https?:\/\//i.test(rawInput)) {
+      if (/anilist\.co\/user\/([^/?#]+)/i.test(rawInput)) {
+        source = 'anilist';
+        identifier = RegExp.$1;
+      } else if (/kitsu\.(?:io|app)\/users\/([^/?#]+)/i.test(rawInput)) {
+        source = 'kitsu';
+        identifier = RegExp.$1;
+      } else if (/myanimelist\.net\/(?:profile|animelist|mangalist)\/([^/?#]+)/i.test(rawInput)) {
+        source = 'mal';
+        identifier = RegExp.$1;
+      } else if (/letterboxd\.com\/([^/?#]+)/i.test(rawInput)) {
+        source = 'letterboxd';
+        identifier = RegExp.$1;
+      } else if (/goodreads\.com\/(?:review\/list_rss|user\/show)\/(\d+)/i.test(rawInput)) {
+        source = 'goodreads';
+        identifier = RegExp.$1;
+      } else if (/anime-planet\.com\/users\//i.test(rawInput)) {
+        res.status(400).json({
+          error:
+            'Anime-Planet does not offer a public list API. Sign in at anime-planet.com/users/export_list.php, save your JSON export file, and drop it into the Smart Importer right above — it auto-detects Anime-Planet JSON!',
+        });
+        return;
+      } else if (source === 'auto') {
+        res.status(400).json({
+          error:
+            'Could not recognize that site link. Pick a tracker below (AniList, Kitsu, MyAnimeList, Letterboxd, or Goodreads) and enter your username or profile URL.',
+        });
+        return;
+      }
+    }
+
+    const candidates: Array<{
+      title: string;
+      type: string;
+      status: string;
+      creator: string;
+      year: number | null;
+      rating: number | null;
+      progress: number;
+      progressCurrent: number | null;
+      progressTotal: number | null;
+      genre: string;
+      shelves: string;
+      note: string;
+      releaseDate: string;
+      provider: string;
+      providerId?: string;
+      poster?: string;
+      banner?: string;
+      externalUrl: string;
+      externalIds?: Record<string, string>;
+    }> = [];
+
+    try {
+      if (source === 'anilist') {
+        const userName = safeUsername(identifier);
+        if (!userName) {
+          res.status(400).json({ error: 'Invalid AniList username.' });
+          return;
+        }
+        const mediaTypes = rawKinds === 'anime' ? ['ANIME'] : rawKinds === 'manga' ? ['MANGA'] : ['ANIME', 'MANGA'];
+        const query = `query ($userName: String, $type: MediaType) {
+          MediaListCollection(userName: $userName, type: $type) {
+            lists {
+              entries {
+                status
+                score(format: POINT_10_DECIMAL)
+                progress
+                notes
+                media {
+                  id
+                  title { english romaji }
+                  seasonYear
+                  startDate { year month day }
+                  episodes
+                  chapters
+                  genres
+                  coverImage { large extraLarge }
+                  bannerImage
+                  siteUrl
+                  studios(isMain: true) { nodes { name } }
+                }
+              }
+            }
+          }
+        }`;
+        const mapStatus = (s: string) =>
+          s === 'COMPLETED'
+            ? 'Completed'
+            : s === 'CURRENT' || s === 'REPEATING'
+              ? 'In progress'
+              : s === 'PAUSED'
+                ? 'Paused'
+                : s === 'DROPPED'
+                  ? 'Dropped'
+                  : 'Planning';
+        for (const mType of mediaTypes) {
+          const r = await fetchWithAbort('https://graphql.anilist.co', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ query, variables: { userName, type: mType } }),
+          });
+          if (!r.ok) {
+            if (r.status === 404) {
+              res.status(404).json({ error: `AniList user "${userName}" not found or profile is private.` });
+              return;
+            }
+            continue;
+          }
+          const json: any = await r.json();
+          const lists = json?.data?.MediaListCollection?.lists || [];
+          const seen = new Set<number>();
+          for (const list of lists) {
+            for (const entry of list?.entries || []) {
+              const media = entry?.media;
+              if (!media?.id || seen.has(media.id)) continue;
+              seen.add(media.id);
+              const title = String(media.title?.english || media.title?.romaji || '').trim();
+              if (!title) continue;
+              const status = mapStatus(String(entry.status || 'PLANNING'));
+              const total = Number(mType === 'ANIME' ? media.episodes : media.chapters) || null;
+              const current = Number(entry.progress) || null;
+              const progress =
+                status === 'Completed'
+                  ? 100
+                  : total && current
+                    ? Math.min(100, Math.round((current / total) * 100))
+                    : 0;
+              const scoreNum = Number(entry.score);
+              const rating = Number.isFinite(scoreNum) && scoreNum > 0 ? Number(scoreNum.toFixed(1)) : null;
+              const sd = media.startDate || {};
+              const releaseDate =
+                sd.year && sd.month && sd.day
+                  ? `${sd.year}-${String(sd.month).padStart(2, '0')}-${String(sd.day).padStart(2, '0')}`
+                  : '';
+              candidates.push({
+                title,
+                type: mType === 'MANGA' ? 'Manga' : 'Anime',
+                status,
+                creator: String(media.studios?.nodes?.[0]?.name || ''),
+                year: Number(media.seasonYear || sd.year) || null,
+                rating,
+                progress,
+                progressCurrent: current,
+                progressTotal: total,
+                genre: Array.isArray(media.genres) ? media.genres.slice(0, 3).join(', ') : '',
+                shelves: `AniList (${userName})`,
+                note: String(entry.notes || ''),
+                releaseDate,
+                provider: 'anilist-import',
+                providerId: String(media.id),
+                poster: String(media.coverImage?.extraLarge || media.coverImage?.large || ''),
+                banner: String(media.bannerImage || ''),
+                externalUrl: String(media.siteUrl || ''),
+                externalIds: { anilist: String(media.id) },
+              });
+            }
+          }
+        }
+        res.json({ sourceLabel: `AniList (@${userName})`, candidates });
+        return;
+      }
+
+      if (source === 'kitsu') {
+        const slug = safeUsername(identifier);
+        if (!slug) {
+          res.status(400).json({ error: 'Invalid Kitsu username.' });
+          return;
+        }
+        const userRes = await fetchWithAbort(`https://kitsu.io/api/edge/users?filter[slug]=${encodeURIComponent(slug)}`);
+        if (!userRes.ok) {
+          res.status(502).json({ error: 'Could not reach Kitsu right now.' });
+          return;
+        }
+        const userJson: any = await userRes.json();
+        const userId = userJson?.data?.[0]?.id;
+        if (!userId) {
+          res.status(404).json({ error: `Kitsu user "${slug}" not found.` });
+          return;
+        }
+        const kinds = rawKinds === 'anime' ? ['anime'] : rawKinds === 'manga' ? ['manga'] : ['anime', 'manga'];
+        const mapStatus = (s: string) =>
+          s === 'completed'
+            ? 'Completed'
+            : s === 'current'
+              ? 'In progress'
+              : s === 'on_hold'
+                ? 'Paused'
+                : s === 'dropped'
+                  ? 'Dropped'
+                  : 'Planning';
+        for (const kind of kinds) {
+          let nextUrl = `https://kitsu.io/api/edge/users/${encodeURIComponent(userId)}/library-entries?filter[kind]=${kind}&include=${kind}&page[limit]=100`;
+          for (let page = 0; page < 4 && nextUrl; page++) {
+            const lr = await fetchWithAbort(nextUrl);
+            if (!lr.ok) break;
+            const ljson: any = await lr.json();
+            const includedMap = new Map<string, any>();
+            for (const inc of ljson?.included || []) {
+              includedMap.set(`${inc.type}:${inc.id}`, inc);
+            }
+            for (const entry of ljson?.data || []) {
+              const rel = entry?.relationships?.[kind]?.data;
+              const media = rel ? includedMap.get(`${rel.type}:${rel.id}`) : null;
+              const attr = media?.attributes;
+              if (!attr) continue;
+              const title = String(attr.canonicalTitle || attr.titles?.en || attr.titles?.en_jp || '').trim();
+              if (!title) continue;
+              const eAttr = entry.attributes || {};
+              const status = mapStatus(String(eAttr.status || 'planned'));
+              const total = Number(kind === 'anime' ? attr.episodeCount : attr.chapterCount) || null;
+              const current = Number(eAttr.progress) || null;
+              const progress =
+                status === 'Completed'
+                  ? 100
+                  : total && current
+                    ? Math.min(100, Math.round((current / total) * 100))
+                    : 0;
+              const ratingTwenty = Number(eAttr.ratingTwenty);
+              const rating =
+                Number.isFinite(ratingTwenty) && ratingTwenty > 0 ? Number((ratingTwenty / 2).toFixed(1)) : null;
+              const yearMatch = String(attr.startDate || '').match(/^(\d{4})/);
+              candidates.push({
+                title,
+                type: kind === 'manga' ? 'Manga' : 'Anime',
+                status,
+                creator: '',
+                year: yearMatch ? Number(yearMatch[1]) : null,
+                rating,
+                progress,
+                progressCurrent: current,
+                progressTotal: total,
+                genre: '',
+                shelves: `Kitsu (${slug})`,
+                note: String(eAttr.notes || ''),
+                releaseDate: String(attr.startDate || ''),
+                provider: 'kitsu-import',
+                providerId: String(media.id),
+                poster: String(attr.posterImage?.large || attr.posterImage?.medium || ''),
+                banner: String(attr.coverImage?.large || attr.coverImage?.original || ''),
+                externalUrl: `https://kitsu.io/${kind}/${attr.slug || media.id}`,
+                externalIds: { kitsu: String(media.id) },
+              });
+            }
+            const nextLink = String(ljson?.links?.next || '');
+            nextUrl = nextLink.startsWith('https://kitsu.io/') ? nextLink : '';
+          }
+        }
+        res.json({ sourceLabel: `Kitsu (@${slug})`, candidates });
+        return;
+      }
+
+      if (source === 'mal') {
+        const userName = safeUsername(identifier);
+        if (!userName) {
+          res.status(400).json({ error: 'Invalid MyAnimeList username.' });
+          return;
+        }
+        const kinds: Array<'anime' | 'manga'> =
+          rawKinds === 'anime' ? ['anime'] : rawKinds === 'manga' ? ['manga'] : ['anime', 'manga'];
+        const mapMalStatus = (code: number) =>
+          code === 2
+            ? 'Completed'
+            : code === 1
+              ? 'In progress'
+              : code === 3
+                ? 'Paused'
+                : code === 4
+                  ? 'Dropped'
+                  : 'Planning';
+        for (const kind of kinds) {
+          let loaded = false;
+          // Primary: MyAnimeList public load.json (fast, reliable pagination)
+          for (let offset = 0; offset <= 600; offset += 300) {
+            const url = `https://myanimelist.net/${kind}list/${encodeURIComponent(userName)}/load.json?offset=${offset}&status=7`;
+            const r = await fetchWithAbort(url).catch(() => null);
+            if (!r || !r.ok) break;
+            const list: any = await r.json().catch(() => null);
+            if (!Array.isArray(list)) break;
+            loaded = true;
+            for (const row of list) {
+              const title = String(kind === 'anime' ? row.anime_title : row.manga_title || row.anime_title || '').trim();
+              if (!title) continue;
+              const status = mapMalStatus(Number(row.status));
+              const total = Number(kind === 'anime' ? row.anime_num_episodes : row.manga_num_chapters) || null;
+              const current = Number(kind === 'anime' ? row.num_watched_episodes : row.num_read_chapters) || null;
+              const progress =
+                status === 'Completed'
+                  ? 100
+                  : total && current
+                    ? Math.min(100, Math.round((current / total) * 100))
+                    : 0;
+              const score = Number(row.score);
+              const rating = Number.isFinite(score) && score > 0 ? Number(score.toFixed(1)) : null;
+              const yearRaw = String(kind === 'anime' ? row.anime_start_date_string : row.manga_start_date_string || '');
+              const ym = yearRaw.match(/(\d{2,4})$/);
+              let year: number | null = null;
+              if (ym) {
+                const n = Number(ym[1]);
+                year = n < 100 ? (n >= 50 ? 1900 + n : 2000 + n) : n;
+              }
+              const rawImg = String(kind === 'anime' ? row.anime_image_path : row.manga_image_path || '');
+              candidates.push({
+                title,
+                type: kind === 'manga' ? 'Manga' : 'Anime',
+                status,
+                creator: '',
+                year,
+                rating,
+                progress,
+                progressCurrent: current,
+                progressTotal: total,
+                genre: '',
+                shelves: `MyAnimeList (${userName})`,
+                note: String(row.comments || ''),
+                releaseDate: '',
+                provider: 'mal-import',
+                providerId: String(kind === 'anime' ? row.anime_id : row.manga_id || ''),
+                poster: rawImg.startsWith('http') ? rawImg : '',
+                externalUrl: `https://myanimelist.net/${kind}/${kind === 'anime' ? row.anime_id : row.manga_id}`,
+              });
+            }
+            if (list.length < 300) break;
+          }
+          // Fallback: Jikan v4 public API
+          if (!loaded) {
+            const jRes = await fetchWithAbort(`https://api.jikan.moe/v4/users/${encodeURIComponent(userName)}/${kind}list`).catch(() => null);
+            if (jRes?.ok) {
+              const jJson: any = await jRes.json().catch(() => null);
+              for (const row of jJson?.data || []) {
+                const title = String(row?.entry?.title || '').trim();
+                if (!title) continue;
+                candidates.push({
+                  title,
+                  type: kind === 'manga' ? 'Manga' : 'Anime',
+                  status: 'Planning',
+                  creator: '',
+                  year: null,
+                  rating: Number(row?.score) > 0 ? Number(row.score) : null,
+                  progress: 0,
+                  progressCurrent: null,
+                  progressTotal: null,
+                  genre: '',
+                  shelves: `MyAnimeList (${userName})`,
+                  note: '',
+                  releaseDate: '',
+                  provider: 'mal-import',
+                  providerId: String(row?.entry?.mal_id || ''),
+                  poster: String(row?.entry?.images?.jpg?.large_image_url || row?.entry?.images?.jpg?.image_url || ''),
+                  externalUrl: String(row?.entry?.url || ''),
+                });
+              }
+            }
+          }
+        }
+        if (candidates.length === 0) {
+          res.status(404).json({
+            error: `No public entries found for MyAnimeList user "${userName}". Make sure the list is set to Public, or export XML from MAL and drop it above.`,
+          });
+          return;
+        }
+        res.json({ sourceLabel: `MyAnimeList (@${userName})`, candidates });
+        return;
+      }
+
+      if (source === 'letterboxd') {
+        const userName = safeUsername(identifier.replace(/^@/, ''));
+        if (!userName) {
+          res.status(400).json({ error: 'Invalid Letterboxd username.' });
+          return;
+        }
+        const r = await fetchWithAbort(`https://letterboxd.com/${encodeURIComponent(userName)}/rss/`);
+        if (!r.ok) {
+          res.status(404).json({ error: `Could not load Letterboxd RSS feed for "${userName}". Check the username and public privacy setting.` });
+          return;
+        }
+        const xml = await r.text();
+        const items = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+        for (const item of items) {
+          const title = extractTag(item, 'letterboxd:filmTitle') || extractTag(item, 'title').replace(/,\s*\d{4}.*$/, '').trim();
+          if (!title) continue;
+          const year = Number(extractTag(item, 'letterboxd:filmYear')) || null;
+          const memberRating = Number(extractTag(item, 'letterboxd:memberRating'));
+          const rating = Number.isFinite(memberRating) && memberRating > 0 ? Number((memberRating * 2).toFixed(1)) : null;
+          const watchedDate = extractTag(item, 'letterboxd:watchedDate');
+          const desc = extractTag(item, 'description');
+          const imgMatch = desc.match(/<img[^>]+src="([^"]+)"/i);
+          const poster = imgMatch ? imgMatch[1] : '';
+          const link = extractTag(item, 'link');
+          candidates.push({
+            title,
+            type: 'Movie',
+            status: 'Completed',
+            creator: '',
+            year,
+            rating,
+            progress: 100,
+            progressCurrent: 1,
+            progressTotal: 1,
+            genre: '',
+            shelves: `Letterboxd (@${userName})`,
+            note: stripHtml(desc).slice(0, 400),
+            releaseDate: watchedDate,
+            provider: 'letterboxd-rss',
+            poster,
+            externalUrl: link,
+          });
+        }
+        res.json({ sourceLabel: `Letterboxd RSS (@${userName})`, candidates });
+        return;
+      }
+
+      if (source === 'goodreads') {
+        const idMatch = identifier.match(/(\d+)/);
+        const userId = idMatch ? idMatch[1] : '';
+        if (!userId) {
+          res.status(400).json({ error: 'Please paste your Goodreads profile URL (e.g. goodreads.com/user/show/123456) or numeric user ID.' });
+          return;
+        }
+        const r = await fetchWithAbort(`https://www.goodreads.com/review/list_rss/${encodeURIComponent(userId)}?shelf=%23ALL%23`);
+        if (!r.ok) {
+          res.status(404).json({ error: `Could not load Goodreads RSS feed for user ID ${userId}. Make sure your shelves are public.` });
+          return;
+        }
+        const xml = await r.text();
+        const items = xml.match(/<item>[\s\S]*?<\/item>/gi) || [];
+        for (const item of items) {
+          const title = extractTag(item, 'title');
+          if (!title) continue;
+          const author = extractTag(item, 'author_name');
+          const year = Number(extractTag(item, 'book_published')) || null;
+          const userRating = Number(extractTag(item, 'user_rating'));
+          const rating = Number.isFinite(userRating) && userRating > 0 ? Number((userRating * 2).toFixed(1)) : null;
+          const shelves = extractTag(item, 'user_shelves');
+          const lowerShelf = shelves.toLowerCase();
+          const status = lowerShelf.includes('currently-reading')
+            ? 'In progress'
+            : lowerShelf.includes('to-read')
+              ? 'Planning'
+              : 'Completed';
+          const poster = extractTag(item, 'book_large_image_url') || extractTag(item, 'book_image_url');
+          const link = extractTag(item, 'link');
+          candidates.push({
+            title,
+            type: 'Book',
+            status,
+            creator: author,
+            year,
+            rating,
+            progress: status === 'Completed' ? 100 : 0,
+            progressCurrent: null,
+            progressTotal: null,
+            genre: '',
+            shelves: shelves ? `Goodreads, ${shelves}` : 'Goodreads RSS',
+            note: stripHtml(extractTag(item, 'user_review')).slice(0, 400),
+            releaseDate: '',
+            provider: 'goodreads-rss',
+            poster,
+            externalUrl: link,
+          });
+        }
+        res.json({ sourceLabel: `Goodreads RSS (#${userId})`, candidates });
+        return;
+      }
+
+      res.status(400).json({ error: `Unsupported profile importer "${source}".` });
+    } catch (err: any) {
+      const msg = err?.name === 'AbortError' ? 'The tracker took too long to respond. Please try again.' : (err?.message || 'Failed to import profile.');
+      res.status(502).json({ error: msg });
+    }
   });
 
   // Jellyfin & Self-Host Integration Status

@@ -552,6 +552,70 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
     if (matchedSimkl && candidates.length > 0) return { sourceLabel: 'Simkl JSON Export', candidates };
   }
 
+  // Anime-Planet JSON export ({ entries: [...] } or { anime/manga: [...] } or array with anime-planet URLs/fields)
+  const apRows: any[] = Array.isArray(parsed?.entries)
+    ? parsed.entries
+    : Array.isArray(parsed?.anime) || Array.isArray(parsed?.manga)
+      ? [
+          ...(Array.isArray(parsed?.anime) ? parsed.anime.map((r: any) => ({ ...r, _apKind: 'Anime' })) : []),
+          ...(Array.isArray(parsed?.manga) ? parsed.manga.map((r: any) => ({ ...r, _apKind: 'Manga' })) : []),
+        ]
+      : Array.isArray(parsed)
+        ? parsed
+        : [];
+  const looksAnimePlanet =
+    apRows.length > 0 &&
+    apRows.some(
+      (r: any) =>
+        (typeof r?.url === 'string' && r.url.includes('anime-planet.com')) ||
+        (typeof r?.status === 'string' && /^(watched|want to watch|won't watch|stalled|reading|want to read|read)$/i.test(r.status.trim()) && (r?.eps !== undefined || r?.chapters !== undefined || r?.name !== undefined))
+    );
+  if (looksAnimePlanet) {
+    for (const row of apRows) {
+      const title = String(row?.name || row?.title || '').trim();
+      if (!title) continue;
+      const urlStr = String(row?.url || '');
+      const inferredType: MediaType =
+        row?._apKind === 'Manga' || urlStr.includes('/manga/') || row?.chapters !== undefined ? 'Manga' : 'Anime';
+      const rawStatus = String(row?.status || '').trim().toLowerCase();
+      const status: MediaStatus =
+        rawStatus === 'watched' || rawStatus === 'read' || rawStatus === 'completed'
+          ? 'Completed'
+          : rawStatus === 'watching' || rawStatus === 'reading'
+            ? 'In progress'
+            : rawStatus === 'stalled' || rawStatus === 'on hold' || rawStatus === 'paused'
+              ? 'Paused'
+              : rawStatus === 'dropped' || rawStatus === "won't watch" || rawStatus === "won't read"
+                ? 'Dropped'
+                : 'Planning';
+      const rawScore = Number(row?.rating ?? row?.score);
+      // Anime-Planet uses 0.5–5 star ratings; convert to 0–10 scale
+      const rating =
+        Number.isFinite(rawScore) && rawScore > 0
+          ? Number((rawScore <= 5 ? rawScore * 2 : rawScore).toFixed(1))
+          : null;
+      const current = Number(row?.eps ?? row?.watched ?? row?.chapters ?? row?.read) || null;
+      candidates.push({
+        title,
+        type: inferredType,
+        status,
+        creator: '',
+        year: Number(row?.year) || null,
+        rating,
+        progress: status === 'Completed' ? 100 : 0,
+        progressCurrent: current,
+        progressTotal: null,
+        genre: '',
+        shelves: 'Anime-Planet Import',
+        note: String(row?.notes || row?.note || ''),
+        releaseDate: '',
+        provider: 'anime-planet-import',
+        externalUrl: urlStr.startsWith('http') ? urlStr : '',
+      });
+    }
+    if (candidates.length > 0) return { sourceLabel: 'Anime-Planet JSON Export', candidates };
+  }
+
   // Playnite / Yamtrack / Generic array JSON export
   const arr = Array.isArray(parsed)
     ? parsed

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   FileUp,
   Film,
   Frame,
@@ -41,6 +42,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { LayeredCustomizationPanel } from './LayeredCustomizationPanel';
 import { EverythingCustomPanel } from './EverythingCustomPanel';
 import { AppUpdatePanel } from './AppUpdatePanel';
+import { ProfileImportCard } from './ProfileImportCard';
 import { HelpTip } from './HelpTip';
 import { ACCENT_SWATCHES, THEME_LIST, createSkinPresetJson, parseSkinPresetJson } from '../lib/themes';
 import {
@@ -208,8 +210,9 @@ export const StudioPage: React.FC<StudioPageProps> = ({
   const [pullingJellyfin, setPullingJellyfin] = useState(false);
   const [sourceStatus, setSourceStatus] = useState<{
     keylessSources: Array<{ name: string; formats: string[] }>;
-    optionalEnvKeys: Array<{ envVar: string; label: string; formats: string; active: boolean; configured: boolean }>;
+    optionalEnvKeys: Array<{ envVar: string; label: string; formats: string; signupUrl?: string; active: boolean; configured: boolean }>;
   } | null>(null);
+  const [refreshingSources, setRefreshingSources] = useState(false);
   const [importPreview, setImportPreview] = useState<ImportPreviewReport | null>(null);
   const [draggingImport, setDraggingImport] = useState(false);
   const [newMoodInput, setNewMoodInput] = useState('');
@@ -260,6 +263,28 @@ export const StudioPage: React.FC<StudioPageProps> = ({
     listSnapshots(activeVaultId).then(setSnapshots).catch(() => {});
   }, [state.updatedAt, activeVaultId]);
 
+  const refreshSourceStatus = async (notify = false) => {
+    setRefreshingSources(true);
+    try {
+      const r = await fetch('/api/integrations/sources', { cache: 'no-store' });
+      const d = r.ok ? await r.json() : null;
+      if (d?.keylessSources) {
+        setSourceStatus(d);
+        if (notify) {
+          const activeCount = (d.optionalEnvKeys || []).filter((k: any) => k.configured).length;
+          setStatusMessage({
+            ok: true,
+            text: `Re-checked server status: ${activeCount} optional key${activeCount === 1 ? '' : 's'} active.`,
+          });
+        }
+      }
+    } catch {
+      if (notify) setStatusMessage({ ok: false, text: 'Could not reach server to check key status.' });
+    } finally {
+      setRefreshingSources(false);
+    }
+  };
+
   useEffect(() => {
     fetch('/api/integrations/status')
       .then((r) => (r.ok ? r.json() : null))
@@ -267,12 +292,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({
         if (d?.jellyfinWebhookUrl) setWebhookUrl(d.jellyfinWebhookUrl);
       })
       .catch(() => {});
-    fetch('/api/integrations/sources')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.keylessSources) setSourceStatus(d);
-      })
-      .catch(() => {});
+    void refreshSourceStatus(false);
   }, []);
 
   const effectiveWebhookUrl = useMemo(() => {
@@ -1830,7 +1850,7 @@ export const StudioPage: React.FC<StudioPageProps> = ({
             <FileUp className="h-5 w-5 text-[var(--vb-accent)]" /> Zero-Friction Smart Importers
           </h2>
           <p className="mt-1 text-xs text-[var(--vb-muted)]">
-            Drop an export from <strong>Vastbound JSON / CSV</strong>, <strong>Letterboxd</strong>, <strong>IMDb</strong>,{' '}
+            Drop an export from <strong>Vastbound JSON / CSV</strong>, <strong>Anime-Planet JSON</strong>, <strong>Letterboxd</strong>, <strong>IMDb</strong>,{' '}
             <strong>Trakt</strong>, <strong>Simkl</strong>, <strong>Goodreads</strong>, <strong>The StoryGraph</strong>,{' '}
             <strong>Backloggd / HLTB</strong>, <strong>Steam JSON/CSV</strong>, <strong>Playnite JSON</strong>,{' '}
             <strong>MyAnimeList XML</strong>, <strong>AniList JSON</strong>, <strong>Tachiyomi / Mihon Backup</strong>,{' '}
@@ -1937,6 +1957,12 @@ export const StudioPage: React.FC<StudioPageProps> = ({
           </div>
         )}
       </section>
+
+      <ProfileImportCard
+        state={state}
+        onPreviewReady={(report) => setImportPreview(report)}
+        onNotify={(ok, text) => setStatusMessage({ ok, text })}
+      />
         </div>
       )}
 
@@ -2502,21 +2528,99 @@ export const StudioPage: React.FC<StudioPageProps> = ({
                 </p>
               </div>
               {sourceStatus && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleCopy(
-                      sourceStatus.optionalEnvKeys.map((k) => `${k.envVar}=`).join('\n'),
-                      '.env key template'
-                    )
-                  }
-                  className="inline-flex shrink-0 items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3.5 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
-                  style={{ borderRadius: '8px' }}
-                >
-                  <Copy className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
-                  Copy .env template
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const lines = [
+                        '# Optional Vastbound server-side API keys (leave blank any you do not need)',
+                        ...sourceStatus.optionalEnvKeys.map(
+                          (k) => `# ${k.label} (${k.formats})\n${k.envVar}=`
+                        ),
+                      ].join('\n\n');
+                      const blob = new Blob([lines + '\n'], { type: 'text/plain;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = '.env.example';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      setStatusMessage({ ok: true, text: 'Downloaded ready-to-fill .env.example template.' });
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 bg-[var(--vb-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-95"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download .env file
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopy(
+                        sourceStatus.optionalEnvKeys.map((k) => `${k.envVar}=`).join('\n'),
+                        '.env key template'
+                      )
+                    }
+                    className="inline-flex shrink-0 items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <Copy className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
+                    Copy .env
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopy(
+                        `environment:\n${sourceStatus.optionalEnvKeys.map((k) => `  - ${k.envVar}=`).join('\n')}`,
+                        'Docker Compose environment block'
+                      )
+                    }
+                    className="inline-flex shrink-0 items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)]"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <Copy className="h-3.5 w-3.5 text-[var(--vb-accent)]" />
+                    Copy Docker YAML
+                  </button>
+                  <button
+                    type="button"
+                    disabled={refreshingSources}
+                    onClick={() => void refreshSourceStatus(true)}
+                    className="inline-flex shrink-0 items-center gap-1.5 border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] px-3 py-2 text-xs font-medium text-[var(--vb-text)] hover:border-[var(--vb-accent)] disabled:opacity-50"
+                    style={{ borderRadius: '8px' }}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${refreshingSources ? 'animate-spin' : ''}`} />
+                    Re-check status
+                  </button>
+                </div>
               )}
+            </div>
+
+            {/* Super-simple 3-step visual guide */}
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="space-y-1 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/40 p-3.5 text-xs" style={{ borderRadius: '10px' }}>
+                <p className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
+                  Step 1 · Grab a free key
+                </p>
+                <p className="leading-relaxed text-[var(--vb-muted)]">
+                  Optional! Click any <strong className="text-[var(--vb-text)]">Get key →</strong> link below only for the extra providers you want.
+                </p>
+              </div>
+              <div className="space-y-1 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/40 p-3.5 text-xs" style={{ borderRadius: '10px' }}>
+                <p className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
+                  Step 2 · Paste into .env
+                </p>
+                <p className="leading-relaxed text-[var(--vb-muted)]">
+                  Click <strong className="text-[var(--vb-text)]">Download .env file</strong> (rename to <code>.env</code>) or copy a single line, then paste your key right after <code>=</code>.
+                </p>
+              </div>
+              <div className="space-y-1 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/40 p-3.5 text-xs" style={{ borderRadius: '10px' }}>
+                <p className="font-mono-num text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--vb-accent)]">
+                  Step 3 · Restart & confirm
+                </p>
+                <p className="leading-relaxed text-[var(--vb-muted)]">
+                  Restart the server (or <code>docker compose up -d</code>) and click <strong className="text-[var(--vb-text)]">Re-check status</strong> to see the dot turn green.
+                </p>
+              </div>
             </div>
 
             {sourceStatus ? (
@@ -2564,6 +2668,16 @@ export const StudioPage: React.FC<StudioPageProps> = ({
                             >
                               <Copy className="h-3 w-3" />
                             </button>
+                            {k.signupUrl && (
+                              <a
+                                href={k.signupUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-[var(--vb-accent)] hover:underline"
+                              >
+                                Get key <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            )}
                           </p>
                           <p className="text-[11px] text-[var(--vb-muted)]">{k.formats}</p>
                         </div>
