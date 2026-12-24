@@ -197,7 +197,144 @@ function parseMalXml(text: string): { sourceLabel: string; candidates: ParsedImp
   return { sourceLabel: isManga ? 'MyAnimeList Manga XML' : 'MyAnimeList Anime XML', candidates };
 }
 
-function parseJsonExport(text: string): { sourceLabel: string; candidates: ParsedImportCandidate[] } {
+function parseRssXml(text: string): { sourceLabel: string; candidates: ParsedImportCandidate[] } {
+  const isLetterboxd = /letterboxd:/i.test(text) || /letterboxd\.com/i.test(text);
+  const isGoodreads = /goodreads\.com/i.test(text) || /<author_name>/i.test(text);
+  const blocks = text.match(/<(?:item|entry)(?:\s[^>]*)?>[\s\S]*?<\/(?:item|entry)>/gi) || [];
+  const decode = (s: string) =>
+    s
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .trim();
+  const candidates: ParsedImportCandidate[] = [];
+  for (const b of blocks) {
+    const title = decode(
+      xmlTag(b, 'letterboxd:filmTitle') ||
+        xmlTag(b, 'title').replace(/,\s*\d{4}.*$/, '')
+    );
+    if (!title) continue;
+    if (isLetterboxd) {
+      const year = Number(xmlTag(b, 'letterboxd:filmYear')) || null;
+      const rating = scaleRatingToTen(xmlTag(b, 'letterboxd:memberRating'), 5);
+      const desc = decode(xmlTag(b, 'description'));
+      const imgMatch = desc.match(/<img[^>]+src="([^"]+)"/i);
+      candidates.push({
+        title,
+        type: 'Movie',
+        status: 'Completed',
+        creator: '',
+        year,
+        rating,
+        progress: 100,
+        progressCurrent: 1,
+        progressTotal: 1,
+        genre: '',
+        shelves: 'Letterboxd RSS Import',
+        note: desc.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300),
+        releaseDate: xmlTag(b, 'letterboxd:watchedDate'),
+        provider: 'letterboxd-rss',
+        poster: imgMatch ? imgMatch[1] : '',
+        externalUrl: xmlTag(b, 'link'),
+      });
+    } else if (isGoodreads) {
+      const shelves = decode(xmlTag(b, 'user_shelves'));
+      const status = normalizeStatus(shelves || 'Completed');
+      candidates.push({
+        title,
+        type: 'Book',
+        status,
+        creator: decode(xmlTag(b, 'author_name')),
+        year: Number(xmlTag(b, 'book_published')) || null,
+        rating: scaleRatingToTen(xmlTag(b, 'user_rating'), 5),
+        progress: status === 'Completed' ? 100 : 0,
+        progressCurrent: null,
+        progressTotal: null,
+        genre: '',
+        shelves: shelves ? `Goodreads, ${shelves}` : 'Goodreads RSS Import',
+        note: decode(xmlTag(b, 'user_review')).replace(/<[^>]+>/g, ' ').trim().slice(0, 300),
+        releaseDate: '',
+        provider: 'goodreads-rss',
+        poster: xmlTag(b, 'book_large_image_url') || xmlTag(b, 'book_image_url'),
+        externalUrl: xmlTag(b, 'link'),
+      });
+    } else {
+      candidates.push({
+        title,
+        type: 'Movie',
+        status: 'Planning',
+        creator: '',
+        year: null,
+        rating: null,
+        progress: 0,
+        progressCurrent: null,
+        progressTotal: null,
+        genre: '',
+        shelves: 'RSS Import',
+        note: decode(xmlTag(b, 'description')).replace(/<[^>]+>/g, ' ').trim().slice(0, 240),
+        releaseDate: '',
+        provider: 'rss-import',
+        externalUrl: xmlTag(b, 'link'),
+      });
+    }
+  }
+  return {
+    sourceLabel: isLetterboxd ? 'Letterboxd RSS XML' : isGoodreads ? 'Goodreads RSS XML' : 'RSS / Atom XML Feed',
+    candidates,
+  };
+}
+
+function collectObjectArrays(root: any, maxDepth = 3): Array<{ key: string; rows: any[] }> {
+  const found: Array<{ key: string; rows: any[] }> = [];
+  const visit = (node: any, key: string, depth: number) => {
+    if (!node || depth > maxDepth) return;
+    if (Array.isArray(node)) {
+      if (node.length > 0 && node.some((el) => el && typeof el === 'object' && !Array.isArray(el))) {
+        found.push({ key, rows: node });
+      }
+      return;
+    }
+    if (typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) {
+        visit(v, k, depth + 1);
+      }
+    }
+  };
+  visit(root, 'root', 0);
+  return found;
+}
+
+function extractEntryTitle(row: any): string {
+  const direct =
+    row?.title ||
+    row?.name ||
+    row?.Name ||
+    row?.Title ||
+    row?.series_title ||
+    row?.anime_title ||
+    row?.manga_title ||
+    row?.media_title ||
+    row?.book_title ||
+    row?.display_name ||
+    row?.english ||
+    row?.romaji ||
+    row?.slug;
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  if (direct && typeof direct === 'object') {
+    const nested = direct.english || direct.romaji || direct.userPreferred || direct.native || direct.en || direct.en_jp;
+    if (typeof nested === 'string' && nested.trim()) return nested.trim();
+  }
+  const nestedMedia = row?.media || row?.anime || row?.manga || row?.show || row?.movie || row?.entry || row?.item || row?.book;
+  if (nestedMedia && typeof nestedMedia === 'object' && nestedMedia !== row) {
+    return extractEntryTitle(nestedMedia);
+  }
+  return '';
+}
+
+function parseJsonExport(text: string): { sourceLabel: string; candidates: ParsedImportCandidate[]; debugHint?: string } {
   const parsed = JSON.parse(text);
   const candidates: ParsedImportCandidate[] = [];
 
@@ -552,123 +689,219 @@ function parseJsonExport(text: string): { sourceLabel: string; candidates: Parse
     if (matchedSimkl && candidates.length > 0) return { sourceLabel: 'Simkl JSON Export', candidates };
   }
 
-  // Anime-Planet JSON export ({ entries: [...] } or { anime/manga: [...] } or array with anime-planet URLs/fields)
-  const apRows: any[] = Array.isArray(parsed?.entries)
-    ? parsed.entries
-    : Array.isArray(parsed?.anime) || Array.isArray(parsed?.manga)
-      ? [
-          ...(Array.isArray(parsed?.anime) ? parsed.anime.map((r: any) => ({ ...r, _apKind: 'Anime' })) : []),
-          ...(Array.isArray(parsed?.manga) ? parsed.manga.map((r: any) => ({ ...r, _apKind: 'Manga' })) : []),
-        ]
-      : Array.isArray(parsed)
-        ? parsed
-        : [];
+  // Anime-Planet JSON export (supports anime_list, manga_list, entries array, status-keyed maps, relative /anime/ or /manga/ URLs, and nested user/entries exports)
+  const apBuckets: Array<{ rows: any[]; defaultType: MediaType; fallbackStatus?: MediaStatus }> = [];
+  const pushIfArray = (val: any, defaultType: MediaType, fallbackStatus?: MediaStatus) => {
+    if (Array.isArray(val) && val.length > 0) apBuckets.push({ rows: val, defaultType, fallbackStatus });
+  };
+  const apStatusMap = (k: string): MediaStatus | undefined => {
+    const l = k.toLowerCase();
+    if (l.includes('watched') || l.includes('completed') || l === 'read') return 'Completed';
+    if (l.includes('watching') || l.includes('reading') || l.includes('current')) return 'In progress';
+    if (l.includes('stalled') || l.includes('hold') || l.includes('pause')) return 'Paused';
+    if (l.includes('dropped') || l.includes("won't") || l.includes('wont')) return 'Dropped';
+    if (l.includes('want') || l.includes('plan')) return 'Planning';
+    return undefined;
+  };
+  pushIfArray(parsed?.anime_list, 'Anime');
+  pushIfArray(parsed?.manga_list, 'Manga');
+  pushIfArray(parsed?.entries, parsed?.type === 'manga' || parsed?.kind === 'manga' ? 'Manga' : 'Anime');
+  if (parsed?.entries && typeof parsed.entries === 'object' && !Array.isArray(parsed.entries)) {
+    for (const [k, v] of Object.entries(parsed.entries)) {
+      pushIfArray(v, k.toLowerCase().includes('manga') ? 'Manga' : 'Anime', apStatusMap(k));
+    }
+  }
+  if (Array.isArray(parsed?.anime) || Array.isArray(parsed?.manga)) {
+    pushIfArray(parsed?.anime, 'Anime');
+    pushIfArray(parsed?.manga, 'Manga');
+  }
+  if (Array.isArray(parsed?.data?.entries)) {
+    pushIfArray(parsed.data.entries, 'Anime');
+  }
+  if (Array.isArray(parsed?.data?.anime_list)) pushIfArray(parsed.data.anime_list, 'Anime');
+  if (Array.isArray(parsed?.data?.manga_list)) pushIfArray(parsed.data.manga_list, 'Manga');
+  if (Array.isArray(parsed?.list)) pushIfArray(parsed.list, 'Anime');
+  if (Array.isArray(parsed)) pushIfArray(parsed, 'Anime');
+
+  const apAllRows = apBuckets.flatMap((b) => b.rows);
   const looksAnimePlanet =
-    apRows.length > 0 &&
-    apRows.some(
-      (r: any) =>
-        (typeof r?.url === 'string' && r.url.includes('anime-planet.com')) ||
-        (typeof r?.status === 'string' && /^(watched|want to watch|won't watch|stalled|reading|want to read|read)$/i.test(r.status.trim()) && (r?.eps !== undefined || r?.chapters !== undefined || r?.name !== undefined))
-    );
+    Boolean(parsed?.anime_list || parsed?.manga_list) ||
+    (parsed?.user && parsed?.entries) ||
+    (apAllRows.length > 0 &&
+      apAllRows.some((r: any) => {
+        if (!r || typeof r !== 'object') return false;
+        const u = String(r.url || r.link || r.href || '');
+        const st = String(r.status || r.watch_status || r.list_status || '').trim();
+        return (
+          u.includes('anime-planet.com') ||
+          /^\/(?:anime|manga)\//i.test(u) ||
+          (/^(watched|watching|want to watch|won't watch|wont watch|stalled|dropped|reading|want to read|won't read|read)$/i.test(st) &&
+            (r.name !== undefined || r.title !== undefined || r.eps !== undefined || r.chapters !== undefined || r.watched !== undefined || r.total_episodes !== undefined || r.score !== undefined || r.rating !== undefined))
+        );
+      }));
   if (looksAnimePlanet) {
-    for (const row of apRows) {
-      const title = String(row?.name || row?.title || '').trim();
-      if (!title) continue;
-      const urlStr = String(row?.url || '');
-      const inferredType: MediaType =
-        row?._apKind === 'Manga' || urlStr.includes('/manga/') || row?.chapters !== undefined ? 'Manga' : 'Anime';
-      const rawStatus = String(row?.status || '').trim().toLowerCase();
-      const status: MediaStatus =
-        rawStatus === 'watched' || rawStatus === 'read' || rawStatus === 'completed'
-          ? 'Completed'
-          : rawStatus === 'watching' || rawStatus === 'reading'
-            ? 'In progress'
-            : rawStatus === 'stalled' || rawStatus === 'on hold' || rawStatus === 'paused'
-              ? 'Paused'
-              : rawStatus === 'dropped' || rawStatus === "won't watch" || rawStatus === "won't read"
-                ? 'Dropped'
-                : 'Planning';
-      const rawScore = Number(row?.rating ?? row?.score);
-      // Anime-Planet uses 0.5–5 star ratings; convert to 0–10 scale
-      const rating =
-        Number.isFinite(rawScore) && rawScore > 0
-          ? Number((rawScore <= 5 ? rawScore * 2 : rawScore).toFixed(1))
-          : null;
-      const current = Number(row?.eps ?? row?.watched ?? row?.chapters ?? row?.read) || null;
-      candidates.push({
-        title,
-        type: inferredType,
-        status,
-        creator: '',
-        year: Number(row?.year) || null,
-        rating,
-        progress: status === 'Completed' ? 100 : 0,
-        progressCurrent: current,
-        progressTotal: null,
-        genre: '',
-        shelves: 'Anime-Planet Import',
-        note: String(row?.notes || row?.note || ''),
-        releaseDate: '',
-        provider: 'anime-planet-import',
-        externalUrl: urlStr.startsWith('http') ? urlStr : '',
-      });
+    for (const bucket of apBuckets) {
+      for (const row of bucket.rows) {
+        if (!row || typeof row !== 'object') continue;
+        const title = extractEntryTitle(row);
+        if (!title) continue;
+        const urlStr = String(row.url || row.link || row.href || '');
+        const inferredType: MediaType =
+          urlStr.includes('/manga/') ||
+          row.chapters !== undefined ||
+          row.chaps_read !== undefined ||
+          row.total_chapters !== undefined
+            ? 'Manga'
+            : urlStr.includes('/anime/') ||
+                row.eps !== undefined ||
+                row.total_episodes !== undefined ||
+                row.eps_watched !== undefined
+              ? 'Anime'
+              : bucket.defaultType;
+        const rawStatus = String(row.status || row.watch_status || row.list_status || '').trim().toLowerCase();
+        const status: MediaStatus =
+          rawStatus === 'watched' || rawStatus === 'read' || rawStatus === 'completed' || rawStatus === '1'
+            ? 'Completed'
+            : rawStatus === 'watching' || rawStatus === 'reading' || rawStatus === '2'
+              ? 'In progress'
+              : rawStatus === 'stalled' || rawStatus === 'on hold' || rawStatus === 'paused' || rawStatus === '5'
+                ? 'Paused'
+                : rawStatus === 'dropped' || rawStatus === "won't watch" || rawStatus === "wont watch" || rawStatus === "won't read" || rawStatus === '3'
+                  ? 'Dropped'
+                  : rawStatus === 'want to watch' || rawStatus === 'want to read' || rawStatus === 'plan to watch' || rawStatus === '4'
+                    ? 'Planning'
+                    : bucket.fallbackStatus || normalizeStatus(rawStatus || 'Planning');
+        const rawScore = Number(row.rating ?? row.score ?? row.my_rating ?? row.user_rating);
+        const rating =
+          Number.isFinite(rawScore) && rawScore > 0
+            ? Number((rawScore <= 5 ? rawScore * 2 : rawScore > 10 ? rawScore / 10 : rawScore).toFixed(1))
+            : null;
+        const current =
+          Number(row.eps ?? row.eps_watched ?? row.watched ?? row.progress ?? row.chapters ?? row.chaps_read ?? row.read) || null;
+        const total = Number(row.total_episodes ?? row.total_chapters ?? row.episodes ?? row.total) || null;
+        const progress =
+          status === 'Completed'
+            ? 100
+            : total && current
+              ? Math.min(100, Math.round((current / total) * 100))
+              : 0;
+        const fullUrl = urlStr.startsWith('http')
+          ? urlStr
+          : urlStr.startsWith('/')
+            ? `https://www.anime-planet.com${urlStr}`
+            : '';
+        candidates.push({
+          title,
+          type: inferredType,
+          status,
+          creator: String(row.studio || row.author || ''),
+          year: Number(row.year) || null,
+          rating,
+          progress,
+          progressCurrent: current,
+          progressTotal: total,
+          genre: Array.isArray(row.tags || row.genres) ? (row.tags || row.genres).slice(0, 3).join(', ') : '',
+          shelves: 'Anime-Planet Import',
+          note: String(row.notes || row.note || row.comments || ''),
+          releaseDate: '',
+          provider: 'anime-planet-import',
+          externalUrl: fullUrl,
+        });
+      }
     }
     if (candidates.length > 0) return { sourceLabel: 'Anime-Planet JSON Export', candidates };
   }
 
-  // Playnite / Yamtrack / Generic array JSON export
-  const arr = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray(parsed?.media)
-      ? parsed.media
-      : Array.isArray(parsed?.items)
-        ? parsed.items
-        : Array.isArray(parsed?.games)
-          ? parsed.games
-          : Array.isArray(parsed?.library)
-            ? parsed.library
-            : [];
-  const looksPlaynite = arr.some((r: any) => r?.CompletionStatus || r?.Playtime !== undefined || r?.PlatformIds);
-  for (const row of arr) {
-    const title = String(row?.title || row?.name || row?.Name || row?.Title || '').trim();
-    if (!title) continue;
-    const type = normalizeType(
-      String(row?.media_type || row?.type || row?.category || (looksPlaynite ? 'Game' : '')),
-      looksPlaynite ? 'Game' : 'Movie'
-    );
-    const status = normalizeStatus(String(row?.status || row?.CompletionStatus || row?.state || 'Planning'));
-    const rawScore = Number(row?.score ?? row?.rating ?? row?.UserScore);
-    const rating =
-      !Number.isNaN(rawScore) && rawScore > 0
-        ? rawScore > 10
-          ? Number((rawScore / 10).toFixed(1))
-          : Number(rawScore.toFixed(1))
-        : null;
-    candidates.push({
-      title,
-      type,
-      status,
-      creator: String(row?.creator || row?.author || row?.director || row?.Developers || ''),
-      year: Number(row?.year || row?.ReleaseYear) || null,
-      rating,
-      progress: status === 'Completed' ? 100 : Number(row?.progress) || 0,
-      progressCurrent: null,
-      progressTotal: null,
-      genre: Array.isArray(row?.genres || row?.Genres)
-        ? (row.genres || row.Genres).slice(0, 3).join(', ')
-        : String(row?.genre || ''),
-      shelves: String(row?.shelves || (looksPlaynite ? 'Playnite Import' : 'JSON Import')),
-      note: String(row?.notes || row?.note || row?.Notes || ''),
-      releaseDate: String(row?.release_date || row?.releaseDate || ''),
-      provider: String(row?.provider || (looksPlaynite ? 'playnite-import' : 'json-import')),
-      providerId: row?.providerId ? String(row.providerId) : undefined,
-      poster: typeof row?.poster === 'string' ? row.poster : typeof row?.image === 'string' ? row.image : '',
-      banner: typeof row?.banner === 'string' ? row.banner : '',
-      externalIds: row?.externalIds && typeof row.externalIds === 'object' ? row.externalIds : undefined,
-      externalUrl: String(row?.url || row?.externalUrl || ''),
-    });
+  // Playnite / Yamtrack / Generic resilient JSON export (handles nested arrays under any common key)
+  const knownArrays = [
+    { key: 'root', rows: Array.isArray(parsed) ? parsed : [] },
+    { key: 'media', rows: Array.isArray(parsed?.media) ? parsed.media : [] },
+    { key: 'items', rows: Array.isArray(parsed?.items) ? parsed.items : [] },
+    { key: 'entries', rows: Array.isArray(parsed?.entries) ? parsed.entries : [] },
+    { key: 'games', rows: Array.isArray(parsed?.games) ? parsed.games : [] },
+    { key: 'library', rows: Array.isArray(parsed?.library) ? parsed.library : [] },
+    { key: 'data', rows: Array.isArray(parsed?.data) ? parsed.data : [] },
+    { key: 'list', rows: Array.isArray(parsed?.list) ? parsed.list : [] },
+    { key: 'results', rows: Array.isArray(parsed?.results) ? parsed.results : [] },
+    { key: 'records', rows: Array.isArray(parsed?.records) ? parsed.records : [] },
+    { key: 'movies', rows: Array.isArray(parsed?.movies) ? parsed.movies : [] },
+    { key: 'shows', rows: Array.isArray(parsed?.shows) ? parsed.shows : [] },
+    { key: 'books', rows: Array.isArray(parsed?.books) ? parsed.books : [] },
+    { key: 'anime', rows: Array.isArray(parsed?.anime) ? parsed.anime : [] },
+    { key: 'manga', rows: Array.isArray(parsed?.manga) ? parsed.manga : [] },
+    { key: 'anime_list', rows: Array.isArray(parsed?.anime_list) ? parsed.anime_list : [] },
+    { key: 'manga_list', rows: Array.isArray(parsed?.manga_list) ? parsed.manga_list : [] },
+  ].filter((b) => b.rows.length > 0);
+
+  const bucketsToParse = knownArrays.length > 0 ? knownArrays : collectObjectArrays(parsed, 3);
+  const allRows = bucketsToParse.flatMap((b) => b.rows);
+  const looksPlaynite = allRows.some((r: any) => r?.CompletionStatus || r?.Playtime !== undefined || r?.PlatformIds);
+
+  const inferBucketType = (bucketKey: string, row: any): MediaType => {
+    const kl = bucketKey.toLowerCase();
+    const fallback: MediaType = looksPlaynite
+      ? 'Game'
+      : kl.includes('manga')
+        ? 'Manga'
+        : kl.includes('anime')
+          ? 'Anime'
+          : kl.includes('book')
+            ? 'Book'
+            : kl.includes('game')
+              ? 'Game'
+              : kl.includes('show') || kl.includes('tv')
+                ? 'TV'
+                : kl.includes('comic')
+                  ? 'Comic'
+                  : kl.includes('music') || kl.includes('album')
+                    ? 'Music'
+                    : 'Movie';
+    return normalizeType(String(row?.media_type || row?.type || row?.category || ''), fallback);
+  };
+
+  for (const bucket of bucketsToParse) {
+    for (const row of bucket.rows) {
+      if (!row || typeof row !== 'object') continue;
+      const title = extractEntryTitle(row);
+      if (!title) continue;
+      const type = inferBucketType(bucket.key, row);
+      const status = normalizeStatus(String(row?.status || row?.CompletionStatus || row?.state || 'Planning'));
+      const rawScore = Number(row?.score ?? row?.rating ?? row?.UserScore ?? row?.user_rating);
+      const rating =
+        Number.isFinite(rawScore) && rawScore > 0
+          ? Number((rawScore > 10 ? rawScore / 10 : rawScore <= 5 && String(row?.url || '').includes('anime-planet') ? rawScore * 2 : rawScore).toFixed(1))
+          : null;
+      candidates.push({
+        title,
+        type,
+        status,
+        creator: String(row?.creator || row?.author || row?.director || row?.Developers || row?.studio || ''),
+        year: Number(row?.year || row?.ReleaseYear) || null,
+        rating,
+        progress: status === 'Completed' ? 100 : Number(row?.progress) || 0,
+        progressCurrent: Number(row?.progressCurrent ?? row?.eps ?? row?.watched ?? row?.chapters) || null,
+        progressTotal: Number(row?.progressTotal ?? row?.total_episodes ?? row?.total_chapters) || null,
+        genre: Array.isArray(row?.genres || row?.Genres)
+          ? (row.genres || row.Genres).slice(0, 3).join(', ')
+          : String(row?.genre || ''),
+        shelves: String(row?.shelves || (looksPlaynite ? 'Playnite Import' : 'JSON Import')),
+        note: String(row?.notes || row?.note || row?.Notes || row?.comments || ''),
+        releaseDate: String(row?.release_date || row?.releaseDate || ''),
+        provider: String(row?.provider || (looksPlaynite ? 'playnite-import' : 'json-import')),
+        providerId: row?.providerId ? String(row.providerId) : undefined,
+        poster: typeof row?.poster === 'string' ? row.poster : typeof row?.image === 'string' ? row.image : '',
+        banner: typeof row?.banner === 'string' ? row.banner : '',
+        externalIds: row?.externalIds && typeof row.externalIds === 'object' ? row.externalIds : undefined,
+        externalUrl: String(row?.url || row?.externalUrl || ''),
+      });
+    }
   }
-  return { sourceLabel: looksPlaynite ? 'Playnite Games JSON' : 'Yamtrack / JSON Library', candidates };
+  const topKeys = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed).slice(0, 8) : [];
+  return {
+    sourceLabel: looksPlaynite ? 'Playnite Games JSON' : 'JSON Library',
+    candidates,
+    debugHint: topKeys.length > 0 ? `Top-level keys found: ${topKeys.join(', ')}` : undefined,
+  };
 }
 
 function parseSmartCsv(text: string): { sourceLabel: string; candidates: ParsedImportCandidate[] } {
@@ -997,15 +1230,19 @@ function parsePlainTextList(text: string): { sourceLabel: string; candidates: Pa
 
 export function previewSmartImport(state: VastboundState, fileName: string, rawText: string): ImportPreviewReport {
   try {
-    const trimmed = rawText.trim();
+    const trimmed = rawText.replace(/^\uFEFF/, '').trim();
     if (!trimmed) {
       return { sourceLabel: fileName, candidates: [], newCount: 0, mergeCount: 0, error: 'File is empty.' };
     }
 
     const lowerName = fileName.toLowerCase();
-    let parsed: { sourceLabel: string; candidates: ParsedImportCandidate[] };
+    let parsed: { sourceLabel: string; candidates: ParsedImportCandidate[]; debugHint?: string };
     if (trimmed.startsWith('<')) {
-      parsed = parseMalXml(trimmed);
+      if (/<(?:rss|feed)\b/i.test(trimmed)) {
+        parsed = parseRssXml(trimmed);
+      } else {
+        parsed = parseMalXml(trimmed);
+      }
     } else if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       parsed = parseJsonExport(trimmed);
     } else if (lowerName.endsWith('.txt') || lowerName.endsWith('.md') || !trimmed.split(/\r?\n/)[0].includes(',')) {
@@ -1020,7 +1257,7 @@ export function previewSmartImport(state: VastboundState, fileName: string, rawT
         candidates: [],
         newCount: 0,
         mergeCount: 0,
-        error: `Recognized ${parsed.sourceLabel}, but found 0 importable titles.`,
+        error: `Recognized ${parsed.sourceLabel}, but found 0 importable titles.${parsed.debugHint ? ` (${parsed.debugHint})` : ''}`,
       };
     }
 

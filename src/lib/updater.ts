@@ -1,27 +1,31 @@
 export interface SystemVersionInfo {
   name: string;
   version: string;
+  buildId?: string | null;
   commit?: string | null;
   branch?: string | null;
-  startedAt?: string;
-  nodeVersion?: string;
+  serverStartedAt?: string;
   cacheEntries?: number;
 }
 
 export interface UpdateCheckResult {
   checkedAt: string;
   currentVersion: string;
+  buildId?: string | null;
+  buildChanged?: boolean;
   currentCommit?: string | null;
   remoteCommit?: string | null;
   commitsBehind?: number;
   updateAvailable: boolean;
   swUpdateWaiting: boolean;
-  source: 'git' | 'service-worker' | 'up-to-date' | 'container';
+  source: 'git' | 'build' | 'service-worker' | 'up-to-date' | 'container';
   message: string;
 }
 
 export interface UpdateApplyResult {
   ok: boolean;
+  version?: string;
+  buildId?: string | null;
   clearedCacheEntries?: number;
   clearedBrowserCaches?: number;
   reloadRecommended?: boolean;
@@ -29,11 +33,21 @@ export interface UpdateApplyResult {
   message: string;
 }
 
+let baselineBuildId: string | null = null;
+let baselineVersion: string | null = null;
+
+function rememberBaseline(version?: string | null, buildId?: string | null) {
+  if (!baselineBuildId && buildId) baselineBuildId = buildId;
+  if (!baselineVersion && version) baselineVersion = version;
+}
+
 export async function fetchSystemVersion(): Promise<SystemVersionInfo | null> {
   try {
     const res = await fetch('/api/system/version', { cache: 'no-store' });
     if (!res.ok) return null;
-    return (await res.json()) as SystemVersionInfo;
+    const data = (await res.json()) as SystemVersionInfo;
+    rememberBaseline(data.version, data.buildId);
+    return data;
   } catch {
     return null;
   }
@@ -66,6 +80,10 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
     fetch('/api/system/check-update', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        clientBuildId: baselineBuildId,
+        clientVersion: baselineVersion,
+      }),
       cache: 'no-store',
     })
       .then(async (r) => (r.ok ? await r.json() : null))
@@ -73,31 +91,43 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
     checkServiceWorkerUpdate(),
   ]);
 
-  const serverUpdate = Boolean(serverRes?.updateAvailable);
+  const resolvedVersion = serverRes?.version || serverRes?.currentVersion || baselineVersion || '0.12.24';
+  const resolvedBuildId = serverRes?.buildId || null;
+
+  if (!baselineBuildId && resolvedBuildId) {
+    rememberBaseline(resolvedVersion, resolvedBuildId);
+  }
+
+  const buildChanged = Boolean(serverRes?.buildChanged);
+  const gitUpdate = Boolean(serverRes?.source === 'git' && (serverRes?.behindCount || 0) > 0);
+  const serverUpdate = Boolean(serverRes?.updateAvailable) || buildChanged || gitUpdate;
   const updateAvailable = serverUpdate || swWaiting;
-  const source: UpdateCheckResult['source'] = serverUpdate
+
+  const source: UpdateCheckResult['source'] = gitUpdate
     ? 'git'
-    : swWaiting
-      ? 'service-worker'
-      : serverRes?.source === 'git'
-        ? 'up-to-date'
-        : 'container';
+    : buildChanged
+      ? 'build'
+      : swWaiting
+        ? 'service-worker'
+        : 'up-to-date';
 
   const message =
     serverUpdate && swWaiting
-      ? 'New server and app assets are ready to apply.'
+      ? 'New server build and app assets are ready to apply.'
       : serverUpdate
-        ? serverRes?.message || 'A newer version is available on the server.'
+        ? serverRes?.message || `New version v${resolvedVersion} is ready to apply.`
         : swWaiting
           ? 'A newer app bundle is downloaded and ready to reload.'
-          : serverRes?.message || 'You are running the latest available version.';
+          : serverRes?.message || `Up to date on v${resolvedVersion}.`;
 
   return {
     checkedAt,
-    currentVersion: serverRes?.version || serverRes?.currentVersion || 'unknown',
+    currentVersion: resolvedVersion,
+    buildId: resolvedBuildId,
+    buildChanged,
     currentCommit: serverRes?.localCommit || serverRes?.currentCommit || null,
     remoteCommit: serverRes?.remoteCommit || null,
-    commitsBehind: typeof serverRes?.behindCount === 'number' ? serverRes.behindCount : (typeof serverRes?.commitsBehind === 'number' ? serverRes.commitsBehind : 0),
+    commitsBehind: typeof serverRes?.behindCount === 'number' ? serverRes.behindCount : 0,
     updateAvailable,
     swUpdateWaiting: swWaiting,
     source,
@@ -141,8 +171,16 @@ export async function applyAppUpdate(): Promise<UpdateApplyResult> {
       cache: 'no-store',
     });
     const data = res.ok ? await res.json() : null;
+    if (data?.buildId) {
+      baselineBuildId = data.buildId;
+    }
+    if (data?.version) {
+      baselineVersion = data.version;
+    }
     return {
       ok: Boolean(data?.ok ?? res.ok),
+      version: data?.version,
+      buildId: data?.buildId || null,
       clearedCacheEntries: data?.clearedCacheEntries ?? 0,
       clearedBrowserCaches,
       reloadRecommended: true,

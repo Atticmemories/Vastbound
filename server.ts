@@ -4250,16 +4250,37 @@ async function startServer() {
       const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
       return {
         name: String(pkg?.name || 'vastbound'),
-        version: String(pkg?.version || '1.0.0'),
+        version: String(pkg?.version || '0.12.24'),
       };
     } catch {
-      return { name: 'vastbound', version: '1.0.0' };
+      return { name: 'vastbound', version: '0.12.24' };
     }
+  };
+
+  const computeAppBuildId = (version: string): string => {
+    const hash = crypto.createHash('sha256');
+    hash.update(version);
+    const probePaths = [
+      path.resolve(__dirname, 'package.json'),
+      path.resolve(__dirname, 'server.ts'),
+      path.resolve(__dirname, 'src', 'App.tsx'),
+      path.resolve(__dirname, 'dist', 'index.html'),
+    ];
+    for (const p of probePaths) {
+      try {
+        const stat = fs.statSync(p);
+        hash.update(`|${path.basename(p)}:${stat.size}:${Math.floor(stat.mtimeMs)}`);
+      } catch {
+        // File absent in this runtime mode
+      }
+    }
+    return hash.digest('hex').slice(0, 12);
   };
 
   app.get('/api/system/version', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const pkg = readAppPackageMeta();
+    const buildId = computeAppBuildId(pkg.version);
     let commit = '';
     let branch = '';
     try {
@@ -4275,21 +4296,44 @@ async function startServer() {
     res.json({
       name: pkg.name,
       version: pkg.version,
+      buildId,
       commit: commit || null,
       branch: branch || null,
       serverStartedAt: new Date(Date.now() - Math.floor(process.uptime() * 1000)).toISOString(),
+      cacheEntries: catalogCache.size,
     });
   });
 
-  app.post('/api/system/check-update', requireAuthWhenConfigured, async (_req, res) => {
+  app.post('/api/system/check-update', requireAuthWhenConfigured, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const pkg = readAppPackageMeta();
+    const buildId = computeAppBuildId(pkg.version);
+    const clientBuildId =
+      typeof req.body?.clientBuildId === 'string' && req.body.clientBuildId.trim()
+        ? req.body.clientBuildId.trim()
+        : null;
+    const clientVersion =
+      typeof req.body?.clientVersion === 'string' && req.body.clientVersion.trim()
+        ? req.body.clientVersion.trim()
+        : null;
     const checkedAt = new Date().toISOString();
     let updateAvailable = false;
     let remoteCommit: string | null = null;
     let localCommit: string | null = null;
     let behindCount = 0;
-    let source: 'git' | 'service-worker' = 'service-worker';
-    let message = 'App is up to date. Browser assets and service worker checked.';
+    let buildChanged = false;
+    let source: 'git' | 'build' | 'service-worker' = 'build';
+    let message = `You are up to date on v${pkg.version}.`;
+
+    if (clientBuildId && clientBuildId !== buildId) {
+      buildChanged = true;
+      updateAvailable = true;
+      source = 'build';
+      message =
+        clientVersion && clientVersion !== pkg.version
+          ? `New version ready: v${pkg.version} (currently loaded v${clientVersion}).`
+          : `New app build detected (${buildId}). Reload to apply changes.`;
+    }
 
     try {
       const { stdout: sha } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
@@ -4317,19 +4361,24 @@ async function startServer() {
           timeout: 2500,
         });
         behindCount = Number(cnt.trim()) || 0;
-        updateAvailable = behindCount > 0;
-        source = 'git';
-        message = updateAvailable
-          ? `${behindCount} newer update${behindCount === 1 ? '' : 's'} available on origin/${branch}.`
-          : `Up to date with origin/${branch} (${localCommit}).`;
+        if (behindCount > 0) {
+          updateAvailable = true;
+          source = 'git';
+          message = `${behindCount} newer update${behindCount === 1 ? '' : 's'} available on origin/${branch}.`;
+        } else if (!buildChanged) {
+          source = 'git';
+          message = `Up to date on v${pkg.version} (${localCommit}).`;
+        }
       }
     } catch {
-      // No git remote reachable or containerized environment — browser SW handles client updates cleanly.
+      // No git remote reachable or containerized environment — buildId & browser SW handle updates cleanly.
     }
 
     res.json({
       ok: true,
       version: pkg.version,
+      buildId,
+      buildChanged,
       checkedAt,
       source,
       localCommit,
@@ -4341,14 +4390,18 @@ async function startServer() {
   });
 
   app.post('/api/system/apply-update', requireAuthWhenConfigured, (_req, res) => {
+    const pkg = readAppPackageMeta();
+    const buildId = computeAppBuildId(pkg.version);
     const pruned = pruneExpiredCache();
     catalogCache.clear();
     res.json({
       ok: true,
+      version: pkg.version,
+      buildId,
       clearedCacheEntries: pruned,
       reloadRecommended: true,
       appliedAt: new Date().toISOString(),
-      message: 'Server cache refreshed. Reloading client to load the latest version.',
+      message: `Refreshed to v${pkg.version}. Reloading app…`,
     });
   });
 

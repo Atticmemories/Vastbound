@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Film, Lock, RotateCcw, Upload, Volume2, VolumeX, X } from 'lucide-react';
 import { playTrophyChime } from '../lib/sound';
+import { TIER_XP } from '../lib/vaultRewards';
 import type { AchievementResult } from '../types/vastbound';
 import { TrophyCardArt } from './TrophyCardArt';
 
@@ -161,8 +162,8 @@ export const UnlockCeremonyModal: React.FC<UnlockCeremonyModalProps> = ({
             )}
           </div>
 
-          {/* Centered Rarity Plinth Divider */}
-          <div className="relative z-20 -mt-3.5 flex justify-center">
+          {/* Centered Rarity & XP Plinth Divider */}
+          <div className="relative z-20 -mt-3.5 flex items-center justify-center gap-2">
             <span
               className="border bg-[#0e1118] px-3.5 py-0.5 font-mono-num text-[10px] font-semibold tracking-[0.22em] uppercase"
               style={{
@@ -172,6 +173,12 @@ export const UnlockCeremonyModal: React.FC<UnlockCeremonyModalProps> = ({
               }}
             >
               {achievement.tier}
+            </span>
+            <span
+              className="border border-white/15 bg-[#0e1118] px-2.5 py-0.5 font-mono-num text-[10px] font-semibold tracking-[0.12em] text-amber-200 uppercase"
+              style={{ borderRadius: '4px' }}
+            >
+              +{TIER_XP[achievement.tier]} XP
             </span>
           </div>
 

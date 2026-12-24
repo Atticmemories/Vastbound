@@ -27,12 +27,32 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
-    fetchSystemVersion().then(setVersionInfo).catch(() => {});
+    let active = true;
+    (async () => {
+      const info = await fetchSystemVersion().catch(() => null);
+      if (!active) return;
+      if (info) setVersionInfo(info);
+      setChecking(true);
+      try {
+        const res = await checkForAppUpdates();
+        if (!active) return;
+        setResult(res);
+      } catch {
+        // Keep calm Up to date default if offline
+      } finally {
+        if (active) setChecking(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleCheck = async () => {
     setChecking(true);
     try {
+      const info = await fetchSystemVersion().catch(() => null);
+      if (info) setVersionInfo(info);
       const res = await checkForAppUpdates();
       setResult(res);
       onUpdateSettings({ lastUpdateCheckAt: res.checkedAt });
@@ -49,7 +69,7 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
     try {
       const res = await applyAppUpdate();
       onUpdateSettings({ lastUpdateCheckAt: res.appliedAt || new Date().toISOString() });
-      onNotify?.(res.ok, `${res.message} Reloading app…`);
+      onNotify?.(res.ok, `${res.message}`);
       window.setTimeout(() => {
         window.location.reload();
       }, 650);
@@ -60,6 +80,7 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
   };
 
   const lastCheckedLabel = result?.checkedAt || settings.lastUpdateCheckAt;
+  const hasUpdate = Boolean(result?.updateAvailable);
 
   return (
     <section
@@ -71,7 +92,7 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
           <h2 className="font-display flex items-center gap-2 text-xl font-semibold text-[var(--vb-text)]">
             <DownloadCloud className="h-5 w-5 text-[var(--vb-accent)]" />
             App Updates & Auto-Update
-            <HelpTip text="Check whether newer app files or server revisions are ready, refresh cached assets with one click, and choose whether future updates notify you or apply automatically." />
+            <HelpTip text="Automatically compares your loaded build against the running server and service worker. Shows Up to date until a newer version or changed build is actually available." />
           </h2>
           <p className="max-w-2xl text-xs leading-relaxed text-[var(--vb-muted)]">
             Keep your app fresh without opening a terminal. Updating clears stale browser and server caches, activates any
@@ -94,11 +115,15 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
             type="button"
             disabled={updating}
             onClick={handleUpdateNow}
-            className="inline-flex items-center gap-2 bg-[var(--vb-accent)] px-4 py-2 text-xs font-semibold text-[var(--vb-accent-fg)] hover:opacity-95 disabled:opacity-50"
+            className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold transition-opacity disabled:opacity-50 ${
+              hasUpdate
+                ? 'bg-[var(--vb-accent)] text-[var(--vb-accent-fg)] hover:opacity-95'
+                : 'border border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)]/70 text-[var(--vb-muted)] hover:border-[var(--vb-accent)] hover:text-[var(--vb-text)]'
+            }`}
             style={{ borderRadius: '8px' }}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {updating ? 'Updating…' : 'Update & Reload App'}
+            {updating ? 'Updating…' : hasUpdate ? 'Update & Reload App' : 'Refresh & Reload'}
           </button>
         </div>
       </div>
@@ -108,35 +133,32 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
         <div className="space-y-1 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50 p-4" style={{ borderRadius: '10px' }}>
           <p className="flex items-center gap-1.5 font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">
             Current Version
-            <HelpTip text="The installed app version reported by the running server." />
+            <HelpTip text="The installed app version and build fingerprint reported by the running server." />
           </p>
           <p className="font-mono-num text-sm font-semibold text-[var(--vb-text)]">
-            v{versionInfo?.version || result?.currentVersion || '—'}
+            v{versionInfo?.version || result?.currentVersion || '0.12.24'}
           </p>
-          {versionInfo?.branch && (
-            <p className="font-mono-num text-[11px] text-[var(--vb-muted)]">
-              {versionInfo.branch}
-              {versionInfo.commit ? ` · ${versionInfo.commit}` : ''}
-            </p>
-          )}
+          <p className="font-mono-num text-[11px] text-[var(--vb-muted)]">
+            {versionInfo?.branch
+              ? `${versionInfo.branch}${versionInfo.commit ? ` · ${versionInfo.commit}` : ''}`
+              : versionInfo?.buildId || result?.buildId
+                ? `build ${versionInfo?.buildId || result?.buildId}`
+                : 'Active server build'}
+          </p>
         </div>
 
         <div className="space-y-1 border border-[var(--vb-border)] bg-[var(--vb-surface-2)]/50 p-4" style={{ borderRadius: '10px' }}>
           <p className="flex items-center gap-1.5 font-mono-num text-[10px] uppercase tracking-[0.12em] text-[var(--vb-muted)]">
             Update Status
-            <HelpTip text="Shows whether an updated server build or waiting browser bundle was found during the most recent check." />
+            <HelpTip text="Automatically stays Up to date unless new code, a newer build fingerprint, a newer git commit, or a waiting browser bundle is detected." />
           </p>
           <p className="flex items-center gap-2 text-sm font-semibold text-[var(--vb-text)]">
             <span
               className={`h-2 w-2 rounded-full ${
-                result?.updateAvailable ? 'bg-amber-400' : 'bg-emerald-400'
+                hasUpdate ? 'bg-amber-400' : checking ? 'bg-sky-400 animate-pulse' : 'bg-emerald-400'
               }`}
             />
-            {result
-              ? result.updateAvailable
-                ? 'Update available'
-                : 'Up to date'
-              : 'Ready to check'}
+            {hasUpdate ? 'Update available' : checking ? 'Checking…' : 'Up to date'}
           </p>
         </div>
 
@@ -153,18 +175,14 @@ export const AppUpdatePanel: React.FC<AppUpdatePanelProps> = ({
                   hour: '2-digit',
                   minute: '2-digit',
                 })
-              : 'Not checked yet'}
+              : 'Just now'}
           </p>
         </div>
       </div>
 
-      {result && (
+      {hasUpdate && result && (
         <div
-          className={`flex items-center gap-2.5 border px-4 py-3 text-xs ${
-            result.updateAvailable
-              ? 'border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] text-[var(--vb-text)]'
-              : 'border-[var(--vb-border-strong)] bg-[var(--vb-surface-2)] text-[var(--vb-text)]'
-          }`}
+          className="flex items-center gap-2.5 border border-[var(--vb-accent)] bg-[var(--vb-accent-soft)] px-4 py-3 text-xs text-[var(--vb-text)]"
           style={{ borderRadius: '8px' }}
         >
           <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--vb-accent)]" />

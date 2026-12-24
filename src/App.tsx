@@ -1624,6 +1624,7 @@ export default function App() {
           {page === 'vault' && (
             <VaultPage
               state={state}
+              onUpdateSettings={handleUpdateSettings}
               onAddCustomRule={handleAddCustomRule}
               onDeleteCustomRule={handleDeleteCustomRule}
               onPreviewCeremony={setCeremonyAch}
